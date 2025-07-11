@@ -1,0 +1,24 @@
+# Global code owners
+# These users will be requested for review when anyone opens a pull request.
+* @JartanFTW
+
+# Core library code
+/fidelity_api/ @JartanFTW
+
+# Configuration and setup
+/setup.py @JartanFTW
+/requirements*.txt @JartanFTW
+/pyproject.toml @JartanFTW
+
+# CI/CD and GitHub workflows
+/.github/ @JartanFTW
+
+# Documentation
+/docs/ @JartanFTW
+/README.md @JartanFTW
+
+# Tests
+/tests/ @JartanFTW
+
+# Examples
+/examples/ @JartanFTW
