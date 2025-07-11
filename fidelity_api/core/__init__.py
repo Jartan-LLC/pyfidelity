@@ -12,7 +12,7 @@ from .trading import AsyncTradingModule, SyncTradingModule
 __all__ = [
     "AsyncAuthModule",
     "SyncAuthModule",
-    "AsyncAccountModule", 
+    "AsyncAccountModule",
     "SyncAccountModule",
     "AsyncTradingModule",
     "SyncTradingModule",

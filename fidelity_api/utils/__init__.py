@@ -15,6 +15,6 @@ __all__ = [
     "get_logger",
     "sanitize_for_logging",
     "validate_symbol",
-    "validate_account_number", 
+    "validate_account_number",
     "validate_quantity",
 ]

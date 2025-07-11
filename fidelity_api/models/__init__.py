@@ -11,7 +11,7 @@ from .position import Position
 
 __all__ = [
     "Account",
-    "AccountType", 
+    "AccountType",
     "Order",
     "OrderType",
     "OrderStatus",

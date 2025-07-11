@@ -32,7 +32,7 @@ __all__ = [
     # Clients
     "FidelityClient",  # Default sync client
     "FidelityAsyncClient",
-    "FidelitySyncClient", 
+    "FidelitySyncClient",
     "AsyncFidelityClient",  # Alternative async name
     # Exceptions
     "FidelityAPIError",
