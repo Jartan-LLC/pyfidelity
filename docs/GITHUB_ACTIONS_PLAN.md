@@ -11,7 +11,7 @@ This document outlines the plan for setting up automated testing with GitHub Act
 **File**: `.github/workflows/ci.yml`
 
 **Key Components:**
-- **Python Matrix Testing**: Test against Python 3.8, 3.9, 3.10, 3.11
+- **Python Matrix Testing**: Test against Python 3.9, 3.10, 3.11, 3.12
 - **OS Matrix**: Ubuntu (primary), Windows, macOS (optional)
 - **Dependency Caching**: Cache pip dependencies and Playwright browsers
 - **Playwright Browser Installation**: Automated browser setup
