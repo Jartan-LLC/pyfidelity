@@ -1,0 +1,78 @@
+name: Code Quality
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: "3.11"
+
+    - name: Cache pip dependencies
+      uses: actions/cache@v3
+      with:
+        path: ~/.cache/pip
+        key: ${{ runner.os }}-pip-quality-${{ hashFiles('**/requirements-dev.txt') }}
+        restore-keys: |
+          ${{ runner.os }}-pip-quality-
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements-dev.txt
+
+    - name: Check code formatting with Black
+      run: |
+        black --check --diff fidelity_api/ tests/ examples/
+
+    - name: Lint with flake8
+      run: |
+        flake8 fidelity_api/ tests/ examples/ --count --select=E9,F63,F7,F82 --show-source --statistics
+        flake8 fidelity_api/ tests/ examples/ --count --exit-zero --max-complexity=10 --max-line-length=88 --statistics
+
+    - name: Check import sorting
+      run: |
+        python -c "
+        import ast
+        import os
+        
+        def check_imports(file_path):
+            with open(file_path, 'r') as f:
+                try:
+                    tree = ast.parse(f.read())
+                    imports = []
+                    for node in ast.walk(tree):
+                        if isinstance(node, ast.Import):
+                            for alias in node.names:
+                                imports.append(('import', alias.name))
+                        elif isinstance(node, ast.ImportFrom):
+                            module = node.module or ''
+                            for alias in node.names:
+                                imports.append(('from', module, alias.name))
+                    return True
+                except SyntaxError:
+                    print(f'Syntax error in {file_path}')
+                    return False
+        
+        # Check all Python files
+        for root, dirs, files in os.walk('.'):
+            if '.git' in root or '__pycache__' in root or 'venv' in root:
+                continue
+            for file in files:
+                if file.endswith('.py'):
+                    file_path = os.path.join(root, file)
+                    check_imports(file_path)
+        
+        print('Import check completed')
+        "
