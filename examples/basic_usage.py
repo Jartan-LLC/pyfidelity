@@ -9,8 +9,8 @@ import logging
 from decimal import Decimal
 
 # Import the new API
-from fidelity_api import FidelityAsyncClient, FidelitySyncClient
-from fidelity_api.exceptions import (
+from pyfidelity import FidelityAsyncClient, FidelitySyncClient
+from pyfidelity.exceptions import (
     AuthenticationError,
     TwoFactorAuthError,
     TradingError,

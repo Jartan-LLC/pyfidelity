@@ -89,7 +89,7 @@ pytest -m integration
 
 ### With Coverage
 ```bash
-pytest --cov=fidelity_api --cov-report=html
+pytest --cov=pyfidelity --cov-report=html
 ```
 
 ## Continuous Integration

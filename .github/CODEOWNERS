@@ -3,7 +3,7 @@
 * @JartanFTW
 
 # Core library code
-/fidelity_api/ @JartanFTW
+/pyfidelity/ @JartanFTW
 
 # Configuration and setup
 /setup.py @JartanFTW

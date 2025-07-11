@@ -200,7 +200,7 @@ async with AsyncFidelityClient() as client:
 
 ## Migration Checklist
 
-- [ ] Update imports to use `fidelity_api`
+- [ ] Update imports to use `pyfidelity`
 - [ ] Update client initialization
 - [ ] Update authentication calls
 - [ ] Update account operation calls

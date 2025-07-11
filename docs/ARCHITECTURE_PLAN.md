@@ -10,7 +10,7 @@
 
 ### Project Structure
 ```
-fidelity_api/
+pyfidelity/
 ├── __init__.py                # Main exports
 ├── exceptions.py              # Custom exception hierarchy
 ├── config.py                 # Configuration management

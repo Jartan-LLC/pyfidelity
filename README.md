@@ -32,7 +32,7 @@ playwright install
 
 ```python
 import asyncio
-from fidelity_api import FidelityAsyncClient
+from pyfidelity import FidelityAsyncClient
 
 async def main():
     async with FidelityAsyncClient() as client:
@@ -61,7 +61,7 @@ asyncio.run(main())
 ### Sync Usage
 
 ```python
-from fidelity_api import FidelitySyncClient
+from pyfidelity import FidelitySyncClient
 
 with FidelitySyncClient() as client:
     # Login
@@ -145,7 +145,7 @@ order = await client.sell(
 ### Advanced Orders
 
 ```python
-from fidelity_api.models import OrderAction, OrderType
+from pyfidelity.models import OrderAction, OrderType
 
 # Custom order with all parameters
 order = await client.place_order(
@@ -177,7 +177,7 @@ order = await client.buy("AAPL", 10, account_number, dry_run=False)
 ### Error Handling
 
 ```python
-from fidelity_api.exceptions import (
+from pyfidelity.exceptions import (
     AuthenticationError,
     TradingError,
     InsufficientFundsError,
@@ -207,7 +207,7 @@ export FIDELITY_MAX_RETRIES=3
 ### Custom Configuration
 
 ```python
-from fidelity_api.config import config
+from pyfidelity.config import config
 
 # Modify configuration
 config.browser.headless = False
@@ -277,7 +277,7 @@ accounts = browser.getAccountInfo()
 
 ### v2 (New)
 ```python
-from fidelity_api import FidelityAsyncClient
+from pyfidelity import FidelityAsyncClient
 
 async with FidelityAsyncClient() as client:
     await client.login(username, password)
@@ -311,7 +311,7 @@ MIT License - see LICENSE file for details.
 The library follows a clean, modular architecture:
 
 ```
-fidelity_api/
+pyfidelity/
 ├── clients/          # High-level client interfaces
 ├── core/            # Core business logic modules
 ├── models/          # Data models and types

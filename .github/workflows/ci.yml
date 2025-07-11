@@ -54,7 +54,7 @@ jobs:
 
     - name: Run tests with coverage
       run: |
-        pytest tests/ --cov=fidelity_api --cov-report=xml --cov-report=html -m "not integration"
+        pytest tests/ --cov=pyfidelity --cov-report=xml --cov-report=html -m "not integration"
 
     - name: Upload coverage reports
       uses: codecov/codecov-action@v5

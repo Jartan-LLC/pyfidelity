@@ -37,7 +37,7 @@ pip install -e .
 ## Verify Installation
 
 ```python
-from fidelity_api import FidelityClient, AsyncFidelityClient
+from pyfidelity import FidelityClient, AsyncFidelityClient
 print("Installation successful!")
 ```
 

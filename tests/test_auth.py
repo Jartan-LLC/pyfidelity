@@ -2,8 +2,8 @@
 
 import pytest
 from unittest.mock import Mock, patch
-from fidelity_api import FidelityClient
-from fidelity_api.exceptions import AuthenticationError
+from pyfidelity import FidelityClient
+from pyfidelity.exceptions import AuthenticationError
 
 
 class TestAuthentication:
@@ -12,7 +12,7 @@ class TestAuthentication:
     @pytest.fixture
     def mock_browser(self):
         """Mock browser for testing."""
-        with patch("fidelity_api.core.browser.Browser") as mock:
+        with patch("pyfidelity.core.browser.Browser") as mock:
             yield mock
 
     def test_login_success(self, mock_browser):

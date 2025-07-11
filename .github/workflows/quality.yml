@@ -40,13 +40,13 @@ jobs:
 
     - name: Format code with Black
       run: |
-        black fidelity_api/ tests/ examples/
+        black pyfidelity/ tests/ examples/
 
     - name: Auto-commit formatting changes
       uses: stefanzweifel/git-auto-commit-action@v6
       with:
         commit_message: "Auto-format code with Black [skip ci]"
-        file_pattern: "fidelity_api/ tests/ examples/"
+        file_pattern: "pyfidelity/ tests/ examples/"
         commit_user_name: "github-actions[bot]"
         commit_user_email: "github-actions[bot]@users.noreply.github.com"
         commit_author: "github-actions[bot] <github-actions[bot]@users.noreply.github.com>"
@@ -56,8 +56,8 @@ jobs:
 
     - name: Lint with flake8
       run: |
-        flake8 fidelity_api/ tests/ examples/ --count --select=E9,F63,F7,F82 --show-source --statistics
-        flake8 fidelity_api/ tests/ examples/ --count --exit-zero --max-complexity=10 --max-line-length=88 --statistics
+        flake8 pyfidelity/ tests/ examples/ --count --select=E9,F63,F7,F82 --show-source --statistics
+        flake8 pyfidelity/ tests/ examples/ --count --exit-zero --max-complexity=10 --max-line-length=88 --statistics
 
     - name: Check import sorting
       run: |
