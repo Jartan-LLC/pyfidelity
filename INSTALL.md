@@ -19,12 +19,17 @@ source venv/bin/activate  # On Windows: venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### 4. Install Development Dependencies (Optional)
+### 4. Install Playwright Browsers
+```bash
+playwright install
+```
+
+### 5. Install Development Dependencies (Optional)
 ```bash
 pip install -r requirements-dev.txt
 ```
 
-### 5. Install Package in Development Mode
+### 6. Install Package in Development Mode
 ```bash
 pip install -e .
 ```
@@ -46,7 +51,7 @@ print("Installation successful!")
 ## Requirements
 
 - Python 3.8+
-- Chrome/Chromium browser (for Selenium)
+- Firefox browser (installed via Playwright)
 - Internet connection for Fidelity website access
 
 ## Troubleshooting
@@ -58,7 +63,10 @@ pip install -r requirements.txt
 ```
 
 ### Browser Issues
-Make sure Chrome or Chromium is installed and accessible in your PATH.
+If you encounter browser issues, try reinstalling Playwright browsers:
+```bash
+playwright install
+```
 
 ### Permission Issues
 If you encounter permission issues, ensure you're using a virtual environment and have proper write permissions in the project directory.
