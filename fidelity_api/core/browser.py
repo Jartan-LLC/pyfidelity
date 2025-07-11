@@ -8,7 +8,7 @@ import asyncio
 from typing import Optional, Union, List, Any
 from playwright.async_api import async_playwright, Browser, BrowserContext, Page, TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright, Browser as SyncBrowser, BrowserContext as SyncBrowserContext, Page as SyncPage, TimeoutError as SyncPlaywrightTimeoutError
-from playwright_stealth import stealth_async, stealth_sync, StealthConfig
+from playwright_stealth import Stealth
 
 from ..config import config
 from ..exceptions import BrowserError, PageLoadError, ElementNotFoundError, TimeoutError
@@ -24,11 +24,7 @@ class BaseBrowserManager:
     def __init__(self, headless: Optional[bool] = None, profile_path: Optional[str] = None):
         self.headless = headless if headless is not None else config.browser.headless
         self.profile_path = profile_path
-        self.stealth_config = StealthConfig(
-            navigator_languages=False,
-            navigator_user_agent=False,
-            navigator_vendor=False,
-        )
+        self.stealth = Stealth() if config.browser.stealth_enabled else None
     
     def _get_browser_args(self) -> List[str]:
         """Get browser launch arguments."""
@@ -64,6 +60,7 @@ class AsyncBrowserManager(BaseBrowserManager):
         self.browser: Optional[Browser] = None
         self.context: Optional[BrowserContext] = None
         self.page: Optional[Page] = None
+        self._stealth_context = None
     
     async def __aenter__(self):
         await self.start()
@@ -76,7 +73,14 @@ class AsyncBrowserManager(BaseBrowserManager):
         """Start the browser and create context."""
         try:
             logger.debug("Starting async browser")
-            self.playwright = await async_playwright().start()
+            
+            if self.stealth:
+                # Use stealth-enabled playwright
+                self._stealth_context = self.stealth.use_async(async_playwright())
+                self.playwright = await self._stealth_context.__aenter__()
+            else:
+                # Use regular playwright without stealth
+                self.playwright = await async_playwright().start()
             
             self.browser = await self.playwright.firefox.launch(
                 headless=self.headless,
@@ -85,10 +89,6 @@ class AsyncBrowserManager(BaseBrowserManager):
             
             self.context = await self.browser.new_context(**self._get_context_options())
             self.page = await self.context.new_page()
-            
-            # Apply stealth settings
-            if config.browser.stealth_enabled:
-                await stealth_async(self.page, self.stealth_config)
             
             logger.debug("Async browser started successfully")
             
@@ -112,6 +112,10 @@ class AsyncBrowserManager(BaseBrowserManager):
                 await self.browser.close()
             if self.playwright:
                 await self.playwright.stop()
+            
+            # Close stealth context if it exists
+            if self._stealth_context:
+                await self._stealth_context.__aexit__(None, None, None)
                 
         except Exception as e:
             logger.warning(f"Error during browser cleanup: {e}")
@@ -120,6 +124,7 @@ class AsyncBrowserManager(BaseBrowserManager):
             self.context = None
             self.browser = None
             self.playwright = None
+            self._stealth_context = None
     
     @retry_with_backoff(max_attempts=3)
     async def goto(self, url: str, timeout: Optional[int] = None) -> None:
@@ -264,6 +269,7 @@ class SyncBrowserManager(BaseBrowserManager):
         self.browser: Optional[SyncBrowser] = None
         self.context: Optional[SyncBrowserContext] = None
         self.page: Optional[SyncPage] = None
+        self._stealth_context = None
     
     def __enter__(self):
         self.start()
@@ -276,7 +282,14 @@ class SyncBrowserManager(BaseBrowserManager):
         """Start the browser and create context."""
         try:
             logger.debug("Starting sync browser")
-            self.playwright = sync_playwright().start()
+            
+            if self.stealth:
+                # Use stealth-enabled playwright
+                self._stealth_context = self.stealth.use_sync(sync_playwright())
+                self.playwright = self._stealth_context.__enter__()
+            else:
+                # Use regular playwright without stealth
+                self.playwright = sync_playwright().start()
             
             self.browser = self.playwright.firefox.launch(
                 headless=self.headless,
@@ -285,10 +298,6 @@ class SyncBrowserManager(BaseBrowserManager):
             
             self.context = self.browser.new_context(**self._get_context_options())
             self.page = self.context.new_page()
-            
-            # Apply stealth settings
-            if config.browser.stealth_enabled:
-                stealth_sync(self.page, self.stealth_config)
             
             logger.debug("Sync browser started successfully")
             
@@ -312,6 +321,10 @@ class SyncBrowserManager(BaseBrowserManager):
                 self.browser.close()
             if self.playwright:
                 self.playwright.stop()
+            
+            # Close stealth context if it exists
+            if self._stealth_context:
+                self._stealth_context.__exit__(None, None, None)
                 
         except Exception as e:
             logger.warning(f"Error during browser cleanup: {e}")
@@ -320,6 +333,7 @@ class SyncBrowserManager(BaseBrowserManager):
             self.context = None
             self.browser = None
             self.playwright = None
+            self._stealth_context = None
     
     def goto(self, url: str, timeout: Optional[int] = None) -> None:
         """Navigate to a URL."""
