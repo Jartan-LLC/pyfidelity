@@ -132,3 +132,21 @@ dmypy.json
 
 # pytype static type analyzer
 .pytype/
+
+# Test configuration files with credentials
+tests/config.local.py
+tests/credentials.json
+.env.test
+.env.local
+
+# Browser data and sessions
+browser_data/
+sessions/
+*.session
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
