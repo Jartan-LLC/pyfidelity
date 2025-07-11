@@ -43,7 +43,7 @@ jobs:
         black fidelity_api/ tests/ examples/
 
     - name: Auto-commit formatting changes
-      uses: stefanzweifel/git-auto-commit-action@v5
+      uses: stefanzweifel/git-auto-commit-action@v6
       with:
         commit_message: "Auto-format code with Black [skip ci]"
         file_pattern: "fidelity_api/ tests/ examples/"
