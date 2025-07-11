@@ -94,13 +94,13 @@ class NetworkError(FidelityAPIError):
     pass
 
 
-class TimeoutError(NetworkError):
+class FidelityTimeoutError(NetworkError):
     """Raised when operations timeout."""
 
     pass
 
 
-class ConnectionError(NetworkError):
+class FidelityConnectionError(NetworkError):
     """Raised when connection to Fidelity fails."""
 
     pass

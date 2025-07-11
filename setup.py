@@ -8,7 +8,7 @@ from setuptools import setup, find_packages
 from pathlib import Path
 
 # Read README for long description
-readme_path = Path(__file__).parent / "README_v2.md"
+readme_path = Path(__file__).parent / "README.md"
 if readme_path.exists():
     with open(readme_path, "r", encoding="utf-8") as f:
         long_description = f.read()
@@ -51,8 +51,6 @@ setup(
             "pytest-asyncio>=0.21.0",
             "pytest-mock>=3.10.0",
             "black>=23.0.0",
-            "isort>=5.12.0",
-            "mypy>=1.0.0",
             "flake8>=6.0.0",
         ],
         "test": [

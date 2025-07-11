@@ -12,7 +12,7 @@ import time
 from typing import Any, Callable, Optional, Type, Union, Tuple
 import logging
 
-from ..exceptions import NetworkError, TimeoutError, BrowserError
+from ..exceptions import NetworkError, FidelityTimeoutError, BrowserError
 from ..config import config
 
 logger = logging.getLogger(__name__)
@@ -27,10 +27,10 @@ class RetryableError(Exception):
 # Default retryable exceptions
 DEFAULT_RETRYABLE_EXCEPTIONS = (
     NetworkError,
-    TimeoutError,
+    FidelityTimeoutError,
     BrowserError,
     RetryableError,
-    ConnectionError,
+    ConnectionError,  # Built-in Python ConnectionError
     OSError,  # Network-related OS errors
 )
 

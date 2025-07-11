@@ -15,6 +15,8 @@ from .exceptions import (
     TradingError,
     AccountError,
     NetworkError,
+    FidelityTimeoutError,
+    FidelityConnectionError,
     ValidationError,
 )
 from .models.account import Account, AccountType
@@ -40,6 +42,8 @@ __all__ = [
     "TradingError",
     "AccountError",
     "NetworkError",
+    "FidelityTimeoutError",
+    "FidelityConnectionError",
     "ValidationError",
     # Models
     "Account",

@@ -23,7 +23,7 @@ from playwright.sync_api import (
 from playwright_stealth import Stealth
 
 from ..config import config
-from ..exceptions import BrowserError, PageLoadError, ElementNotFoundError, TimeoutError
+from ..exceptions import BrowserError, PageLoadError, ElementNotFoundError, FidelityTimeoutError
 from ..utils.logging import get_logger
 from ..utils.retry import retry_with_backoff
 
@@ -114,32 +114,49 @@ class AsyncBrowserManager(BaseBrowserManager):
 
     async def close(self) -> None:
         """Close the browser and cleanup resources."""
-        try:
-            logger.debug("Closing async browser")
+        logger.debug("Closing async browser")
 
-            if self.profile_path and self.context:
-                # Save session state
+        # Save session state (if possible)
+        if self.profile_path and self.context:
+            try:
                 await self.context.storage_state(path=self.profile_path)
+            except Exception as e:
+                logger.warning(f"Failed to save session state: {e}")
 
-            if self.context:
+        # Close context
+        if self.context:
+            try:
                 await self.context.close()
-            if self.browser:
+            except Exception as e:
+                logger.warning(f"Failed to close browser context: {e}")
+
+        # Close browser
+        if self.browser:
+            try:
                 await self.browser.close()
-            if self.playwright:
+            except Exception as e:
+                logger.warning(f"Failed to close browser: {e}")
+
+        # Stop playwright
+        if self.playwright:
+            try:
                 await self.playwright.stop()
+            except Exception as e:
+                logger.warning(f"Failed to stop playwright: {e}")
 
-            # Close stealth context if it exists
-            if self._stealth_context:
+        # Close stealth context
+        if self._stealth_context:
+            try:
                 await self._stealth_context.__aexit__(None, None, None)
+            except Exception as e:
+                logger.warning(f"Failed to close stealth context: {e}")
 
-        except Exception as e:
-            logger.warning(f"Error during browser cleanup: {e}")
-        finally:
-            self.page = None
-            self.context = None
-            self.browser = None
-            self.playwright = None
-            self._stealth_context = None
+        # Always reset attributes
+        self.page = None
+        self.context = None
+        self.browser = None
+        self.playwright = None
+        self._stealth_context = None
 
     @retry_with_backoff(max_attempts=3)
     async def goto(self, url: str, timeout: Optional[int] = None) -> None:
@@ -156,7 +173,7 @@ class AsyncBrowserManager(BaseBrowserManager):
             logger.debug(f"Successfully navigated to: {url}")
 
         except PlaywrightTimeoutError as e:
-            raise TimeoutError(f"Page load timeout for {url}") from e
+            raise FidelityTimeoutError(f"Page load timeout for {url}") from e
         except Exception as e:
             raise PageLoadError(f"Failed to load page {url}: {e}") from e
 
@@ -172,7 +189,7 @@ class AsyncBrowserManager(BaseBrowserManager):
         try:
             await self.page.wait_for_load_state(state, timeout=timeout)
         except PlaywrightTimeoutError as e:
-            raise TimeoutError(f"Timeout waiting for load state: {state}") from e
+            raise FidelityTimeoutError(f"Timeout waiting for load state: {state}") from e
 
     async def wait_for_selector(
         self, selector: str, timeout: Optional[int] = None, state: str = "visible"
@@ -338,32 +355,49 @@ class SyncBrowserManager(BaseBrowserManager):
 
     def close(self) -> None:
         """Close the browser and cleanup resources."""
-        try:
-            logger.debug("Closing sync browser")
+        logger.debug("Closing sync browser")
 
-            if self.profile_path and self.context:
-                # Save session state
+        # Save session state (if possible)
+        if self.profile_path and self.context:
+            try:
                 self.context.storage_state(path=self.profile_path)
+            except Exception as e:
+                logger.warning(f"Failed to save session state: {e}")
 
-            if self.context:
+        # Close context
+        if self.context:
+            try:
                 self.context.close()
-            if self.browser:
+            except Exception as e:
+                logger.warning(f"Failed to close browser context: {e}")
+
+        # Close browser
+        if self.browser:
+            try:
                 self.browser.close()
-            if self.playwright:
+            except Exception as e:
+                logger.warning(f"Failed to close browser: {e}")
+
+        # Stop playwright
+        if self.playwright:
+            try:
                 self.playwright.stop()
+            except Exception as e:
+                logger.warning(f"Failed to stop playwright: {e}")
 
-            # Close stealth context if it exists
-            if self._stealth_context:
+        # Close stealth context
+        if self._stealth_context:
+            try:
                 self._stealth_context.__exit__(None, None, None)
+            except Exception as e:
+                logger.warning(f"Failed to close stealth context: {e}")
 
-        except Exception as e:
-            logger.warning(f"Error during browser cleanup: {e}")
-        finally:
-            self.page = None
-            self.context = None
-            self.browser = None
-            self.playwright = None
-            self._stealth_context = None
+        # Always reset attributes
+        self.page = None
+        self.context = None
+        self.browser = None
+        self.playwright = None
+        self._stealth_context = None
 
     def goto(self, url: str, timeout: Optional[int] = None) -> None:
         """Navigate to a URL."""
@@ -379,7 +413,7 @@ class SyncBrowserManager(BaseBrowserManager):
             logger.debug(f"Successfully navigated to: {url}")
 
         except SyncPlaywrightTimeoutError as e:
-            raise TimeoutError(f"Page load timeout for {url}") from e
+            raise FidelityTimeoutError(f"Page load timeout for {url}") from e
         except Exception as e:
             raise PageLoadError(f"Failed to load page {url}: {e}") from e
 
@@ -395,7 +429,7 @@ class SyncBrowserManager(BaseBrowserManager):
         try:
             self.page.wait_for_load_state(state, timeout=timeout)
         except SyncPlaywrightTimeoutError as e:
-            raise TimeoutError(f"Timeout waiting for load state: {state}") from e
+            raise FidelityTimeoutError(f"Timeout waiting for load state: {state}") from e
 
     def wait_for_selector(
         self, selector: str, timeout: Optional[int] = None, state: str = "visible"
