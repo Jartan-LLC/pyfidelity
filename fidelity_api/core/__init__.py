@@ -5,12 +5,15 @@ Provides the main business logic modules for authentication, account management,
 and trading operations.
 """
 
-from .auth import AuthModule
-from .accounts import AccountModule
-from .trading import TradingModule
+from .auth import AsyncAuthModule, SyncAuthModule
+from .accounts import AsyncAccountModule, SyncAccountModule
+from .trading import AsyncTradingModule, SyncTradingModule
 
 __all__ = [
-    "AuthModule",
-    "AccountModule", 
-    "TradingModule",
+    "AsyncAuthModule",
+    "SyncAuthModule",
+    "AsyncAccountModule", 
+    "SyncAccountModule",
+    "AsyncTradingModule",
+    "SyncTradingModule",
 ]
