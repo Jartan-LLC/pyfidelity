@@ -136,7 +136,9 @@ class BaseAccountModule:
             ]
 
             # Check if fieldnames exist and contain required fields
-            if not csv_reader.fieldnames or not all(field in csv_reader.fieldnames for field in required_fields):
+            if not csv_reader.fieldnames or not all(
+                field in csv_reader.fieldnames for field in required_fields
+            ):
                 raise AccountError("CSV missing required fields")
 
             for row in csv_reader:

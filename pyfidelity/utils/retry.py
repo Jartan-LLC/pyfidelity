@@ -84,7 +84,9 @@ def retry_with_backoff(
     exponential_base: Optional[float] = None,
     jitter: Optional[bool] = None,
     retryable_exceptions: Optional[Tuple[Type[Exception], ...]] = None,
-    exceptions: Optional[Tuple[Type[Exception], ...]] = None,  # Alias for retryable_exceptions
+    exceptions: Optional[
+        Tuple[Type[Exception], ...]
+    ] = None,  # Alias for retryable_exceptions
     on_retry: Optional[Callable[[int, Exception], None]] = None,
 ):
     """
@@ -104,7 +106,7 @@ def retry_with_backoff(
     """
     if max_attempts is None:
         max_attempts = config.retry.max_attempts
-    
+
     # Handle the exceptions parameter (alias for retryable_exceptions)
     if exceptions is not None:
         retryable_exceptions = exceptions
