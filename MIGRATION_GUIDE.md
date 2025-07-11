@@ -1,14 +1,14 @@
-# Migration Guide: fidelity-api v1 to v2
+# Migration Guide: fidelity-api to pyfidelity
 
 ## Overview
 
-This guide helps users migrate from the original fidelity-api library to the new v2 architecture with async support, improved error handling, and better code organization.
+This guide helps users migrate from the original fidelity-api library to the new pyfidelity architecture with async support, improved error handling, and better code organization.
 
 ## Key Changes
 
 ### 1. Package Structure
 - **Old**: `from fidelity import Fidelity`
-- **New**: `from fidelity_api import FidelityClient, AsyncFidelityClient`
+- **New**: `from pyfidelity import FidelityClient, AsyncFidelityClient`
 
 ### 2. Client Initialization
 ```python
@@ -17,11 +17,11 @@ from fidelity import Fidelity
 fidelity = Fidelity()
 
 # New - Sync Client
-from fidelity_api import FidelityClient
+from pyfidelity import FidelityClient
 client = FidelityClient()
 
 # New - Async Client
-from fidelity_api import AsyncFidelityClient
+from pyfidelity import AsyncFidelityClient
 async_client = AsyncFidelityClient()
 ```
 
@@ -84,7 +84,7 @@ except Exception as e:
 
 ### New Error Handling
 ```python
-from fidelity_api.exceptions import (
+from pyfidelity.exceptions import (
     AuthenticationError,
     TradingError,
     NetworkError
@@ -105,7 +105,7 @@ Configuration was handled through method parameters.
 
 ### New Configuration
 ```python
-from fidelity_api.config import Config
+from pyfidelity.config import Config
 
 # Custom configuration
 config = Config(
@@ -147,7 +147,7 @@ The new library provides full async support:
 
 ```python
 import asyncio
-from fidelity_api import AsyncFidelityClient
+from pyfidelity import AsyncFidelityClient
 
 async def main():
     client = AsyncFidelityClient()
