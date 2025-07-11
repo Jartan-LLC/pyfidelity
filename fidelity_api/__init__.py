@@ -21,13 +21,19 @@ from .models.account import Account, AccountType
 from .models.order import Order, OrderType, OrderStatus, OrderAction
 from .models.position import Position
 
+# Aliases for backward compatibility and convenience
+FidelityClient = FidelitySyncClient  # Default to sync client
+AsyncFidelityClient = FidelityAsyncClient  # Alternative name
+
 __version__ = "2.0.0"
 __author__ = "Fidelity API Contributors"
 
 __all__ = [
     # Clients
+    "FidelityClient",  # Default sync client
     "FidelityAsyncClient",
-    "FidelitySyncClient",
+    "FidelitySyncClient", 
+    "AsyncFidelityClient",  # Alternative async name
     # Exceptions
     "FidelityAPIError",
     "AuthenticationError",
