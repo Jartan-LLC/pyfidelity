@@ -23,7 +23,12 @@ from playwright.sync_api import (
 from playwright_stealth import Stealth
 
 from ..config import config
-from ..exceptions import BrowserError, PageLoadError, ElementNotFoundError, FidelityTimeoutError
+from ..exceptions import (
+    BrowserError,
+    PageLoadError,
+    ElementNotFoundError,
+    FidelityTimeoutError,
+)
 from ..utils.logging import get_logger
 from ..utils.retry import retry_with_backoff
 
@@ -189,7 +194,9 @@ class AsyncBrowserManager(BaseBrowserManager):
         try:
             await self.page.wait_for_load_state(state, timeout=timeout)
         except PlaywrightTimeoutError as e:
-            raise FidelityTimeoutError(f"Timeout waiting for load state: {state}") from e
+            raise FidelityTimeoutError(
+                f"Timeout waiting for load state: {state}"
+            ) from e
 
     async def wait_for_selector(
         self, selector: str, timeout: Optional[int] = None, state: str = "visible"
@@ -429,7 +436,9 @@ class SyncBrowserManager(BaseBrowserManager):
         try:
             self.page.wait_for_load_state(state, timeout=timeout)
         except SyncPlaywrightTimeoutError as e:
-            raise FidelityTimeoutError(f"Timeout waiting for load state: {state}") from e
+            raise FidelityTimeoutError(
+                f"Timeout waiting for load state: {state}"
+            ) from e
 
     def wait_for_selector(
         self, selector: str, timeout: Optional[int] = None, state: str = "visible"
