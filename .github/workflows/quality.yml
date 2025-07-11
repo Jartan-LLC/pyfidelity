@@ -39,23 +39,17 @@ jobs:
       run: |
         black fidelity_api/ tests/ examples/
 
-    - name: Check if formatting changes were made
-      id: verify-changed-files
-      run: |
-        if [ -n "$(git status --porcelain)" ]; then
-          echo "changed=true" >> $GITHUB_OUTPUT
-        else
-          echo "changed=false" >> $GITHUB_OUTPUT
-        fi
-
-    - name: Commit formatting changes
-      if: steps.verify-changed-files.outputs.changed == 'true'
-      run: |
-        git config --local user.email "action@github.com"
-        git config --local user.name "GitHub Action"
-        git add -A
-        git commit -m "Auto-format code with Black [skip ci]"
-        git push
+    - name: Auto-commit formatting changes
+      uses: stefanzweifel/git-auto-commit-action@v5
+      with:
+        commit_message: "Auto-format code with Black [skip ci]"
+        file_pattern: "*.py"
+        commit_user_name: "github-actions[bot]"
+        commit_user_email: "github-actions[bot]@users.noreply.github.com"
+        commit_author: "github-actions[bot] <github-actions[bot]@users.noreply.github.com>"
+        skip_dirty_check: false
+        skip_fetch: false
+        skip_checkout: false
 
     - name: Lint with flake8
       run: |
