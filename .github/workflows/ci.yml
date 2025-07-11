@@ -50,11 +50,11 @@ jobs:
 
     - name: Run unit tests
       run: |
-        pytest tests/ -v --tb=short -m "not integration"
+        pytest tests/unit/ -v --tb=short
 
     - name: Run tests with coverage
       run: |
-        pytest tests/ --cov=pyfidelity --cov-report=xml --cov-report=html -m "not integration"
+        pytest tests/unit/ --cov=pyfidelity --cov-report=xml --cov-report=html
 
     - name: Upload coverage reports
       uses: codecov/codecov-action@v5

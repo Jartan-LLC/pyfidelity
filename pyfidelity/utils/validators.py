@@ -66,8 +66,8 @@ def validate_account_number(account_number: str) -> str:
     account_number = account_number.replace("-", "").replace(" ", "")
 
     # Fidelity account numbers typically start with a letter (often Z) followed by digits
-    # or are all digits, and are usually 8-10 characters long
-    if not re.match(r"^[A-Z]?\d{7,9}$", account_number):
+    # or are all digits, and are usually 6-10 characters long
+    if not re.match(r"^[A-Z]?\d{6,9}$", account_number):
         raise ValidationError(f"Invalid account number format: {account_number}")
 
     return account_number

@@ -75,14 +75,14 @@ class BaseAccountModule:
 
         if "roth" in nickname_lower:
             return AccountType.ROTH_IRA
-        elif "traditional" in nickname_lower or "ira" in nickname_lower:
-            return AccountType.TRADITIONAL_IRA
         elif "rollover" in nickname_lower:
             return AccountType.ROLLOVER_IRA
         elif "sep" in nickname_lower:
             return AccountType.SEP_IRA
         elif "simple" in nickname_lower:
             return AccountType.SIMPLE_IRA
+        elif "traditional" in nickname_lower or "ira" in nickname_lower:
+            return AccountType.TRADITIONAL_IRA
         elif "joint" in nickname_lower:
             return AccountType.JOINT
         elif "trust" in nickname_lower:
@@ -111,6 +111,87 @@ class BaseAccountModule:
         except Exception:
             logger.warning(f"Could not parse currency value: {value}")
             return Decimal("0")
+
+    def _parse_positions_csv(self, csv_content: str) -> Dict[str, List[Position]]:
+        """Parse positions from CSV content."""
+        positions_by_account = {}
+
+        try:
+            # Handle empty CSV content
+            if not csv_content or not csv_content.strip():
+                return positions_by_account
+
+            # Parse CSV
+            csv_reader = csv.DictReader(csv_content.splitlines())
+
+            # Verify required fields
+            required_fields = [
+                "Account Number",
+                "Account Name",
+                "Symbol",
+                "Description",
+                "Quantity",
+                "Last Price",
+                "Current Value",
+            ]
+
+            # Check if fieldnames exist and contain required fields
+            if not csv_reader.fieldnames or not all(field in csv_reader.fieldnames for field in required_fields):
+                raise AccountError("CSV missing required fields")
+
+            for row in csv_reader:
+                # Skip empty rows
+                if not row.get("Account Number"):
+                    continue
+
+                # Skip disclaimer rows
+                if "and" in row["Account Number"]:
+                    break
+
+                # Skip managed accounts (start with 'Y')
+                if row["Account Number"].startswith("Y"):
+                    continue
+
+                account_number = row["Account Number"].strip().upper()
+                symbol = row["Symbol"].strip().upper()
+
+                # Parse values
+                try:
+                    quantity = self._clean_currency_value(row["Quantity"])
+                    last_price = self._clean_currency_value(row["Last Price"])
+                    market_value = self._clean_currency_value(row["Current Value"])
+                except Exception:
+                    continue  # Skip rows with invalid data
+
+                # Determine position type
+                position_type = (
+                    PositionType.CASH
+                    if symbol in ["SPAXX", "FDRXX", "FDVXX"]
+                    else PositionType.LONG
+                )
+
+                # Create position
+                position = Position(
+                    symbol=symbol,
+                    quantity=quantity,
+                    account_number=account_number,
+                    last_price=last_price,
+                    market_value=market_value,
+                    position_type=position_type,
+                    description=row.get("Description", "").strip(),
+                    last_updated=datetime.now(),
+                )
+
+                # Add to account's positions
+                if account_number not in positions_by_account:
+                    positions_by_account[account_number] = []
+
+                positions_by_account[account_number].append(position)
+
+            return positions_by_account
+
+        except Exception as e:
+            raise AccountError(f"Failed to parse positions CSV: {e}") from e
 
 
 class AsyncAccountModule(BaseAccountModule):
@@ -293,6 +374,9 @@ class AsyncAccountModule(BaseAccountModule):
             else:
                 return all_positions
 
+        except AccountNotFoundError:
+            # Re-raise AccountNotFoundError without wrapping
+            raise
         except Exception as e:
             logger.error(f"Failed to get positions: {e}")
             raise AccountError(f"Failed to retrieve positions: {e}") from e
@@ -324,82 +408,6 @@ class AsyncAccountModule(BaseAccountModule):
 
         except Exception as e:
             raise AccountError(f"Failed to download positions CSV: {e}") from e
-
-    def _parse_positions_csv(self, csv_content: str) -> Dict[str, List[Position]]:
-        """Parse positions from CSV content."""
-        positions_by_account = {}
-
-        try:
-            # Parse CSV
-            csv_reader = csv.DictReader(csv_content.splitlines())
-
-            # Verify required fields
-            required_fields = [
-                "Account Number",
-                "Account Name",
-                "Symbol",
-                "Description",
-                "Quantity",
-                "Last Price",
-                "Current Value",
-            ]
-
-            if not all(field in csv_reader.fieldnames for field in required_fields):
-                raise AccountError("CSV missing required fields")
-
-            for row in csv_reader:
-                # Skip empty rows
-                if not row.get("Account Number"):
-                    continue
-
-                # Skip disclaimer rows
-                if "and" in row["Account Number"]:
-                    break
-
-                # Skip managed accounts (start with 'Y')
-                if row["Account Number"].startswith("Y"):
-                    continue
-
-                account_number = row["Account Number"].strip().upper()
-                symbol = row["Symbol"].strip().upper()
-
-                # Parse values
-                try:
-                    quantity = self._clean_currency_value(row["Quantity"])
-                    last_price = self._clean_currency_value(row["Last Price"])
-                    market_value = self._clean_currency_value(row["Current Value"])
-                except Exception:
-                    continue  # Skip rows with invalid data
-
-                # Determine position type
-                position_type = (
-                    PositionType.CASH
-                    if symbol in ["SPAXX", "FDRXX", "FDVXX"]
-                    else PositionType.LONG
-                )
-
-                # Create position
-                position = Position(
-                    symbol=symbol,
-                    quantity=quantity,
-                    account_number=account_number,
-                    last_price=last_price,
-                    market_value=market_value,
-                    position_type=position_type,
-                    description=row.get("Description", "").strip(),
-                    last_updated=datetime.now(),
-                )
-
-                # Add to account's positions
-                if account_number not in positions_by_account:
-                    positions_by_account[account_number] = []
-
-                positions_by_account[account_number].append(position)
-
-            return positions_by_account
-
-        except Exception as e:
-            raise AccountError(f"Failed to parse positions CSV: {e}") from e
 
     async def get_account_summary(self) -> AccountSummary:
         """
@@ -631,6 +639,9 @@ class SyncAccountModule(BaseAccountModule):
             else:
                 return all_positions
 
+        except AccountNotFoundError:
+            # Re-raise AccountNotFoundError without wrapping
+            raise
         except Exception as e:
             logger.error(f"Failed to get positions: {e}")
             raise AccountError(f"Failed to retrieve positions: {e}") from e
@@ -660,82 +671,6 @@ class SyncAccountModule(BaseAccountModule):
 
         except Exception as e:
             raise AccountError(f"Failed to download positions CSV: {e}") from e
-
-    def _parse_positions_csv(self, csv_content: str) -> Dict[str, List[Position]]:
-        """Parse positions from CSV content."""
-        positions_by_account = {}
-
-        try:
-            # Parse CSV
-            csv_reader = csv.DictReader(csv_content.splitlines())
-
-            # Verify required fields
-            required_fields = [
-                "Account Number",
-                "Account Name",
-                "Symbol",
-                "Description",
-                "Quantity",
-                "Last Price",
-                "Current Value",
-            ]
-
-            if not all(field in csv_reader.fieldnames for field in required_fields):
-                raise AccountError("CSV missing required fields")
-
-            for row in csv_reader:
-                # Skip empty rows
-                if not row.get("Account Number"):
-                    continue
-
-                # Skip disclaimer rows
-                if "and" in row["Account Number"]:
-                    break
-
-                # Skip managed accounts (start with 'Y')
-                if row["Account Number"].startswith("Y"):
-                    continue
-
-                account_number = row["Account Number"].strip().upper()
-                symbol = row["Symbol"].strip().upper()
-
-                # Parse values
-                try:
-                    quantity = self._clean_currency_value(row["Quantity"])
-                    last_price = self._clean_currency_value(row["Last Price"])
-                    market_value = self._clean_currency_value(row["Current Value"])
-                except Exception:
-                    continue  # Skip rows with invalid data
-
-                # Determine position type
-                position_type = (
-                    PositionType.CASH
-                    if symbol in ["SPAXX", "FDRXX", "FDVXX"]
-                    else PositionType.LONG
-                )
-
-                # Create position
-                position = Position(
-                    symbol=symbol,
-                    quantity=quantity,
-                    account_number=account_number,
-                    last_price=last_price,
-                    market_value=market_value,
-                    position_type=position_type,
-                    description=row.get("Description", "").strip(),
-                    last_updated=datetime.now(),
-                )
-
-                # Add to account's positions
-                if account_number not in positions_by_account:
-                    positions_by_account[account_number] = []
-
-                positions_by_account[account_number].append(position)
-
-            return positions_by_account
-
-        except Exception as e:
-            raise AccountError(f"Failed to parse positions CSV: {e}") from e
 
     def get_account_summary(self) -> AccountSummary:
         """

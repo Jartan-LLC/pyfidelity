@@ -136,6 +136,7 @@ dmypy.json
 # Test configuration files with credentials
 tests/config.local.py
 tests/credentials.json
+tests/integration/credentials.local.py
 .env.test
 .env.local
 
@@ -143,6 +144,16 @@ tests/credentials.json
 browser_data/
 sessions/
 *.session
+
+# Development environment
+activate_dev.sh
+activate_dev.bat
+test_unit.sh
+test_unit.bat
+test_integration.sh
+test_integration.bat
+test_coverage.sh
+test_coverage.bat
 
 # IDE files
 .vscode/
