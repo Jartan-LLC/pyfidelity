@@ -585,6 +585,9 @@ class FidelityAutomation:
                 timeout=60000,
             )
 
+            # Apply workaround for Fidelity login page JavaScript loading issues
+            self._handle_fidelity_login_page_loading()
+
             # Login page
             self.page.get_by_label("Username", exact=True).click()
             self.page.get_by_label("Username", exact=True).fill(username)
@@ -1352,6 +1355,63 @@ class FidelityAutomation:
         # return a list of filenames
         return saved_files
 
+    def _handle_fidelity_login_page_loading(self):
+        """Handle Fidelity login page JavaScript loading issues."""
+        try:
+            # Wait a bit for initial page load
+            import time
+            time.sleep(2)
+            
+            # Check if login form is visible
+            username_visible = self.page.get_by_label("Username", exact=True).is_visible()
+            
+            if not username_visible:
+                print("Login form not visible, applying navigation workaround")
+                
+                # Try to find and click "Open an account" or similar link to trigger JS loading
+                account_links = [
+                    'a[href*="account"]',
+                    'a:has-text("Open an account")',
+                    'a:has-text("sign up")',
+                    'a[href*="signup"]'
+                ]
+                
+                for link_selector in account_links:
+                    try:
+                        if self.page.locator(link_selector).is_visible():
+                            print(f"Clicking {link_selector} to trigger page loading")
+                            self.page.locator(link_selector).click()
+                            
+                            # Wait for the new page to load
+                            time.sleep(10)
+                            self.page.wait_for_load_state()
+                            
+                            # Navigate back to login page
+                            print("Navigating back to login page")
+                            self.page.go_back()
+                            
+                            # Wait for login form to appear
+                            time.sleep(2)
+                            self.page.wait_for_load_state()
+                            
+                            # Check if login form is now visible
+                            username_visible = self.page.get_by_label("Username", exact=True).is_visible()
+                            if username_visible:
+                                print("Login form now visible after workaround")
+                                return
+                            break
+                    except Exception as e:
+                        print(f"Failed to click {link_selector}: {e}")
+                        continue
+                
+                if not username_visible:
+                    print("Login form still not visible after workaround attempts")
+            else:
+                print("Login form is visible, no workaround needed")
+                
+        except Exception as e:
+            print(f"Error in Fidelity login page handling: {e}")
+
     def wait_for_loading_sign(self, timeout: int = 30000):
         """
         Waits for known loading signs present in Fidelity by looping through a list of discovered types.
@@ -1499,4 +1559,3 @@ def validate_stocks(stocks: list):
                 print("value: float")
                 return False
     return True
-
