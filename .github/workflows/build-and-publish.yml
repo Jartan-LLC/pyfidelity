@@ -55,7 +55,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     if: "startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/legacy-maintenance'"
-    environment: Production
+    environment: pypi
 
     steps:
     - uses: actions/checkout@v4
