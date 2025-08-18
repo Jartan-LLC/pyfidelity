@@ -4,14 +4,14 @@ with open("README.md", "r") as f:
     long_description = f.read()
 
 setup(
-    name="fidelity-api",
-    version="0.0.14",
-    author="Kenneth Tang",
+    name="pyfidelity",
+    version="0.0.15",
+    author="Greenseed Industries",
     description="An unofficial API for Fidelity",
     long_description=long_description,
     long_description_content_type="text/markdown",
     license="GPL",
-    url="https://github.com/kennyboy106/fidelity-api",
+    url="https://github.com/the-Jamz/pyfidelity",
     keywords=["FIDELITY", "API"],
     install_requires=["playwright", "playwright-stealth", "pyotp"],
     packages=["fidelity"],
