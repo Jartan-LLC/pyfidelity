@@ -1,4 +1,4 @@
-from fidelity import fidelity
+from pyfidelity import fidelity
 
 browser = fidelity.FidelityAutomation(headless=False, save_state=False)
 

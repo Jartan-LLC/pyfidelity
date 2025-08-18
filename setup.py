@@ -14,5 +14,5 @@ setup(
     url="https://github.com/the-Jamz/pyfidelity",
     keywords=["FIDELITY", "API"],
     install_requires=["playwright", "playwright-stealth", "pyotp"],
-    packages=["fidelity"],
+    packages=["pyfidelity"],
 )
