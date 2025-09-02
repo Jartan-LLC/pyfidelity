@@ -579,6 +579,13 @@ class FidelityAutomation:
             Initial login attempt failed.
         """
         try:
+
+            # Go to main fidelity page first
+            self.page.goto(
+                url="https://digital.fidelity.com",
+                timeout=10000
+            )
+            
             # Go to the login page
             self.page.goto(
                 url="https://digital.fidelity.com/prgw/digital/login/full-page",
@@ -586,7 +593,7 @@ class FidelityAutomation:
             )
 
             # Apply workaround for Fidelity login page JavaScript loading issues
-            self._handle_fidelity_login_page_loading()
+            # self._handle_fidelity_login_page_loading()
 
             # Login page
             self.page.get_by_label("Username", exact=True).click()
