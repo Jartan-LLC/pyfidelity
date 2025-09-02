@@ -5,7 +5,7 @@ with open("README.md", "r") as f:
 
 setup(
     name="pyfidelity",
-    version="0.0.16",
+    version="0.0.17",
     author="Greenseed Industries",
     description="An unofficial API for Fidelity",
     long_description=long_description,
