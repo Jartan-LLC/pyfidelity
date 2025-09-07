@@ -14,26 +14,13 @@ class BrowserConfig:
     """Browser configuration settings."""
 
     headless: bool = True
-    timeout: int = 30000  # milliseconds
-    viewport_width: int = 1920
-    viewport_height: int = 1080
-    user_agent: str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+    timeout: int = 15000  # milliseconds
 
     # Stealth settings
     stealth_enabled: bool = True
     disable_webgl: bool = True
     disable_software_rasterizer: bool = True
-
-
-@dataclass
-class RetryConfig:
-    """Retry configuration for operations."""
-
-    max_attempts: int = 3
-    base_delay: float = 1.0  # seconds
-    max_delay: float = 60.0  # seconds
-    exponential_base: float = 2.0
-    jitter: bool = True
+    useragent: str = None
 
 
 @dataclass
@@ -61,33 +48,32 @@ class FidelityConfig:
     # CSS Selectors
     SELECTORS = {
         # Login page
-        "username_input": 'input[name="username"]',
-        "password_input": 'input[name="password"]',
-        "login_button": 'button[type="submit"]',
+        "username_input": '#dom-username-input',
+        "password_input": '#dom-pswd-input',
+        "login_button": 'button:has-text("Log in")',
         "totp_input": 'input[placeholder="XXXXXX"]',
         "continue_button": 'button:has-text("Continue")',
         "submit_button": 'button:has-text("Submit")',
         "save_device_checkbox": 'label:has-text("Don\'t ask me again")',
         # Navigation
-        "loading_spinner": ".pvd-spinner__mask-inner",
-        "loading_overlay": ".loading-spinner-mask-after",
+        "fidelity_loading": [".pvd-spinner__mask-inner", ".loading-spinner-mask-after", "pvd-loading-spinner"],
         # Account page
         "account_dropdown": "#dest-acct-dropdown",
-        "account_option": '[role="option"]',
+        "account_option": 'option',
         # Trading page
-        "symbol_input": 'input[label="Symbol"]',
+        "symbol_input": '#eq-ticket-dest-symbol',
         "quantity_input": "#eqt-mts-stock-quatity",
         "action_dropdown": ".eq-ticket-action-label",
         "order_type_dropdown": "#dest-dropdownlist-button-ordertype",
-        "limit_price_input": 'input[label="Limit price"]',
+        "limit_price_input": '#eqt-mts-limit-price',
         "preview_button": 'button:has-text("Preview order")',
         "place_order_button": 'button:has-text("Place order")',
         # Transfer page
-        "from_dropdown": 'select[label="From"]',
-        "to_dropdown": 'select[label="To"]',
+        "from_dropdown": 'select:first-of-type',
+        "to_dropdown": 'select:last-of-type',
         "transfer_amount_input": "#transfer-amount",
         # Common elements
-        "error_dialog": '[role="dialog"]',
+        "error_dialog": 'div[role="dialog"]',
         "error_message": ".pvd-inline-alert__content",
         "success_message": 'text="Order received"',
     }
@@ -101,7 +87,6 @@ class FidelityConfig:
 
     # Default configuration instances
     browser: BrowserConfig = BrowserConfig()
-    retry: RetryConfig = RetryConfig()
     timeouts: TimeoutConfig = TimeoutConfig()
 
     @classmethod
@@ -114,10 +99,7 @@ class FidelityConfig:
             os.getenv("FIDELITY_HEADLESS", "true").lower() == "true"
         )
         config.browser.timeout = int(os.getenv("FIDELITY_TIMEOUT", "30000"))
-
-        # Retry config from env
-        config.retry.max_attempts = int(os.getenv("FIDELITY_MAX_RETRIES", "3"))
-        config.retry.base_delay = float(os.getenv("FIDELITY_RETRY_DELAY", "1.0"))
+        config.browser.useragent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:109.0) Gecko/20100101 Firefox/118.0"
 
         return config
 

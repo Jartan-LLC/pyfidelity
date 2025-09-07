@@ -5,102 +5,85 @@ Handles login, 2FA, session management, and authentication state.
 """
 
 import asyncio
-import pyotp
-from typing import Optional, Tuple, Union
-from datetime import datetime, timedelta
+from datetime import datetime, timezone
+from typing import Any, Dict, Optional, Tuple
 
+import pyotp
+
+from .browser import AsyncBrowserManager
 from ..config import config
 from ..exceptions import (
+    AppNotificationRequiredError,
     AuthenticationError,
+    ElementNotFoundError,
+    SessionStateError,
+    SessionValidationError,
+    SMSCodeRequiredError,
+    TOTPCodeRequiredError,
     TwoFactorAuthError,
-    SessionExpiredError,
-    ValidationError,
-    BrowserError,
 )
-from ..utils.logging import get_logger, sanitize_for_logging
+from ..models.session import SessionData
+from ..utils.logging import get_logger
 from ..utils.validators import validate_non_empty_string
-from ..utils.retry import retry_with_backoff
-from .browser import AsyncBrowserManager, SyncBrowserManager
 
 logger = get_logger(__name__)
 
 
-class BaseAuthModule:
-    """Base authentication module with common functionality."""
+class AsyncAuthModule:
+    """Async authentication module."""
 
-    def __init__(self, browser_manager: Union[AsyncBrowserManager, SyncBrowserManager]):
+    def __init__(self, browser_manager: AsyncBrowserManager):
         self.browser = browser_manager
-        self._authenticated = False
-        self._session_expires_at: Optional[datetime] = None
-        self._username: Optional[str] = None
+        self._session_data: SessionData = self._create_blank_session_data()
 
     @property
     def is_authenticated(self) -> bool:
         """Check if currently authenticated."""
-        if not self._authenticated:
+        if not self._session_data.is_authenticated:
             return False
 
         # Check session expiration
-        if self._session_expires_at and datetime.now() >= self._session_expires_at:
-            logger.info("Session expired")
-            self._authenticated = False
-            return False
+        if self._session_data.expires_at:
+            # Ensure we compare UTC to UTC
+            now_utc = datetime.now(timezone.utc)
+            if now_utc >= self._session_data.expires_at:
+                self._clear_authentication()
+                return False
 
         return True
 
     @property
     def username(self) -> Optional[str]:
         """Get the authenticated username."""
-        return self._username if self.is_authenticated else None
+        return self._session_data.username if self.is_authenticated else None
 
-    def _set_authenticated(
-        self, username: str, session_duration_hours: int = 8
-    ) -> None:
-        """Mark as authenticated with session expiration."""
-        self._authenticated = True
-        self._username = username
-        self._session_expires_at = datetime.now() + timedelta(
-            hours=session_duration_hours
+    def _create_blank_session_data(self) -> SessionData:
+        """Create a blank/unauthenticated session data object."""
+        now = datetime.now(timezone.utc)
+        return SessionData(
+            username="",
+            created_at=now,
+            last_validated_at=now,
+            browser_state={},
+            is_authenticated=False,
+            expires_at=None,
+            metadata={}
         )
-        logger.info(f"Authentication successful for user: {username}")
 
     def _clear_authentication(self) -> None:
         """Clear authentication state."""
-        self._authenticated = False
-        self._username = None
-        self._session_expires_at = None
-        logger.info("Authentication cleared")
+        self._session_data = self._create_blank_session_data()
 
     def _validate_login_params(self, username: str, password: str) -> Tuple[str, str]:
         """Validate login parameters."""
-        try:
-            username = validate_non_empty_string(username, "Username")
-            password = validate_non_empty_string(password, "Password")
-            return username, password
-        except ValidationError as e:
-            raise AuthenticationError(f"Invalid login parameters: {e}") from e
+        username = validate_non_empty_string(username, "Username")
+        password = validate_non_empty_string(password, "Password")
+        return username, password
 
-    def _generate_totp_code(self, totp_secret: str) -> str:
-        """Generate TOTP code from secret."""
-        try:
-            totp = pyotp.TOTP(totp_secret)
-            return totp.now()
-        except Exception as e:
-            raise TwoFactorAuthError(f"Failed to generate TOTP code: {e}") from e
-
-
-class AsyncAuthModule(BaseAuthModule):
-    """Async authentication module."""
-
-    def __init__(self, browser_manager: AsyncBrowserManager):
-        super().__init__(browser_manager)
-
-    @retry_with_backoff(max_attempts=2)
     async def login(
         self,
         username: str,
         password: str,
-        totp_secret: Optional[str] = None,
         save_device: bool = True,
     ) -> bool:
         """
@@ -109,7 +92,6 @@ class AsyncAuthModule(BaseAuthModule):
         Args:
             username: Fidelity username
             password: Fidelity password
-            totp_secret: TOTP secret for 2FA (optional)
             save_device: Whether to save device for future logins
 
         Returns:
@@ -119,13 +101,20 @@ class AsyncAuthModule(BaseAuthModule):
             AuthenticationError: If login fails
             TwoFactorAuthError: If 2FA is required but not provided
         """
-        username, password = self._validate_login_params(username, password)
-
-        logger.info(f"Starting login process for user: {username}")
 
         try:
+            username, password = self._validate_login_params(username, password)
+
+            # Start browser
+            await self.browser.start()
+
+            # Start with base Fidelity page
+            await self.browser.goto(config.BASE_URL)
+            await self.browser.wait_for_loading()
+
             # Navigate to login page
             await self.browser.goto(config.LOGIN_URL)
+            await self.browser.wait_for_loading()
 
             # Fill login form
             await self.browser.fill(config.SELECTORS["username_input"], username)
@@ -133,413 +122,284 @@ class AsyncAuthModule(BaseAuthModule):
             await self.browser.click(config.SELECTORS["login_button"])
 
             # Wait for page to load
-            await self.browser.wait_for_loading_to_finish()
-            await asyncio.sleep(1)  # Additional wait for page transitions
-            await self.browser.wait_for_loading_to_finish()
+            await self.browser.wait_for_loading()
 
-            # Check if we're at the summary page (login successful)
-            if "summary" in self.browser.url:
-                self._set_authenticated(username)
-                return True
+            # Check that credentials were valid
+            if await self.browser.select('p:has-text("You\'ve entered an incorrect username or password")'): # TODO check works
+                raise AuthenticationError("Invalid username or password")
+            
+            # Check we're not ratelimited by checking for header text: "Sorry, we can't complete this action right now."
+            if await self.browser.select('h1:has-text("Sorry, we can\'t complete this action right now.")'):
+                raise AuthenticationError("Login rate limit exceeded. Please try again later.")
 
-            # Check if we need 2FA
-            if "login" in self.browser.url:
-                return await self._handle_2fa(totp_secret, save_device, username)
+            # Set session data with username
+            self._session_data.username = username
 
-            # If we're not at summary or login page, something went wrong
-            raise AuthenticationError(
-                f"Unexpected page after login: {self.browser.url}"
-            )
+            # Handle any 2FA flows
+            # This will return True if 2fa is unnecessary, or raise an error if 2FA is required
+            await self._handle_2fa(save_device)
 
-        except (BrowserError, ValidationError) as e:
-            logger.error(f"Login failed for user {username}: {e}")
-            raise AuthenticationError(f"Login failed: {e}") from e
+            # Check if login was successful using session validation
+            return await self.validate_session()
+        
+        except AppNotificationRequiredError:
+            raise
+        except TOTPCodeRequiredError:
+            raise
+        except AuthenticationError:
+            await self.browser.close()
+            raise
+        except Exception as e:
+            await self.browser.close()
+            raise
 
     async def _handle_2fa(
-        self, totp_secret: Optional[str], save_device: bool, username: str
+        self, save_device: bool
     ) -> bool:
-        """Handle 2FA authentication flow."""
-        logger.info("2FA required")
-
-        # Wait for 2FA widget to load
-        await self.browser.wait_for_selector("#dom-widget div", timeout=5000)
-
-        # Check if TOTP is available and we have the secret
-        if (
-            totp_secret
-            and await self.browser.is_visible('input[placeholder="XXXXXX"]')
-            and await self.browser.is_visible(
-                '[role="heading"]:has-text("Enter the code from your")'
-            )
-        ):
-
-            logger.debug("Using TOTP for 2FA")
-            code = self._generate_totp_code(totp_secret)
-            return await self._submit_2fa_code(code, save_device, username)
-
-        # Check if authenticator app is required but we don't have secret
-        if await self.browser.is_visible(
-            'text="Enter the code from your authenticator app"'
-        ):
-            raise TwoFactorAuthError(
-                "Authenticator app code required but TOTP secret not provided"
-            )
-
-        # Handle push notification flow
-        if await self.browser.is_visible('[role="link"]:has-text("Try another way")'):
-            if save_device:
-                await self._check_save_device()
-
-            # Click alternate verification method
-            await self.browser.click('[role="link"]:has-text("Try another way")')
-
-        # Request SMS code
-        await self.browser.click('[role="button"]:has-text("Text me the code")')
-        await self.browser.wait_for_selector('input[placeholder="XXXXXX"]')
-
-        # At this point, user needs to provide SMS code manually
-        raise TwoFactorAuthError(
-            "SMS code required. Please call login_with_sms_code() with the received code."
-        )
-
-    async def login_with_sms_code(
-        self, sms_code: str, save_device: bool = True
-    ) -> bool:
-        """
-        Complete login with SMS 2FA code.
-
+        """Handle 2FA authentication flow.
+        
         Args:
-            sms_code: SMS verification code
-            save_device: Whether to save device
+            save_device: Whether to save device for future logins
+
+        Returns:
+            True if 2FA does not appear required
+
+        Raises:
+            AppNotificationRequiredError: If app notification acceptance is required
+            TOTPCodeRequiredError: If TOTP code is required
+            TwoFactorAuthError for other 2FA-related errors
+        
+        """
+
+        try:
+
+            # Check if we even need 2fa by checking for presence of "All accounts" header from the portfolio
+            if await self.browser.select('text="All accounts"'): # TODO check works
+                return True
+
+            # Wait for 2FA widget to load
+            await self.browser.wait_for_selector("#dom-widget div", timeout=5000)
+            
+            # If save_device is requested, check the checkbox if available
+            if save_device:
+                await self._save_device()
+
+            # If TOTP is required, raise error
+            if await self.browser.is_visible('input[placeholder="XXXXX"]') and await self.browser.is_visible('text="Enter the code from your"'):
+                raise TOTPCodeRequiredError(
+                    "TOTP code required. Please call submit_2fa() with the code."
+                )
+            
+            # If push notification is required, handle that flow
+            if await self.browser.is_visible('button:has-text("Send notification")'):
+                await self.browser.click('button:has-text("Send notification")')
+                raise AppNotificationRequiredError(
+                    "App notification sent. Please approve it on your device and then call confirm_2fa()."
+                )
+            
+            # This should never get reached. Raise error.
+            raise TwoFactorAuthError(f"Unknown 2FA screen encountered: {self.browser.url}")
+
+        except TOTPCodeRequiredError:
+            raise
+        except AppNotificationRequiredError:
+            raise
+        except Exception as e:
+            raise TwoFactorAuthError(f"2FA handling failed: {e}") from e
+    
+    async def confirm_2fa(self) -> bool:
+        """
+        Confirm login after approving app notification.
 
         Returns:
             True if login successful
 
         Raises:
-            AuthenticationError: If login fails
+            TwoFactorAuthError: If confirmation fails
+            SMSCodeRequiredError: If SMS code is required instead
+        """
+        try:
+            # Check that we aren't still on the waiting for approval screen or if we timed out
+            if (await self.browser.select('h1:has-text("We sent a notification to")')
+                or await self.browser.select('h1:has-text("Too much time has passed")') # TODO check timeout selector works
+            ):
+                await self.browser.click('a:has-text("Try another way")')
+                await self.browser.wait_for_loading()
+                await self.browser.click('button:has-text("Text me the code")')
+                raise SMSCodeRequiredError(
+                    "SMS code required. Please call submit_2fa() with the received code.")
+            
+            # Validate session
+            return await self.validate_session()
+
+        except SMSCodeRequiredError:
+            raise
+        except Exception as e:
+            raise TwoFactorAuthError(f"2FA confirmation failed: {e}") from e
+
+    async def submit_2fa(
+        self, code: str, save_device: bool = True
+    ) -> bool:
+        """
+        Complete login with 2FA code.
+
+        Args:
+            code: SMS or TOTP verification code
+
+        Returns:
+            True: If login successful
+
+        Raises:
             TwoFactorAuthError: If code is invalid
         """
         try:
-            sms_code = validate_non_empty_string(sms_code, "SMS code")
-        except ValidationError as e:
-            raise TwoFactorAuthError(f"Invalid SMS code: {e}") from e
+            code = validate_non_empty_string(code, "SMS code")
 
-        logger.info("Completing login with SMS code")
+            # If save_device is requested, check the checkbox if available
+            if save_device:
+                await self._save_device()
 
-        try:
-            return await self._submit_2fa_code(
-                sms_code, save_device, self._username or "unknown"
-            )
+            await self._submit_2fa_code(code)
+            
+            return await self.validate_session()
         except Exception as e:
-            logger.error(f"SMS code login failed: {e}")
-            raise TwoFactorAuthError(f"SMS code login failed: {e}") from e
+            raise TwoFactorAuthError(f"2FA submission failed: {e}") from e
 
     async def _submit_2fa_code(
-        self, code: str, save_device: bool, username: str
-    ) -> bool:
+        self, code: str
+    ) -> None:
         """Submit 2FA code and complete authentication."""
         # Fill the code
         await self.browser.fill('input[placeholder="XXXXXX"]', code)
 
-        # Save device if requested
-        if save_device:
-            await self._check_save_device()
-
         # Submit the code
-        if await self.browser.is_visible('[role="button"]:has-text("Continue")'):
-            await self.browser.click('[role="button"]:has-text("Continue")')
+        if await self.browser.is_visible('button:has-text("Continue")'):
+            await self.browser.click('button:has-text("Continue")')
         else:
-            await self.browser.click('[role="button"]:has-text("Submit")')
+            await self.browser.click('button:has-text("Submit")')
 
         # Wait for navigation
-        await self.browser.wait_for_loading_to_finish()
+        await self.browser.wait_for_loading()
 
-        # Check if we reached the summary page
-        try:
-            await self.browser.wait_for_selector(
-                f'[href*="summary"]', timeout=config.timeouts.login
-            )
-
-            if "summary" in self.browser.url:
-                self._set_authenticated(username)
-                return True
-            else:
-                raise TwoFactorAuthError("2FA code appears to be invalid")
-
-        except Exception as e:
-            raise TwoFactorAuthError(f"2FA verification failed: {e}") from e
-
-    async def _check_save_device(self) -> None:
+    async def _save_device(self) -> None: # TODO refactor
         """Check the save device checkbox if available."""
-        try:
-            save_device_selector = 'label:has-text("Don\'t ask me again")'
-            if await self.browser.is_visible(save_device_selector):
-                await self.browser.click(save_device_selector)
+        save_device_selector = config.SELECTORS["save_device_checkbox"]
+        if await self.browser.is_visible(save_device_selector):
+            await self.browser.click(save_device_selector)
 
-                # Verify it was checked
-                checkbox_checked = await self.browser.page.is_checked(
-                    f"{save_device_selector} input"
-                )
-                if not checkbox_checked:
-                    logger.warning("Failed to check 'Don't ask me again' checkbox")
-        except Exception as e:
-            logger.warning(f"Could not save device: {e}")
+                # # Verify it was checked
+                # checkbox_checked = await self.browser.is_checked(
+                #     f"{save_device_selector} input"
+                # )
+                # if not checkbox_checked:
+                #     logger.warning("Failed to check 'Don't ask me again' checkbox")
 
     async def logout(self) -> None:
-        """Logout and clear session."""
-        logger.info("Logging out")
+        """Clears authentication state and closes browser."""
         self._clear_authentication()
+        await self.browser.close()
 
         # Could implement actual logout navigation here if needed
-        # For now, just clear the authentication state
-
-    async def check_session(self) -> bool:
+        # For now, just clear the authentication state and browser
+        # TODO
+ 
+    async def get_current_session_data(self) -> SessionData:
         """
-        Check if current session is still valid.
-
+        Extract current authentication state for session saving.
+        
         Returns:
-            True if session is valid
+            SessionData: Current session metadata and browser state
+            
+        Raises:
+            SessionStateError: If not currently authenticated
         """
         if not self.is_authenticated:
-            return False
+            raise SessionStateError("Cannot create session data: not authenticated")
+        
+        # Get browser state from browser manager
+        browser_state = await self.browser.get_state()
+        
+        # Update browser state in session data
+        self._session_data.browser_state = browser_state
+        
+        return self._session_data
 
+    async def validate_session(self) -> bool:
+        """
+        Validate current session by checking for login redirect and connect.sid cookie.
+        
+        Returns:
+            True if session is valid
+
+        Raises:
+            SessionValidationError: If session is invalid or expired
+        """
         try:
-            # Navigate to summary page to test session
+
+            # Navigate to the summary page FIRST to prompt any cookie refreshes
             await self.browser.goto(config.SUMMARY_URL)
+            await self.browser.wait_for_loading()
 
-            # If we can access the summary page, session is valid
-            if "summary" in self.browser.url:
-                return True
-            else:
-                # Session expired, clear authentication
-                self._clear_authentication()
-                return False
-
-        except Exception as e:
-            logger.warning(f"Session check failed: {e}")
-            self._clear_authentication()
-            return False
-
-
-class SyncAuthModule(BaseAuthModule):
-    """Sync authentication module."""
-
-    def __init__(self, browser_manager: SyncBrowserManager):
-        super().__init__(browser_manager)
-
-    def login(
-        self,
-        username: str,
-        password: str,
-        totp_secret: Optional[str] = None,
-        save_device: bool = True,
-    ) -> bool:
-        """
-        Login to Fidelity with optional 2FA.
-
-        Args:
-            username: Fidelity username
-            password: Fidelity password
-            totp_secret: TOTP secret for 2FA (optional)
-            save_device: Whether to save device for future logins
-
-        Returns:
-            True if login successful
-
-        Raises:
-            AuthenticationError: If login fails
-            TwoFactorAuthError: If 2FA is required but not provided
-        """
-        username, password = self._validate_login_params(username, password)
-
-        logger.info(f"Starting login process for user: {username}")
-
-        try:
-            # Navigate to login page
-            self.browser.goto(config.LOGIN_URL)
-
-            # Fill login form
-            self.browser.fill(config.SELECTORS["username_input"], username)
-            self.browser.fill(config.SELECTORS["password_input"], password)
-            self.browser.click(config.SELECTORS["login_button"])
-
-            # Wait for page to load
-            self.browser.wait_for_loading_to_finish()
-            import time
-
-            time.sleep(1)  # Additional wait for page transitions
-            self.browser.wait_for_loading_to_finish()
-
-            # Check if we're at the summary page (login successful)
-            if "summary" in self.browser.url:
-                self._set_authenticated(username)
-                return True
-
-            # Check if we need 2FA
+            # Check that we aren't on the login page
             if "login" in self.browser.url:
-                return self._handle_2fa(totp_secret, save_device, username)
+                raise SessionValidationError("Session is not valid: redirected to login")
 
-            # If we're not at summary or login page, something went wrong
-            raise AuthenticationError(
-                f"Unexpected page after login: {self.browser.url}"
-            )
-
-        except (BrowserError, ValidationError) as e:
-            logger.error(f"Login failed for user {username}: {e}")
-            raise AuthenticationError(f"Login failed: {e}") from e
-
-    def _handle_2fa(
-        self, totp_secret: Optional[str], save_device: bool, username: str
-    ) -> bool:
-        """Handle 2FA authentication flow."""
-        logger.info("2FA required")
-
-        # Wait for 2FA widget to load
-        self.browser.wait_for_selector("#dom-widget div", timeout=5000)
-
-        # Check if TOTP is available and we have the secret
-        if (
-            totp_secret
-            and self.browser.is_visible('input[placeholder="XXXXXX"]')
-            and self.browser.is_visible(
-                '[role="heading"]:has-text("Enter the code from your")'
-            )
-        ):
-
-            logger.debug("Using TOTP for 2FA")
-            code = self._generate_totp_code(totp_secret)
-            return self._submit_2fa_code(code, save_device, username)
-
-        # Check if authenticator app is required but we don't have secret
-        if self.browser.is_visible('text="Enter the code from your authenticator app"'):
-            raise TwoFactorAuthError(
-                "Authenticator app code required but TOTP secret not provided"
-            )
-
-        # Handle push notification flow
-        if self.browser.is_visible('[role="link"]:has-text("Try another way")'):
-            if save_device:
-                self._check_save_device()
-
-            # Click alternate verification method
-            self.browser.click('[role="link"]:has-text("Try another way")')
-
-        # Request SMS code
-        self.browser.click('[role="button"]:has-text("Text me the code")')
-        self.browser.wait_for_selector('input[placeholder="XXXXXX"]')
-
-        # At this point, user needs to provide SMS code manually
-        raise TwoFactorAuthError(
-            "SMS code required. Please call login_with_sms_code() with the received code."
-        )
-
-    def login_with_sms_code(self, sms_code: str, save_device: bool = True) -> bool:
-        """
-        Complete login with SMS 2FA code.
-
-        Args:
-            sms_code: SMS verification code
-            save_device: Whether to save device
-
-        Returns:
-            True if login successful
-
-        Raises:
-            AuthenticationError: If login fails
-            TwoFactorAuthError: If code is invalid
-        """
-        try:
-            sms_code = validate_non_empty_string(sms_code, "SMS code")
-        except ValidationError as e:
-            raise TwoFactorAuthError(f"Invalid SMS code: {e}") from e
-
-        logger.info("Completing login with SMS code")
-
-        try:
-            return self._submit_2fa_code(
-                sms_code, save_device, self._username or "unknown"
-            )
-        except Exception as e:
-            logger.error(f"SMS code login failed: {e}")
-            raise TwoFactorAuthError(f"SMS code login failed: {e}") from e
-
-    def _submit_2fa_code(self, code: str, save_device: bool, username: str) -> bool:
-        """Submit 2FA code and complete authentication."""
-        # Fill the code
-        self.browser.fill('input[placeholder="XXXXXX"]', code)
-
-        # Save device if requested
-        if save_device:
-            self._check_save_device()
-
-        # Submit the code
-        if self.browser.is_visible('[role="button"]:has-text("Continue")'):
-            self.browser.click('[role="button"]:has-text("Continue")')
-        else:
-            self.browser.click('[role="button"]:has-text("Submit")')
-
-        # Wait for navigation
-        self.browser.wait_for_loading_to_finish()
-
-        # Check if we reached the summary page
-        try:
-            self.browser.wait_for_selector(
-                f'[href*="summary"]', timeout=config.timeouts.login
-            )
-
-            if "summary" in self.browser.url:
-                self._set_authenticated(username)
-                return True
+            # Get all cookies
+            cookies = await self.browser.get_cookies()
+            
+            # Look for the connect.sid session cookie
+            connect_sid = next((c for c in cookies if c['name'] == 'connect.sid'), None)
+            
+            if not connect_sid or not connect_sid.get('value', '').startswith('s%3A'):
+                raise SessionValidationError("Session is not valid: missing or invalid connect.sid cookie")
+            
+            # Extract expiration from cookie if available
+            if 'expires' in connect_sid and connect_sid['expires'] and connect_sid['expires'] != -1:
+                # Parse cookie expiration (format: "2025-09-01T23:15:37.873Z" or Unix timestamp)
+                expires_value = connect_sid['expires']
+                expires_dt = datetime.fromtimestamp(expires_value)
+                expires_dt = expires_dt.replace(tzinfo=timezone.utc)
+                
+                # Update session data with expiration
+                self._session_data.expires_at = expires_dt
+                
+                # Check if cookie is expired (compare UTC to UTC)
+                now_utc = datetime.now(timezone.utc)
+                if now_utc >= expires_dt:                    
+                    raise SessionValidationError("Session is not valid: expired")
             else:
-                raise TwoFactorAuthError("2FA code appears to be invalid")
-
-        except Exception as e:
-            raise TwoFactorAuthError(f"2FA verification failed: {e}") from e
-
-    def _check_save_device(self) -> None:
-        """Check the save device checkbox if available."""
-        try:
-            save_device_selector = 'label:has-text("Don\'t ask me again")'
-            if self.browser.is_visible(save_device_selector):
-                self.browser.click(save_device_selector)
-
-                # Verify it was checked
-                checkbox_checked = self.browser.page.is_checked(
-                    f"{save_device_selector} input"
-                )
-                if not checkbox_checked:
-                    logger.warning("Failed to check 'Don't ask me again' checkbox")
-        except Exception as e:
-            logger.warning(f"Could not save device: {e}")
-
-    def logout(self) -> None:
-        """Logout and clear session."""
-        logger.info("Logging out")
-        self._clear_authentication()
-
-    def check_session(self) -> bool:
-        """
-        Check if current session is still valid.
-
-        Returns:
-            True if session is valid
-        """
-        if not self.is_authenticated:
-            return False
-
-        try:
-            # Navigate to summary page to test session
-            self.browser.goto(config.SUMMARY_URL)
-
-            # If we can access the summary page, session is valid
-            if "summary" in self.browser.url:
-                return True
-            else:
-                # Session expired, clear authentication
-                self._clear_authentication()
-                return False
-
-        except Exception as e:
-            logger.warning(f"Session check failed: {e}")
+                # If no expiration, set it as None
+                self._session_data.expires_at = None
+            
+            # Cookie exists and is valid - update session data
+            self._session_data.is_authenticated = True
+            self._session_data.last_validated_at = datetime.now(timezone.utc)
+            
+            return True
+        except SessionValidationError:
             self._clear_authentication()
-            return False
+            raise
+
+    async def restore_from_session(self, session_data: SessionData) -> bool:
+        """
+        Restore and validate authentication state from session data.
+        
+        Args:
+            session_data: Session data to restore from
+            
+        Returns:
+            True if session restoration and validation successful
+
+        """
+        try:
+            # Store session data as our single source of truth
+            self._session_data = session_data
+            
+            # Start browser with restored state
+            await self.browser.start(browser_state=session_data.browser_state)
+            
+            # Validate the restored session
+            return await self.validate_session()
+        except Exception:
+            await self.browser.close()
+            raise

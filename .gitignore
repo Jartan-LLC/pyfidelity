@@ -144,6 +144,7 @@ tests/integration/credentials.local.py
 browser_data/
 sessions/
 *.session
+tests/integration/.session/
 
 # Development environment
 activate_dev.sh

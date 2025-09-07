@@ -8,57 +8,27 @@ import asyncio
 import csv
 import os
 import re
-from typing import List, Dict, Optional, Union
+from datetime import datetime, timezone
 from decimal import Decimal
-from datetime import datetime
+from typing import Dict, List, Optional
 
+from .browser import AsyncBrowserManager
 from ..config import config
-from ..exceptions import (
-    AccountError,
-    AccountNotFoundError,
-    BrowserError,
-    ValidationError,
-)
-from ..models.account import Account, AccountType, AccountSummary
-from ..models.position import Position, PositionType, PortfolioSummary
+from ..exceptions import AccountError
+from ..models.account import Account, AccountType
+from ..models.position import Position, PositionType
 from ..utils.logging import get_logger
-from ..utils.validators import validate_account_number
-from ..utils.retry import retry_with_backoff
-from .browser import AsyncBrowserManager, SyncBrowserManager
 
 logger = get_logger(__name__)
 
 
-class BaseAccountModule:
-    """Base account module with common functionality."""
+class AsyncAccountModule:
+    """Async account management module."""
 
-    def __init__(self, browser_manager: Union[AsyncBrowserManager, SyncBrowserManager]):
+    def __init__(self, browser_manager: AsyncBrowserManager):
         self.browser = browser_manager
-        self._accounts_cache: Dict[str, Account] = {}
-        self._positions_cache: Dict[str, List[Position]] = {}
-        self._cache_timestamp: Optional[datetime] = None
-        self._cache_duration_minutes = 5  # Cache for 5 minutes
 
-    def _is_cache_valid(self) -> bool:
-        """Check if the cache is still valid."""
-        if not self._cache_timestamp:
-            return False
-
-        cache_age = datetime.now() - self._cache_timestamp
-        return cache_age.total_seconds() < (self._cache_duration_minutes * 60)
-
-    def _clear_cache(self) -> None:
-        """Clear the accounts and positions cache."""
-        self._accounts_cache.clear()
-        self._positions_cache.clear()
-        self._cache_timestamp = None
-        logger.debug("Account cache cleared")
-
-    def _update_cache_timestamp(self) -> None:
-        """Update the cache timestamp."""
-        self._cache_timestamp = datetime.now()
-
-    def _parse_account_number_and_nickname(self, text: str) -> Optional[tuple]:
+    def _parse_account_number_and_nickname(self, text: str) -> Optional[tuple]: # TODO refactor
         """Parse account number and nickname from dropdown text."""
         # Regex to match account number in parentheses
         account_match = re.search(r"(?<=\()(Z|\d)\d{6,}(?=\))", text)
@@ -69,7 +39,7 @@ class BaseAccountModule:
             return account_match.group(0), nickname_match.group(0).strip()
         return None
 
-    def _determine_account_type(self, nickname: str) -> AccountType:
+    def _determine_account_type(self, nickname: str) -> AccountType: # TODO refactor
         """Determine account type from nickname."""
         nickname_lower = nickname.lower()
 
@@ -94,7 +64,7 @@ class BaseAccountModule:
         else:
             return AccountType.OTHER
 
-    def _clean_currency_value(self, value: str) -> Decimal:
+    def _clean_currency_value(self, value: str) -> Decimal: # TODO refactor
         """Clean and convert currency string to Decimal."""
         if not value:
             return Decimal("0")
@@ -109,612 +79,262 @@ class BaseAccountModule:
         try:
             return Decimal(clean_value)
         except Exception:
-            logger.warning(f"Could not parse currency value: {value}")
+            return Decimal("0")
+    
+    def _clean_percent_value(self, value: str) -> Decimal: # TODO refactor
+        if not value:
+            return Decimal("0")
+        
+        # Remove percentage symbols
+        clean_value = value.replace("%", "").strip()
+
+        try:
+            return Decimal(clean_value)
+        except Exception:
             return Decimal("0")
 
-    def _parse_positions_csv(self, csv_content: str) -> Dict[str, List[Position]]:
-        """Parse positions from CSV content."""
-        positions_by_account = {}
+    async def download_positions_csv(self) -> str:
+        """Download positions CSV and return content as str."""
+
+        # Navigate to summary page
+        await self.browser.goto(config.SUMMARY_URL)
+        await self.browser.wait_for_loading()
+
+        # Navigate to positions page
+        await self.browser.goto(config.POSITIONS_URL)
+        await self.browser.wait_for_loading()
+
+        await self.browser.click('button:has-text("Available Actions")')
+
+        async with self.browser.page.expect_download() as download_info:
+            await self.browser.click('[role="menuitem"]:has-text("Download")')
+        download = await download_info.value
+
+        # Save to temp file
+        current = os.getcwd()
+        positions_csv = os.path.join(current, download.suggested_filename)
+        await download.save_as(positions_csv)
 
         try:
-            # Handle empty CSV content
-            if not csv_content or not csv_content.strip():
-                return positions_by_account
-
-            # Parse CSV
-            csv_reader = csv.DictReader(csv_content.splitlines())
-
-            # Verify required fields
-            required_fields = [
-                "Account Number",
-                "Account Name",
-                "Symbol",
-                "Description",
-                "Quantity",
-                "Last Price",
-                "Current Value",
-            ]
-
-            # Check if fieldnames exist and contain required fields
-            if not csv_reader.fieldnames or not all(field in csv_reader.fieldnames for field in required_fields):
-                raise AccountError("CSV missing required fields")
-
-            for row in csv_reader:
-                # Skip empty rows
-                if not row.get("Account Number"):
-                    continue
-
-                # Skip disclaimer rows
-                if "and" in row["Account Number"]:
-                    break
-
-                # Skip managed accounts (start with 'Y')
-                if row["Account Number"].startswith("Y"):
-                    continue
-
-                account_number = row["Account Number"].strip().upper()
-                symbol = row["Symbol"].strip().upper()
-
-                # Parse values
-                try:
-                    quantity = self._clean_currency_value(row["Quantity"])
-                    last_price = self._clean_currency_value(row["Last Price"])
-                    market_value = self._clean_currency_value(row["Current Value"])
-                except Exception:
-                    continue  # Skip rows with invalid data
-
-                # Determine position type
-                position_type = (
-                    PositionType.CASH
-                    if symbol in ["SPAXX", "FDRXX", "FDVXX"]
-                    else PositionType.LONG
-                )
-
-                # Create position
-                position = Position(
-                    symbol=symbol,
-                    quantity=quantity,
-                    account_number=account_number,
-                    last_price=last_price,
-                    market_value=market_value,
-                    position_type=position_type,
-                    description=row.get("Description", "").strip(),
-                    last_updated=datetime.now(),
-                )
-
-                # Add to account's positions
-                if account_number not in positions_by_account:
-                    positions_by_account[account_number] = []
-
-                positions_by_account[account_number].append(position)
-
-            return positions_by_account
-
-        except Exception as e:
-            raise AccountError(f"Failed to parse positions CSV: {e}") from e
-
-
-class AsyncAccountModule(BaseAccountModule):
-    """Async account management module."""
-
-    def __init__(self, browser_manager: AsyncBrowserManager):
-        super().__init__(browser_manager)
-
-    @retry_with_backoff(max_attempts=3)
-    async def get_accounts(self, force_refresh: bool = False) -> List[Account]:
-        """
-        Get list of all accounts.
-
-        Args:
-            force_refresh: Force refresh from server instead of using cache
-
-        Returns:
-            List of Account objects
-
-        Raises:
-            AccountError: If unable to retrieve accounts
-        """
-        if not force_refresh and self._is_cache_valid() and self._accounts_cache:
-            logger.debug("Returning cached accounts")
-            return list(self._accounts_cache.values())
-
-        logger.info("Fetching accounts from server")
-
-        try:
-            # Navigate to transfers page to get account list
-            await self.browser.goto(config.TRANSFER_URL)
-            await self.browser.wait_for_loading_to_finish()
-
-            # Get account dropdown options
-            from_selector = config.SELECTORS["from_dropdown"]
-            await self.browser.wait_for_selector(from_selector)
-
-            # Get all options from the dropdown
-            options = await self.browser.page.locator(f"{from_selector} option").all()
-
-            accounts = []
-            for option in options:
-                option_text = await option.inner_text()
-                parsed = self._parse_account_number_and_nickname(option_text)
-
-                if parsed:
-                    account_number, nickname = parsed
-                    account_type = self._determine_account_type(nickname)
-
-                    # Get withdrawal balance by selecting this account
-                    option_value = await option.get_attribute("value")
-                    if option_value:
-                        await self.browser.select_option(from_selector, option_value)
-                        await asyncio.sleep(0.1)  # Wait for balance to update
-
-                        # Get the available balance
-                        try:
-                            balance_text = await self.browser.get_text(
-                                "tr.pvd-table__row:nth-child(2) > td:nth-child(2)"
-                            )
-                            available_cash = self._clean_currency_value(balance_text)
-                        except Exception:
-                            available_cash = None
-                    else:
-                        available_cash = None
-
-                    account = Account(
-                        account_number=account_number,
-                        nickname=nickname,
-                        account_type=account_type,
-                        available_cash=available_cash,
-                        last_updated=datetime.now(),
-                    )
-
-                    accounts.append(account)
-                    self._accounts_cache[account_number] = account
-
-            self._update_cache_timestamp()
-            logger.info(f"Retrieved {len(accounts)} accounts")
-            return accounts
-
-        except Exception as e:
-            logger.error(f"Failed to get accounts: {e}")
-            raise AccountError(f"Failed to retrieve accounts: {e}") from e
-
-    async def get_account(self, account_number: str) -> Account:
-        """
-        Get a specific account by account number.
-
-        Args:
-            account_number: Account number to retrieve
-
-        Returns:
-            Account object
-
-        Raises:
-            AccountNotFoundError: If account not found
-            ValidationError: If account number is invalid
-        """
-        try:
-            account_number = validate_account_number(account_number)
-        except ValidationError as e:
-            raise ValidationError(f"Invalid account number: {e}") from e
-
-        # Check cache first
-        if self._is_cache_valid() and account_number in self._accounts_cache:
-            return self._accounts_cache[account_number]
-
-        # Get all accounts and find the requested one
-        accounts = await self.get_accounts()
-
-        for account in accounts:
-            if account.account_number == account_number:
-                return account
-
-        raise AccountNotFoundError(f"Account not found: {account_number}")
-
-    @retry_with_backoff(max_attempts=3)
-    async def get_positions(
-        self, account_number: Optional[str] = None, force_refresh: bool = False
-    ) -> Union[List[Position], Dict[str, List[Position]]]:
-        """
-        Get positions/holdings for account(s).
-
-        Args:
-            account_number: Specific account number (if None, returns all accounts)
-            force_refresh: Force refresh from server instead of using cache
-
-        Returns:
-            List of Position objects for specific account, or dict of account->positions for all
-
-        Raises:
-            AccountError: If unable to retrieve positions
-            AccountNotFoundError: If specific account not found
-        """
-        if account_number:
-            try:
-                account_number = validate_account_number(account_number)
-            except ValidationError as e:
-                raise ValidationError(f"Invalid account number: {e}") from e
-
-        # Check cache
-        if not force_refresh and self._is_cache_valid() and self._positions_cache:
-            if account_number:
-                if account_number in self._positions_cache:
-                    return self._positions_cache[account_number]
-                else:
-                    raise AccountNotFoundError(f"Account not found: {account_number}")
-            else:
-                return self._positions_cache.copy()
-
-        logger.info("Fetching positions from server")
-
-        try:
-            # Navigate to positions page
-            await self.browser.goto(config.POSITIONS_URL)
-            await self.browser.wait_for_loading_to_finish()
-            await asyncio.sleep(1)  # Additional wait for positions to load
-            await self.browser.wait_for_loading_to_finish()
-
-            # Download positions CSV
-            positions_data = await self._download_positions_csv()
-
-            # Parse positions from CSV data
-            all_positions = self._parse_positions_csv(positions_data)
-
-            # Update cache
-            self._positions_cache = all_positions
-            self._update_cache_timestamp()
-
-            logger.info(f"Retrieved positions for {len(all_positions)} accounts")
-
-            if account_number:
-                if account_number in all_positions:
-                    return all_positions[account_number]
-                else:
-                    raise AccountNotFoundError(
-                        f"No positions found for account: {account_number}"
-                    )
-            else:
-                return all_positions
-
-        except AccountNotFoundError:
-            # Re-raise AccountNotFoundError without wrapping
-            raise
-        except Exception as e:
-            logger.error(f"Failed to get positions: {e}")
-            raise AccountError(f"Failed to retrieve positions: {e}") from e
-
-    async def _download_positions_csv(self) -> str:
-        """Download positions CSV and return content."""
-        try:
-            # Try new UI first
-            try:
-                await self.browser.click(
-                    'button[name="Available Actions"]', timeout=8000
-                )
-
-                async with self.browser.page.expect_download() as download_info:
-                    await self.browser.click('menuitem[name="Download"]')
-                download = await download_info.value
-
-            except Exception:
-                # Fall back to old UI
+            # Read cSV file content
+            with open(positions_csv, "r", encoding="utf-8-sig") as f:
+                csv_content = f.read()
+        finally:
+            # Clean up the downloaded file
+            if os.path.exists(positions_csv):
+                os.remove(positions_csv)
+        
+        return csv_content
+    
+        """ OLD UI DETAILS:
+        
+        # Fall back to old UI
                 async with self.browser.page.expect_download() as download_info:
                     await self.browser.click(
                         'button[aria-label="Download Positions"]', timeout=8000
                     )
-                download = await download_info.value
+                download = await download_info.value"""
 
-            # Read the downloaded file
-            csv_content = await download.read_text()
-            return csv_content
 
-        except Exception as e:
-            raise AccountError(f"Failed to download positions CSV: {e}") from e
+    def _parse_positions_csv(self, csv_content: str) -> Dict[str, List[Position]]:
+        """Parse positions from CSV content."""
 
-    async def get_account_summary(self) -> AccountSummary:
-        """
-        Get summary across all accounts.
+        account_positions = {}
 
-        Returns:
-            AccountSummary object
+        # Handle empty CSV content
+        if not csv_content or not csv_content.strip():
+            return account_positions
+        
+        # Parse CSV
+        csv_reader = csv.DictReader(csv_content.splitlines())
 
-        Raises:
-            AccountError: If unable to retrieve summary
-        """
-        try:
-            accounts = await self.get_accounts()
-            positions_by_account = await self.get_positions()
+        # Verify required fields
+        required_fields = [
+            "Account Number",
+            "Account Name",
+            "Symbol",
+            "Description",
+            "Quantity",
+            "Last Price",
+            "Last Price Change",
+            "Current Value",
+            "Today\'s Gain/Loss Dollar",
+            "Today\'s Gain/Loss Percent",
+            "Total Gain/Loss Dollar",
+            "Total Gain/Loss Percent",
+            "Percent Of Account",
+            "Cost Basis Total",
+            "Average Cost Basis",
+            "Type"
+        ]
 
-            total_balance = Decimal("0")
-            total_available_cash = Decimal("0")
-            account_count = len(accounts)
+        CASH_SYMBOLS = ["FCASH**", "SPAXX", "FDRXX", "FDVXX"]
 
-            # Sum up balances
-            for account in accounts:
-                if account.balance:
-                    total_balance += account.balance
-                if account.available_cash:
-                    total_available_cash += account.available_cash
+        # Check if fieldnames exist
+        if not csv_reader.fieldnames:
+            raise AccountError("CSV has no fieldnames")
+        
+        # Check for missing fields
+        missing_fields = [field for field in required_fields if field not in csv_reader.fieldnames]
+        if missing_fields:
+            raise AccountError(f"CSV missing required fields: {', '.join(missing_fields)}")
+        
+        # Gather row data
+        for row in csv_reader:
+            # Skip blank rows
+            if not row["Account Number"]:
+                continue
 
-            # Calculate totals from positions if balance not available from accounts
-            if total_balance == 0:
-                for positions in positions_by_account.values():
-                    for position in positions:
-                        if position.market_value:
-                            total_balance += position.market_value
+            # Skip disclaimer rows
+            if any(phrase in row["Account Number"] for phrase in ("The data", "Brokerage services", "Date downloaded")):
+                continue
 
-            return AccountSummary(
-                total_balance=total_balance,
-                total_available_cash=total_available_cash,
-                total_day_change=Decimal("0"),  # Would need additional data
-                total_day_change_percent=Decimal("0"),
-                total_gain_loss=Decimal("0"),  # Would need cost basis data
-                total_gain_loss_percent=Decimal("0"),
-                account_count=account_count,
-                last_updated=datetime.now(),
+            # Skip pending activity rows
+            if row["Symbol"] == "Pending activity":
+                continue
+            
+            # Skip managed accounts (start with "Y")
+            if row["Account Number"].startswith("Y"):
+                continue
+
+            # Setup position
+            position = Position(
+                account_number= row["Account Number"].strip().upper(),
+                account_name= row["Account Name"].strip().upper(),
+                symbol= row["Symbol"].strip().upper(),
+                type= PositionType.CASH if row["Symbol"].strip().upper() in CASH_SYMBOLS else PositionType.LONG,
+                margin= False if row["Type"].strip().upper() == "CASH" else True, # TODO check if this actually works for magin positions
             )
 
-        except Exception as e:
-            logger.error(f"Failed to get account summary: {e}")
-            raise AccountError(f"Failed to retrieve account summary: {e}") from e
+            # Add remaining details as available
 
+            position.description = row["Description"].strip()
+            if row["Quantity"]:
+                position.quantity = self._clean_currency_value(row["Quantity"])
+            if row["Last Price"]:
+                position.last_price = self._clean_currency_value(row["Last Price"])
+            if row["Last Price Change"]:
+                position.last_price_change = self._clean_currency_value(row["Last Price Change"])
+            if row["Current Value"]:
+                position.current_value = self._clean_currency_value(row["Current Value"])
+            if row["Today\'s Gain/Loss Dollar"]:
+                position.todays_gainloss_dollar = self._clean_currency_value(row["Today\'s Gain/Loss Dollar"])
+            if row["Today\'s Gain/Loss Percent"]:
+                position.todays_gainloss_percent = self._clean_percent_value(row["Today\'s Gain/Loss Percent"])
+            if row["Total Gain/Loss Dollar"]:
+                position.total_gainloss_dollar = self._clean_currency_value(row["Total Gain/Loss Dollar"])
+            if row["Total Gain/Loss Percent"]:
+                position.total_gainloss_percent = self._clean_percent_value(row["Total Gain/Loss Percent"])
+            if row["Percent Of Account"]:
+                position.percent_of_account = self._clean_percent_value(row["Percent Of Account"])
+            if row["Cost Basis Total"]:
+                position.cost_basis_total = self._clean_currency_value(row["Cost Basis Total"])
+            if row["Average Cost Basis"]:
+                position.average_cost_basis = self._clean_currency_value(row["Average Cost Basis"])
 
-class SyncAccountModule(BaseAccountModule):
-    """Sync account management module."""
+            # Add timestamp
+            position.last_updated = datetime.now(timezone.utc) # TODO convert to using the timestamp provided by CSV. Use datetime as fallback.
 
-    def __init__(self, browser_manager: SyncBrowserManager):
-        super().__init__(browser_manager)
+            # Add account to accounts if not exist
+            if position.account_number not in account_positions.keys():
+                account_positions[position.account_number] = []
 
-    def get_accounts(self, force_refresh: bool = False) -> List[Account]:
+            # Acc position to account's positions list
+            account_positions[position.account_number].append(position)
+        
+        return account_positions
+
+    async def get_positions(self) -> Dict[str, List[Position]]:
         """
-        Get list of all accounts.
+        Get positions/holdings for all unmanaged accounts.
 
-        Args:
-            force_refresh: Force refresh from server instead of using cache
+        Returns:
+            Dict of account->positions for all
+        """
+
+        # Download positions CSV
+        positions_data = await self.download_positions_csv()
+
+        # Parse positions from CSV data
+        return self._parse_positions_csv(positions_data)
+
+    async def get_simple_accounts(self) -> List[Account]:
+        """
+        Gets list of all accounts without positions.
 
         Returns:
             List of Account objects
-
-        Raises:
-            AccountError: If unable to retrieve accounts
         """
-        if not force_refresh and self._is_cache_valid() and self._accounts_cache:
-            logger.debug("Returning cached accounts")
-            return list(self._accounts_cache.values())
 
-        logger.info("Fetching accounts from server")
+        # Navigate to summary page
+        await self.browser.goto(config.SUMMARY_URL)
+        await self.browser.wait_for_loading()
 
-        try:
-            # Navigate to transfers page to get account list
-            self.browser.goto(config.TRANSFER_URL)
-            self.browser.wait_for_loading_to_finish()
+        # Navigate to internal transfers page
+        await self.browser.goto(config.TRANSFER_URL)
+        await self.browser.wait_for_loading()
 
-            # Get account dropdown options
-            from_selector = config.SELECTORS["from_dropdown"]
-            self.browser.wait_for_selector(from_selector)
+        # Get account dropdown options
+        from_selector = self.browser.page.get_by_label("From")
+        
+        # Get all options from the dropdown
+        options = from_selector.locator("option")
+        options = await options.all()
 
-            # Get all options from the dropdown
-            options = self.browser.page.locator(f"{from_selector} option").all()
+        accounts = []
+        for option in options:
+            option_text = await option.inner_text()
+            parsed = self._parse_account_number_and_nickname(option_text)
 
-            accounts = []
-            for option in options:
-                option_text = option.inner_text()
-                parsed = self._parse_account_number_and_nickname(option_text)
+            if not parsed: # Failed to parse account. Likely a placeholder/"More options"
+                continue
 
-                if parsed:
-                    account_number, nickname = parsed
-                    account_type = self._determine_account_type(nickname)
+            account_number, account_name = parsed
+            account_type = self._determine_account_type(account_name)
 
-                    # Get withdrawal balance by selecting this account
-                    option_value = option.get_attribute("value")
-                    if option_value:
-                        self.browser.select_option(from_selector, option_value)
-                        import time
+            option_value = await option.get_attribute("value")
 
-                        time.sleep(0.1)  # Wait for balance to update
+            if not option_value: # If option has no value. Not 100% sure what this does.
+                continue
+            
+            await from_selector.select_option(option_value)
+            # await self.browser.select_option(from_selector, option_value)
+            await asyncio.sleep(0.1) # Wait for balance to update
 
-                        # Get the available balance
-                        try:
-                            balance_text = self.browser.get_text(
-                                "tr.pvd-table__row:nth-child(2) > td:nth-child(2)"
-                            )
-                            available_cash = self._clean_currency_value(balance_text)
-                        except Exception:
-                            available_cash = None
-                    else:
-                        available_cash = None
+            # Get total_value
+            total_value = await self.browser.get_text("tr:has(th:text('Total account value')) td.pvd-table__data-cell--right")
+            total_value = self._clean_currency_value(total_value)
 
-                    account = Account(
-                        account_number=account_number,
-                        nickname=nickname,
-                        account_type=account_type,
-                        available_cash=available_cash,
-                        last_updated=datetime.now(),
-                    )
+            # Get available_cash
+            available_cash = await self.browser.get_text("tr:has(th:text('Cash available to withdraw')) td.pvd-table__data-cell--right")
+            available_cash = self._clean_currency_value(available_cash)
 
-                    accounts.append(account)
-                    self._accounts_cache[account_number] = account
+            # Construct Account object
+            account = Account(account_number, account_name, account_type, total_value, available_cash, last_updated=datetime.now(timezone.utc))
 
-            self._update_cache_timestamp()
-            logger.info(f"Retrieved {len(accounts)} accounts")
-            return accounts
+            # Add to accounts list
+            accounts.append(account)
+        
+        # Return accounts
+        return accounts
 
-        except Exception as e:
-            logger.error(f"Failed to get accounts: {e}")
-            raise AccountError(f"Failed to retrieve accounts: {e}") from e
-
-    def get_account(self, account_number: str) -> Account:
+    async def get_accounts(self) -> List[Account]:
         """
-        Get a specific account by account number.
-
-        Args:
-            account_number: Account number to retrieve
+        Get list of all accounts and their positions.
 
         Returns:
-            Account object
-
-        Raises:
-            AccountNotFoundError: If account not found
-            ValidationError: If account number is invalid
+            List of Account objects
         """
-        try:
-            account_number = validate_account_number(account_number)
-        except ValidationError as e:
-            raise ValidationError(f"Invalid account number: {e}") from e
 
-        # Check cache first
-        if self._is_cache_valid() and account_number in self._accounts_cache:
-            return self._accounts_cache[account_number]
+        # Use get_simple_accounts to get initial account objects
+        accounts = await self.get_simple_accounts()
 
-        # Get all accounts and find the requested one
-        accounts = self.get_accounts()
+        # Use get_positions to get positions objects
+        positions = await self.get_positions()
 
+        # Merge position objects into account objects
         for account in accounts:
-            if account.account_number == account_number:
-                return account
+            if account.account_number in positions.keys(): # Handles accounts with no positions
+                account.positions = positions[account.account_number]
 
-        raise AccountNotFoundError(f"Account not found: {account_number}")
-
-    def get_positions(
-        self, account_number: Optional[str] = None, force_refresh: bool = False
-    ) -> Union[List[Position], Dict[str, List[Position]]]:
-        """
-        Get positions/holdings for account(s).
-
-        Args:
-            account_number: Specific account number (if None, returns all accounts)
-            force_refresh: Force refresh from server instead of using cache
-
-        Returns:
-            List of Position objects for specific account, or dict of account->positions for all
-
-        Raises:
-            AccountError: If unable to retrieve positions
-            AccountNotFoundError: If specific account not found
-        """
-        if account_number:
-            try:
-                account_number = validate_account_number(account_number)
-            except ValidationError as e:
-                raise ValidationError(f"Invalid account number: {e}") from e
-
-        # Check cache
-        if not force_refresh and self._is_cache_valid() and self._positions_cache:
-            if account_number:
-                if account_number in self._positions_cache:
-                    return self._positions_cache[account_number]
-                else:
-                    raise AccountNotFoundError(f"Account not found: {account_number}")
-            else:
-                return self._positions_cache.copy()
-
-        logger.info("Fetching positions from server")
-
-        try:
-            # Navigate to positions page
-            self.browser.goto(config.POSITIONS_URL)
-            self.browser.wait_for_loading_to_finish()
-            import time
-
-            time.sleep(1)  # Additional wait for positions to load
-            self.browser.wait_for_loading_to_finish()
-
-            # Download positions CSV
-            positions_data = self._download_positions_csv()
-
-            # Parse positions from CSV data
-            all_positions = self._parse_positions_csv(positions_data)
-
-            # Update cache
-            self._positions_cache = all_positions
-            self._update_cache_timestamp()
-
-            logger.info(f"Retrieved positions for {len(all_positions)} accounts")
-
-            if account_number:
-                if account_number in all_positions:
-                    return all_positions[account_number]
-                else:
-                    raise AccountNotFoundError(
-                        f"No positions found for account: {account_number}"
-                    )
-            else:
-                return all_positions
-
-        except AccountNotFoundError:
-            # Re-raise AccountNotFoundError without wrapping
-            raise
-        except Exception as e:
-            logger.error(f"Failed to get positions: {e}")
-            raise AccountError(f"Failed to retrieve positions: {e}") from e
-
-    def _download_positions_csv(self) -> str:
-        """Download positions CSV and return content."""
-        try:
-            # Try new UI first
-            try:
-                self.browser.click('button[name="Available Actions"]', timeout=8000)
-
-                with self.browser.page.expect_download() as download_info:
-                    self.browser.click('menuitem[name="Download"]')
-                download = download_info.value
-
-            except Exception:
-                # Fall back to old UI
-                with self.browser.page.expect_download() as download_info:
-                    self.browser.click(
-                        'button[aria-label="Download Positions"]', timeout=8000
-                    )
-                download = download_info.value
-
-            # Read the downloaded file
-            csv_content = download.read_text()
-            return csv_content
-
-        except Exception as e:
-            raise AccountError(f"Failed to download positions CSV: {e}") from e
-
-    def get_account_summary(self) -> AccountSummary:
-        """
-        Get summary across all accounts.
-
-        Returns:
-            AccountSummary object
-
-        Raises:
-            AccountError: If unable to retrieve summary
-        """
-        try:
-            accounts = self.get_accounts()
-            positions_by_account = self.get_positions()
-
-            total_balance = Decimal("0")
-            total_available_cash = Decimal("0")
-            account_count = len(accounts)
-
-            # Sum up balances
-            for account in accounts:
-                if account.balance:
-                    total_balance += account.balance
-                if account.available_cash:
-                    total_available_cash += account.available_cash
-
-            # Calculate totals from positions if balance not available from accounts
-            if total_balance == 0:
-                for positions in positions_by_account.values():
-                    for position in positions:
-                        if position.market_value:
-                            total_balance += position.market_value
-
-            return AccountSummary(
-                total_balance=total_balance,
-                total_available_cash=total_available_cash,
-                total_day_change=Decimal("0"),  # Would need additional data
-                total_day_change_percent=Decimal("0"),
-                total_gain_loss=Decimal("0"),  # Would need cost basis data
-                total_gain_loss_percent=Decimal("0"),
-                account_count=account_count,
-                last_updated=datetime.now(),
-            )
-
-        except Exception as e:
-            logger.error(f"Failed to get account summary: {e}")
-            raise AccountError(f"Failed to retrieve account summary: {e}") from e
+        return accounts

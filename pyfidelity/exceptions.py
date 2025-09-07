@@ -14,17 +14,13 @@ class FidelityAPIError(Exception):
     def __init__(
         self,
         message: str,
-        error_code: Optional[str] = None,
         details: Optional[Dict[str, Any]] = None,
     ):
         super().__init__(message)
         self.message = message
-        self.error_code = error_code
         self.details = details or {}
 
     def __str__(self) -> str:
-        if self.error_code:
-            return f"[{self.error_code}] {self.message}"
         return self.message
 
 
@@ -39,18 +35,36 @@ class TwoFactorAuthError(AuthenticationError):
 
     pass
 
-
-class SessionExpiredError(AuthenticationError):
-    """Raised when the session has expired and needs re-authentication."""
+class AppNotificationRequiredError(TwoFactorAuthError):
+    """Raised when app notification acceptance is required."""
 
     pass
 
+class SMSCodeRequiredError(TwoFactorAuthError):
+    """Raised when SMS code is required for 2FA but not provided."""
+
+    pass
+
+class TOTPCodeRequiredError(TwoFactorAuthError):
+    """Raised when TOTP code is required for 2FA but not provided."""
+
+    pass
+
+
+class SessionValidationError(AuthenticationError):
+    """Raised when session validation fails during restoration."""
+
+    pass
+
+class SessionStateError(FidelityAPIError):
+    """Raised when session state is invalid for the requested operation."""
+
+    pass
 
 class TradingError(FidelityAPIError):
     """Raised when trading operations fail."""
 
     pass
-
 
 class InsufficientFundsError(TradingError):
     """Raised when there are insufficient funds for a trade."""
@@ -63,7 +77,20 @@ class InvalidOrderError(TradingError):
 
     pass
 
+class AccountRestrictedError(TradingError):
+    """Raised when a restricted account attempts to perform a trade operation."""
 
+    pass
+
+class NotEnoughFundsError(TradingError):
+    """Raised when an account attempts to perform a trade operation with insufficient funds."""
+
+    pass
+
+class PositionNotOwnedError(TradingError):
+    """Raised when an account attempts to sell a position it does not own in cash."""
+
+    pass
 class OrderExecutionError(TradingError):
     """Raised when order execution fails."""
 
@@ -90,12 +117,6 @@ class AccountAccessError(AccountError):
 
 class NetworkError(FidelityAPIError):
     """Raised when network operations fail."""
-
-    pass
-
-
-class FidelityTimeoutError(NetworkError):
-    """Raised when operations timeout."""
 
     pass
 
@@ -132,5 +153,28 @@ class PageLoadError(BrowserError):
 
 class ElementNotFoundError(BrowserError):
     """Raised when required page elements cannot be found."""
+
+    pass
+
+class ElementNotClickableError(BrowserError):
+    """Raised when an element is not clickable."""
+
+    pass
+
+class ElementNotFillableError(BrowserError):
+    """Raised when an element is not fillable."""
+
+    pass
+
+class ElementNotSelectableError(BrowserError):
+    """Raised when a selector value is not selectable."""
+
+    pass
+
+class BrowserNotOpenError(BrowserError):
+    """Raised when attempting to use a browser which is not initialized."""
+
+class BrowserAlreadyOpenError(BrowserError):
+    """Raised when attempting to open a second browser within a client when one is already open."""
 
     pass

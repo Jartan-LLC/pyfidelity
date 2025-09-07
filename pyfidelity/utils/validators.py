@@ -7,8 +7,10 @@ the API.
 
 import re
 from decimal import Decimal, InvalidOperation
-from typing import Union, Optional
+from typing import Optional, Union
+
 from ..exceptions import ValidationError
+from ..models import OrderAction, OrderType
 
 
 def validate_symbol(symbol: str) -> str:
@@ -114,6 +116,39 @@ def validate_quantity(quantity: Union[int, float, str, Decimal]) -> Decimal:
 
     return decimal_quantity
 
+def validate_order_action(action: Union[OrderAction, str]) -> OrderAction:
+    """
+    Validate order action.
+    """
+
+    if isinstance(action, OrderAction):
+        return action
+
+    if isinstance(action, str):
+        if action.strip().upper() == "BUY":
+            return OrderAction.BUY
+        if action.strip().upper() == "SELL":
+            return OrderAction.SELL
+    
+    raise ValidationError(f"Invalid order action: {action}")
+
+def validate_order_type(type: Union[OrderType, str]) -> OrderType:
+    """
+    Validate order type.
+    """
+    
+    if isinstance(type, OrderType):
+        return type
+    
+    if isinstance(type, str):
+        if type.strip().upper() == "MARKET":
+            return OrderType.MARKET
+        if type.strip().upper() == "LIMIT":
+            return OrderType.LIMIT
+    
+    raise ValidationError(f"Invalid order type: {type}")
+        
+
 
 def validate_price(price: Union[int, float, str, Decimal]) -> Decimal:
     """
@@ -143,8 +178,8 @@ def validate_price(price: Union[int, float, str, Decimal]) -> Decimal:
         raise ValidationError(f"Invalid price format: {price}") from e
 
     # Validate range
-    if decimal_price < 0:
-        raise ValidationError("Price cannot be negative")
+    if decimal_price <= 0:
+        raise ValidationError("Price cannot be negative or 0")
 
     # Check for reasonable upper bound
     if decimal_price > Decimal("100000"):

@@ -1,0 +1,97 @@
+"""
+Authentication integration tests.
+
+This test file MUST run first to establish authenticated sessions for
+async clients that will be used by all other integration tests.
+"""
+
+import pytest
+import pyotp
+
+from pyfidelity import (
+    FidelityAsyncClient,
+    AuthenticationError,
+    SessionStateError,
+    SessionValidationError,
+    AppNotificationRequiredError,
+    SMSCodeRequiredError,
+    TOTPCodeRequiredError,
+)
+from .conftest import SESSION_PATH, client
+from .credentials import get_credentials
+
+@pytest.mark.integration
+@pytest.mark.auth
+@pytest.mark.asyncio
+async def test_establish_async_authentication_session(request):
+    """
+    Establish authenticated async session using shared session management.
+    
+    This test establishes the shared session that will be used by all
+    integration tests. Must run before other tests.
+    """
+    # Get auth method from pytest command line
+    auth_method = request.config.getoption("--auth-method")
+
+    # Skip test if session restore mode is selected
+    if auth_method == "session-restore":
+        pytest.skip("Skipping session establishment in session-restore mode")
+    
+    # === AUTHENTICATION ===
+    
+    # Try session restoration first
+    try:
+        async with FidelityAsyncClient(headless=False, session_file_path=SESSION_PATH) as client:
+            if await client.load_session():
+                return
+    except (SessionValidationError, SessionStateError):
+        pass
+
+    # Get credentials
+    credentials = get_credentials()
+    if not credentials:
+        raise AuthenticationError("No Fidelity credentials available and session restore failed")
+
+    # Then proceed to normal login procedure
+    async with FidelityAsyncClient(headless=False, session_file_path=SESSION_PATH) as client:
+        try:
+            success = await client.login(credentials.username, credentials.password, save_session=True)
+        except AppNotificationRequiredError:
+            input("Please accept the app notification and press Enter to continue...")
+            try:
+                success = await client.confirm_2fa(save_session=True)
+                if not success:
+                    raise AuthenticationError("Async login with Notif 2FA failed")
+            except SMSCodeRequiredError:
+                code = input("Enter SMS code: ").strip()
+                success = await client.submit_2fa(code, save_device=True, save_session=True)
+                if not success:
+                    raise AuthenticationError("Async login with Notif & SMS 2FA failed")
+        except SMSCodeRequiredError:
+            sms_code = input("Enter SMS code: ").strip()
+            success = await client.submit_2fa(sms_code, save_device=True, save_session=True)
+            if not success:
+                raise AuthenticationError("Async login with SMS 2FA failed")
+        except TOTPCodeRequiredError:
+            # Generate TOTP code from credentials secret. If not available, raise error
+            if not credentials.totp_secret:
+                raise AuthenticationError("TOTP secret not available for TOTP 2FA")
+            totp = pyotp.TOTP(credentials.totp_secret)
+            totp_code = totp.now()
+            success = await client.submit_2fa(totp_code, save_device=True, save_session=True)
+            if not success:
+                raise AuthenticationError("Async login with TOTP 2FA failed")
+
+
+@pytest.mark.integration
+@pytest.mark.auth
+@pytest.mark.asyncio
+async def test_verify_async_session_restoration(client: FidelityAsyncClient):
+    """
+    Verify async client can restore and use the shared session.
+    
+    This test verifies that the async client can successfully restore and use
+    the shared session created by the previous authentication test.
+    """
+
+    await client.validate_session()
