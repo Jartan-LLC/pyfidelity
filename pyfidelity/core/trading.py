@@ -155,7 +155,7 @@ class AsyncTradingModule:
         await self.browser.click(config.SELECTORS["account_dropdown"])
 
         # Check if account is visible, reload if not
-        account_option = f'[role="option"]:has-text("{account_number.upper()}")'
+        account_option = config.get_account_option_selector(account_number)
         if not await self.browser.is_visible(account_option):
             await self.browser.page.reload()
             await self.browser.click(config.SELECTORS["account_dropdown"])
@@ -196,20 +196,15 @@ class AsyncTradingModule:
 
     async def _enable_extended_hours(self) -> None:
         """Enable extended hours trading if available."""
-        extended_hours_selector = 'text="Extended hours trading"'
-        if await self.browser.is_visible(extended_hours_selector):
+        if await self.browser.is_visible(config.SELECTORS["extended_hours_trading"]):
             # Check if it's currently off
-            if await self.browser.is_visible(
-                'text="Extended hours trading: OffUntil 8:00 PM ET"'
-            ):
-                await self.browser.click(
-                    'text="Extended hours trading: OffUntil 8:00 PM ET"'
-                )
+            if await self.browser.is_visible(config.SELECTORS["extended_hours_off"]):
+                await self.browser.click(config.SELECTORS["extended_hours_off"])
 
     async def _set_order_action(self, action: OrderAction) -> None:
         """Set the order action (buy/sell)."""
         await self.browser.click(config.SELECTORS["action_dropdown"])
-        action_option = f'[role="option"]:has-text("{action.value.title()}")'
+        action_option = config.get_action_option_selector(action.value)
         await self.browser.wait_for_selector(action_option) # This line is not working
         await self.browser.click(action_option)
 
@@ -220,7 +215,7 @@ class AsyncTradingModule:
 
         # Fill quantity
         quantity_str = str(int(quantity)) if quantity % 1 == 0 else str(quantity) # might be pointless distinction
-        await self.browser.fill('text="Quantity"', quantity_str)
+        await self.browser.fill(config.SELECTORS["quantity_text"], quantity_str)
 
     async def _set_order_type_and_price(
         self, order_type: OrderType, price: Optional[Decimal]
@@ -229,19 +224,19 @@ class AsyncTradingModule:
         if order_type == OrderType.LIMIT and price is not None:
             # Set limit order
             await self.browser.click(config.SELECTORS["order_type_dropdown"])
-            await self.browser.click('[role="option"]:has-text("Limit")')
+            await self.browser.click(config.SELECTORS["limit_order_option"])
 
             # Set limit price
-            await self.browser.page.get_by_text("Limit price").click()
+            await self.browser.page.get_by_text(config.SELECTORS["limit_price_text"]).click()
 
             formatted_price = f"{price:.2f}" if price > 0.1 else f"{price:.4f}"
 
-            await self.browser.page.get_by_label("Limit price").fill(formatted_price)
+            await self.browser.page.get_by_label(config.SELECTORS["limit_price_label"]).fill(formatted_price)
 
         elif order_type == OrderType.MARKET:
             # Set market order
             await self.browser.click(config.SELECTORS["order_type_dropdown"])
-            await self.browser.click('[role="option"]:has-text("Market")')
+            await self.browser.click(config.SELECTORS["market_order_option"])
         
         else:
             # Unknown order type
@@ -256,13 +251,13 @@ class AsyncTradingModule:
         """Validate the order preview matches our request."""
 
         # Check for restricted account
-        if await self.browser.is_visible(':has-text("The account specified in this order is restricted.")'):
+        if await self.browser.is_visible(config.SELECTORS["account_restricted_error"]):
             raise AccountRestrictedError(f"Order preview validation failed: account {order.account_number} is restricted")
 
-        if await self.browser.is_visible(':has-text("The Estimated Order Value for this order exceeds your")'):
+        if await self.browser.is_visible(config.SELECTORS["insufficient_funds_error"]):
             raise NotEnoughFundsError(f"Order preview validation failed: account {order.account_number} has insufficient funds")
         
-        if await self.browser.is_visible(':has-text("was not found in cash in account")'):
+        if await self.browser.is_visible(config.SELECTORS["position_not_owned_error"]):
             raise PositionNotOwnedError(f"Order preview validation failed: account {order.account_number} does not own position")
 
         # Check for place order button (indicates successful preview)
@@ -297,7 +292,7 @@ class AsyncTradingModule:
             )
 
             # Close error dialog
-            await self.browser.click('button:has-text("Close dialog")')
+            await self.browser.click(config.SELECTORS["close_dialog_button"])
 
             # Determine error type
             error_lower = error_text.lower()

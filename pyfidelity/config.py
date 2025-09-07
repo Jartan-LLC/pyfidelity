@@ -55,11 +55,33 @@ class FidelityConfig:
         "continue_button": 'button:has-text("Continue")',
         "submit_button": 'button:has-text("Submit")',
         "save_device_checkbox": 'label:has-text("Don\'t ask me again")',
+        
+        # Authentication error messages
+        "invalid_credentials": 'p:has-text("You\'ve entered an incorrect username or password")',
+        "rate_limit_error": 'h1:has-text("Sorry, we can\'t complete this action right now.")',
+        "all_accounts_header": 'text="All accounts"',
+        
+        # 2FA selectors
+        "totp_code_input": 'input[placeholder="XXXXX"]',
+        "totp_code_prompt": 'text="Enter the code from your"',
+        "send_notification_button": 'button:has-text("Send notification")',
+        "notification_sent_header": 'h1:has-text("We sent a notification to")',
+        "timeout_header": 'h1:has-text("Too much time has passed")',
+        "try_another_way_link": 'a:has-text("Try another way")',
+        "text_me_button": 'button:has-text("Text me the code")',
+        "sms_code_input": 'input[placeholder="XXXXXX"]',
+        
         # Navigation
         "fidelity_loading": [".pvd-spinner__mask-inner", ".loading-spinner-mask-after", "pvd-loading-spinner"],
+        
         # Account page
         "account_dropdown": "#dest-acct-dropdown",
         "account_option": 'option',
+        "available_actions_button": 'button:has-text("Available Actions")',
+        "download_menuitem": '[role="menuitem"]:has-text("Download")',
+        "total_account_value": "tr:has(th:text('Total account value')) td.pvd-table__data-cell--right",
+        "cash_available_withdraw": "tr:has(th:text('Cash available to withdraw')) td.pvd-table__data-cell--right",
+        
         # Trading page
         "symbol_input": '#eq-ticket-dest-symbol',
         "quantity_input": "#eqt-mts-stock-quatity",
@@ -68,15 +90,44 @@ class FidelityConfig:
         "limit_price_input": '#eqt-mts-limit-price',
         "preview_button": 'button:has-text("Preview order")',
         "place_order_button": 'button:has-text("Place order")',
+        
+        # Trading - Extended hours
+        "extended_hours_trading": 'text="Extended hours trading"',
+        "extended_hours_off": 'text="Extended hours trading: OffUntil 8:00 PM ET"',
+        
+        # Trading - Order types and actions
+        "limit_order_option": '[role="option"]:has-text("Limit")',
+        "market_order_option": '[role="option"]:has-text("Market")',
+        "limit_price_text": "Limit price",
+        "limit_price_label": "Limit price",
+        "quantity_text": 'text="Quantity"',
+        
+        # Trading - Error messages
+        "account_restricted_error": ':has-text("The account specified in this order is restricted.")',
+        "insufficient_funds_error": ':has-text("The Estimated Order Value for this order exceeds your")',
+        "position_not_owned_error": ':has-text("was not found in cash in account")',
+        "close_dialog_button": 'button:has-text("Close dialog")',
+        
         # Transfer page
         "from_dropdown": 'select:first-of-type',
         "to_dropdown": 'select:last-of-type',
         "transfer_amount_input": "#transfer-amount",
+        
         # Common elements
         "error_dialog": 'div[role="dialog"]',
         "error_message": ".pvd-inline-alert__content",
         "success_message": 'text="Order received"',
     }
+
+    @staticmethod
+    def get_account_option_selector(account_number: str) -> str:
+        """Get selector for specific account option in trading dropdown."""
+        return f'[role="option"]:has-text("{account_number.upper()}")'
+
+    @staticmethod
+    def get_action_option_selector(action_value: str) -> str:
+        """Get selector for specific action option in trading dropdown."""
+        return f'[role="option"]:has-text("{action_value.title()}")'
 
     # XPath selectors for complex elements
     XPATH_SELECTORS = {

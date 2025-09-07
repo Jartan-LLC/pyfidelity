@@ -125,11 +125,11 @@ class AsyncAuthModule:
             await self.browser.wait_for_loading()
 
             # Check that credentials were valid
-            if await self.browser.select('p:has-text("You\'ve entered an incorrect username or password")'): # TODO check works
+            if await self.browser.select(config.SELECTORS["invalid_credentials"]): # TODO check works
                 raise AuthenticationError("Invalid username or password")
             
             # Check we're not ratelimited by checking for header text: "Sorry, we can't complete this action right now."
-            if await self.browser.select('h1:has-text("Sorry, we can\'t complete this action right now.")'):
+            if await self.browser.select(config.SELECTORS["rate_limit_error"]):
                 raise AuthenticationError("Login rate limit exceeded. Please try again later.")
 
             # Set session data with username
@@ -174,7 +174,7 @@ class AsyncAuthModule:
         try:
 
             # Check if we even need 2fa by checking for presence of "All accounts" header from the portfolio
-            if await self.browser.select('text="All accounts"'): # TODO check works
+            if await self.browser.select(config.SELECTORS["all_accounts_header"]): # TODO check works
                 return True
 
             # Wait for 2FA widget to load
@@ -185,14 +185,14 @@ class AsyncAuthModule:
                 await self._save_device()
 
             # If TOTP is required, raise error
-            if await self.browser.is_visible('input[placeholder="XXXXX"]') and await self.browser.is_visible('text="Enter the code from your"'):
+            if await self.browser.is_visible(config.SELECTORS["totp_code_input"]) and await self.browser.is_visible(config.SELECTORS["totp_code_prompt"]):
                 raise TOTPCodeRequiredError(
                     "TOTP code required. Please call submit_2fa() with the code."
                 )
             
             # If push notification is required, handle that flow
-            if await self.browser.is_visible('button:has-text("Send notification")'):
-                await self.browser.click('button:has-text("Send notification")')
+            if await self.browser.is_visible(config.SELECTORS["send_notification_button"]):
+                await self.browser.click(config.SELECTORS["send_notification_button"])
                 raise AppNotificationRequiredError(
                     "App notification sent. Please approve it on your device and then call confirm_2fa()."
                 )
@@ -220,12 +220,12 @@ class AsyncAuthModule:
         """
         try:
             # Check that we aren't still on the waiting for approval screen or if we timed out
-            if (await self.browser.select('h1:has-text("We sent a notification to")')
-                or await self.browser.select('h1:has-text("Too much time has passed")') # TODO check timeout selector works
+            if (await self.browser.select(config.SELECTORS["notification_sent_header"])
+                or await self.browser.select(config.SELECTORS["timeout_header"]) # TODO check timeout selector works
             ):
-                await self.browser.click('a:has-text("Try another way")')
+                await self.browser.click(config.SELECTORS["try_another_way_link"])
                 await self.browser.wait_for_loading()
-                await self.browser.click('button:has-text("Text me the code")')
+                await self.browser.click(config.SELECTORS["text_me_button"])
                 raise SMSCodeRequiredError(
                     "SMS code required. Please call submit_2fa() with the received code.")
             
@@ -270,13 +270,13 @@ class AsyncAuthModule:
     ) -> None:
         """Submit 2FA code and complete authentication."""
         # Fill the code
-        await self.browser.fill('input[placeholder="XXXXXX"]', code)
+        await self.browser.fill(config.SELECTORS["sms_code_input"], code)
 
         # Submit the code
-        if await self.browser.is_visible('button:has-text("Continue")'):
-            await self.browser.click('button:has-text("Continue")')
+        if await self.browser.is_visible(config.SELECTORS["continue_button"]):
+            await self.browser.click(config.SELECTORS["continue_button"])
         else:
-            await self.browser.click('button:has-text("Submit")')
+            await self.browser.click(config.SELECTORS["submit_button"])
 
         # Wait for navigation
         await self.browser.wait_for_loading()

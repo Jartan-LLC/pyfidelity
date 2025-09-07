@@ -104,10 +104,10 @@ class AsyncAccountModule:
         await self.browser.goto(config.POSITIONS_URL)
         await self.browser.wait_for_loading()
 
-        await self.browser.click('button:has-text("Available Actions")')
+        await self.browser.click(config.SELECTORS["available_actions_button"])
 
         async with self.browser.page.expect_download() as download_info:
-            await self.browser.click('[role="menuitem"]:has-text("Download")')
+            await self.browser.click(config.SELECTORS["download_menuitem"])
         download = await download_info.value
 
         # Save to temp file
@@ -302,11 +302,11 @@ class AsyncAccountModule:
             await asyncio.sleep(0.1) # Wait for balance to update
 
             # Get total_value
-            total_value = await self.browser.get_text("tr:has(th:text('Total account value')) td.pvd-table__data-cell--right")
+            total_value = await self.browser.get_text(config.SELECTORS["total_account_value"])
             total_value = self._clean_currency_value(total_value)
 
             # Get available_cash
-            available_cash = await self.browser.get_text("tr:has(th:text('Cash available to withdraw')) td.pvd-table__data-cell--right")
+            available_cash = await self.browser.get_text(config.SELECTORS["cash_available_withdraw"])
             available_cash = self._clean_currency_value(available_cash)
 
             # Construct Account object
