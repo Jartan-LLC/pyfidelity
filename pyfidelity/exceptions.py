@@ -56,6 +56,11 @@ class SessionValidationError(AuthenticationError):
 
     pass
 
+class LoginRateLimitError(AuthenticationError):
+    """Raised when Fidelity is blocking logins."""
+
+    pass
+
 class SessionStateError(FidelityAPIError):
     """Raised when session state is invalid for the requested operation."""
 
@@ -82,13 +87,13 @@ class AccountRestrictedError(TradingError):
 
     pass
 
-class NotEnoughFundsError(TradingError):
-    """Raised when an account attempts to perform a trade operation with insufficient funds."""
+class PositionNotOwnedError(TradingError):
+    """Raised when an account attempts to sell a position it does not own in cash."""
 
     pass
 
-class PositionNotOwnedError(TradingError):
-    """Raised when an account attempts to sell a position it does not own in cash."""
+class ConflictingOrderError(TradingError):
+    """Raised when an existing, conflicting order exists."""
 
     pass
 class OrderExecutionError(TradingError):

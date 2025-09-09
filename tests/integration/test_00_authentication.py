@@ -11,6 +11,7 @@ import pyotp
 from pyfidelity import (
     FidelityAsyncClient,
     AuthenticationError,
+    LoginRateLimitError,
     SessionStateError,
     SessionValidationError,
     AppNotificationRequiredError,
@@ -81,6 +82,8 @@ async def test_establish_async_authentication_session(request):
             success = await client.submit_2fa(totp_code, save_device=True, save_session=True)
             if not success:
                 raise AuthenticationError("Async login with TOTP 2FA failed")
+        except LoginRateLimitError:
+            pytest.exit("Authentication ratelimited - stopping all tests")
 
 
 @pytest.mark.integration

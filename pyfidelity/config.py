@@ -106,6 +106,7 @@ class FidelityConfig:
         "account_restricted_error": ':has-text("The account specified in this order is restricted.")',
         "insufficient_funds_error": ':has-text("The Estimated Order Value for this order exceeds your")',
         "position_not_owned_error": ':has-text("was not found in cash in account")',
+        "conflicting_order_error": ':has-text("Due to an existing, conflicting order")',
         "close_dialog_button": 'button:has-text("Close dialog")',
         
         # Transfer page

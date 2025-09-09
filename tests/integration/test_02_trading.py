@@ -18,7 +18,9 @@ from pyfidelity import (
     TradingError,
     ValidationError,
     AuthenticationError,
-    PositionNotOwnedError
+    PositionNotOwnedError,
+    ConflictingOrderError,
+    InvalidOrderError
 )
 from .conftest import (
     client,
@@ -132,6 +134,8 @@ async def test_place_order_market_sell(client: FidelityAsyncClient, test_account
         if dry_mode:
             return
         raise
+    except ConflictingOrderError:
+        return
     
     # Validate order structure
     errors = validate_order_data(order)
@@ -205,6 +209,8 @@ async def test_place_order_limit_sell(client: FidelityAsyncClient, test_account_
         if dry_mode:
             return
         raise
+    except ConflictingOrderError:
+        return
     
     # Validate order structure
     errors = validate_order_data(order)
@@ -373,7 +379,7 @@ async def test_limit_order_requires_price(client: FidelityAsyncClient, test_acco
     # This test only runs in dry mode for safety
     
     # Test limit order without price should raise error
-    with pytest.raises((ValidationError, TradingError)):
+    with pytest.raises((InvalidOrderError)):
         await client.place_order(
             account_number=test_account_number,
             symbol=test_ticker,
