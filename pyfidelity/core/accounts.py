@@ -106,9 +106,10 @@ class AsyncAccountModule:
 
         await self.browser.click(config.SELECTORS["available_actions_button"])
 
-        async with self.browser.page.expect_download() as download_info:
+        async def download_callback():
             await self.browser.click(config.SELECTORS["download_menuitem"])
-        download = await download_info.value
+        
+        download = await self.browser.expect_download(download_callback)
 
         # Save to temp file
         current = os.getcwd()
@@ -275,10 +276,10 @@ class AsyncAccountModule:
         await self.browser.wait_for_loading()
 
         # Get account dropdown options
-        from_selector = self.browser.page.get_by_label("From")
+        account_dropdown = self.browser.get_by_label("From")
         
         # Get all options from the dropdown
-        options = from_selector.locator("option")
+        options = account_dropdown.locator("option")
         options = await options.all()
 
         accounts = []
@@ -297,7 +298,7 @@ class AsyncAccountModule:
             if not option_value: # If option has no value. Not 100% sure what this does.
                 continue
             
-            await from_selector.select_option(option_value)
+            await account_dropdown.select_option(option_value)
             # await self.browser.select_option(from_selector, option_value)
             await asyncio.sleep(0.1) # Wait for balance to update
 
