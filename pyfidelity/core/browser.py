@@ -15,6 +15,7 @@ from playwright.async_api import (
     TimeoutError as PlaywrightTimeoutError,
 )
 from playwright_stealth import Stealth
+from playwright.async_api import Locator
 
 from ..config import config
 from ..exceptions import (
@@ -160,13 +161,10 @@ class AsyncBrowserManager:
         """Wait for an element to be present."""
         if not self.page:
             raise BrowserNotOpenError("Browser not initialized")
-
+        
         timeout = timeout or config.timeouts.element_wait
 
-        try:
-            await self.page.wait_for_selector(selector, timeout=timeout, state=state)
-        except PlaywrightTimeoutError as e:
-            raise ElementNotFoundError(f"Element not found: {selector}") from e
+        await self.page.wait_for_selector(selector, timeout=timeout, state=state)
 
     async def click(self, selector: str, timeout: Optional[int] = None) -> None:
         """Click an element."""
@@ -175,11 +173,7 @@ class AsyncBrowserManager:
 
         timeout = timeout or config.timeouts.element_wait
 
-        try:
-            await self.page.click(selector, timeout=timeout)
-        except PlaywrightTimeoutError as e:
-            raise ElementNotClickableError(f"Cannot click element: {selector}") from e
-
+        await self.page.click(selector, timeout=timeout)
 
     async def fill(
         self, selector: str, value: str, timeout: Optional[int] = None
@@ -190,10 +184,7 @@ class AsyncBrowserManager:
 
         timeout = timeout or config.timeouts.element_wait
         
-        try:
-            await self.page.fill(selector, value, timeout=timeout)
-        except PlaywrightTimeoutError as e:
-            raise ElementNotFillableError(f"Cannot fill element: {selector}") from e
+        await self.page.fill(selector, value, timeout=timeout)
 
     async def get_text(self, selector: str, timeout: Optional[int] = None) -> str:
         """Get text content of an element."""
@@ -202,7 +193,6 @@ class AsyncBrowserManager:
 
         timeout = timeout or config.timeouts.element_wait
 
-        # Might be bad that we're returning an empty string on failure?
         return await self.page.text_content(selector) or ""
 
     async def select_option(
@@ -214,12 +204,14 @@ class AsyncBrowserManager:
 
         timeout = timeout or config.timeouts.element_wait
 
-        try:
-            await self.page.select_option(selector, value, timeout=timeout)
-        except PlaywrightTimeoutError as e:
-            raise ElementNotSelectableError(
-                f"Cannot select option {value} in element: {selector}"
-            ) from e
+        await self.page.select_option(selector, value, timeout=timeout)
+    
+    async def locator(self, selector: str) -> Locator:
+        """Locate an element."""
+        if not self.page:
+            raise BrowserNotOpenError("Browser not initialized")
+        
+        return await self.page.locator(selector)
     
     async def select(self, selector: str):
         """Select an element."""
@@ -234,17 +226,71 @@ class AsyncBrowserManager:
             raise BrowserNotOpenError("Browser not initialized")
         
         return await self.page.query_selector_all(selector)
-
+    
+    async def press_key(self, key: str) -> None:
+        """Presses the provided keyboard key."""
+        if not self.page:
+            raise BrowserNotOpenError("Browser not initialized")
+        
+        await self.page.keyboard.press(key)
+    
+    async def expect_download(self, callback=None):
+        """Handle download operations with callback or async context manager."""
+        if not self.page:
+            raise BrowserNotOpenError("Browser not initialized")
+        
+        if callback:
+            # Callback pattern
+            async with self.page.expect_download() as download_info:
+                result = await callback()
+            download = await download_info.value
+            return download
+        else:
+            # Async context manager pattern # TODO UNTESTED
+            return self.page.expect_download()
+    
+    async def is_checked(self, selector: str) -> bool:
+        """Check if checkbox is checked."""
+        if not self.page:
+            raise BrowserNotOpenError("Browser not initialized")
+        
+        return await self.page.is_checked(selector)
 
     async def is_visible(self, selector: str) -> bool:
         """Check if an element is visible."""
         if not self.page:
             raise BrowserNotOpenError("Browser not initialized")
+        
+        return await self.page.is_visible(selector)
+    
+    async def reload_page(self) -> None:
+        """Reloads the page"""
+        if not self.page:
+            raise BrowserNotOpenError("Browser not initialized")
+        
+        await self.page.reload()
+        await self.wait_for_loading()
+    
+    async def get_page_content(self) -> str:
+        """Returns the page content."""
+        if not self.page:
+            raise BrowserNotOpenError("Browser not initialized")
+        
+        return await self.page.content()
 
-        try:
-            return await self.page.is_visible(selector)
-        except Exception:
-            return False
+    def get_by_label(self, text: str, exact: bool = None) -> Locator:
+        """Returns a locator by label"""
+        if not self.page:
+            raise BrowserNotOpenError("Browser not initialized")
+        
+        return self.page.get_by_label(text, exact=exact)
+    
+    def get_by_text(self, text: str, exact: bool = None) -> Locator:
+        """Return a locator by text"""
+        if not self.page:
+            raise BrowserNotOpenError("Browser not initialized")
+
+        return self.page.get_by_text(text, exact=exact)
 
     async def get_cookies(self) -> List[Dict[str, Any]]:
         """
