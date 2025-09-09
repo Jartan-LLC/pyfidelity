@@ -15,7 +15,8 @@ from ..config import config
 from ..exceptions import (
     AppNotificationRequiredError,
     AuthenticationError,
-    ElementNotFoundError,
+    InvalidCredentialsError,
+    LoginRateLimitError,
     SessionStateError,
     SessionValidationError,
     SMSCodeRequiredError,
@@ -126,11 +127,11 @@ class AsyncAuthModule:
 
             # Check that credentials were valid
             if await self.browser.select(config.SELECTORS["invalid_credentials"]): # TODO check works
-                raise AuthenticationError("Invalid username or password")
+                raise InvalidCredentialsError("Invalid username or password")
             
             # Check we're not ratelimited by checking for header text: "Sorry, we can't complete this action right now."
             if await self.browser.select(config.SELECTORS["rate_limit_error"]):
-                raise AuthenticationError("Login rate limit exceeded. Please try again later.")
+                raise LoginRateLimitError("Login rate limit exceeded. Please try again later.")
 
             # Set session data with username
             self._session_data.username = username
@@ -173,8 +174,9 @@ class AsyncAuthModule:
 
         try:
 
-            # Check if we even need 2fa by checking for presence of "All accounts" header from the portfolio
-            if await self.browser.select(config.SELECTORS["all_accounts_header"]): # TODO check works
+            # Check if we even need 2fa by checking if we're already on the portfolio page
+            current_url = self.browser.url
+            if "portfolio/summary" in current_url and "login" not in current_url:
                 return True
 
             # Wait for 2FA widget to load

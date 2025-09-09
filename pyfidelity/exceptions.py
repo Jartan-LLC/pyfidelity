@@ -61,6 +61,11 @@ class LoginRateLimitError(AuthenticationError):
 
     pass
 
+class InvalidCredentialsError(AuthenticationError):
+    """Raised when attempting to login with invalid credentials."""
+
+    pass
+
 class SessionStateError(FidelityAPIError):
     """Raised when session state is invalid for the requested operation."""
 
