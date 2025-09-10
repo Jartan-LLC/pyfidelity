@@ -4,15 +4,13 @@ Browser management utilities for Fidelity API.
 Provides async browser automation functionality used across all modules.
 """
 
-import os
 import asyncio
 from typing import Optional, List, Any, Dict
 from playwright.async_api import (
     async_playwright,
     Browser,
     BrowserContext,
-    Page,
-    TimeoutError as PlaywrightTimeoutError,
+    Page
 )
 from playwright_stealth import Stealth
 from playwright.async_api import Locator
@@ -20,13 +18,8 @@ from playwright.async_api import Locator
 from ..config import config
 from ..exceptions import (
     BrowserError,
-    PageLoadError,
-    ElementNotFoundError,
-    ElementNotClickableError,
     BrowserAlreadyOpenError,
-    BrowserNotOpenError,
-    ElementNotFillableError,
-    ElementNotSelectableError
+    BrowserNotOpenError
 )
 from ..utils.logging import get_logger
 
