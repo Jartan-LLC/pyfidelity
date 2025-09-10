@@ -12,9 +12,9 @@ from .browser import AsyncBrowserManager
 from ..config import config
 from ..exceptions import (
     AccountRestrictedError,
+    ConflictingOrderError,
     InsufficientFundsError,
     InvalidOrderError,
-    NotEnoughFundsError,
     OrderExecutionError,
     PositionNotOwnedError,
     TradingError,
@@ -147,54 +147,43 @@ class AsyncTradingModule:
 
         # Check limit price provided if type is limit order
         if order.order_type == OrderType.LIMIT:
+            if order.limit_price is None or order.limit_price == 0:
+                raise InvalidOrderError("Invalid order: limit_price must be set for limit orders")
             order.limit_price = validate_price(order.limit_price)
 
     async def _select_account(self, account_number: str) -> None:
         """Select the trading account."""
         # Click account dropdown
         await self.browser.click(config.SELECTORS["account_dropdown"])
-
-        # Check if account is visible, reload if not
+        
+        # Check account option appears
         account_option = config.get_account_option_selector(account_number)
-        if not await self.browser.is_visible(account_option):
-            await self.browser.page.reload()
+        if not self.browser.is_visible(account_option):
+            await self.browser.reload_page()
             await self.browser.click(config.SELECTORS["account_dropdown"])
-
+        
         # Select the account
         await self.browser.click(account_option)
-        logger.debug(f"Selected account: {account_number}")
 
-    async def _enter_symbol_and_get_quote(self, symbol: str) -> Optional[Decimal]:
+    async def _enter_symbol_and_get_quote(self, symbol: str) -> Decimal:
         """Enter symbol and get current quote."""
-        try:
-            # Enter symbol
-            symbol_input = self.browser.page.locator(config.SELECTORS["symbol_input"])
-            await self.browser.click(config.SELECTORS["symbol_input"])
-            await self.browser.fill(config.SELECTORS["symbol_input"], symbol)
-            await self.browser.page.keyboard.press("Enter")
+        # Enter symbol
+        await self.browser.click(config.SELECTORS["symbol_input"])
+        await self.browser.fill(config.SELECTORS["symbol_input"], symbol)
+        await self.browser.press_key("Enter")
 
-            # Wait for quote panel
-            await self.browser.wait_for_selector(
-                config.XPATH_SELECTORS["quote_panel"], timeout=5000
-            )
+        # Wait for quote panel
+        await self.browser.wait_for_selector(config.XPATH_SELECTORS["quote_panel"]) # Sometimes shows Symbol not found even when symbol is real. retry process a second time if so. TODO
 
-            # Get last price
-            try:
-                price_text = await self.browser.get_text(
-                    config.XPATH_SELECTORS["last_price"]
-                )
-                price_clean = price_text.replace("$", "").replace(",", "").strip()
-                last_price = Decimal(price_clean)
-                logger.debug(f"Got quote for {symbol}: ${last_price}")
-                return last_price
-            except Exception:
-                logger.warning(f"Could not get quote for {symbol}")
-                return None
+        # Get last price
+        price_text = await self.browser.get_text(
+            config.XPATH_SELECTORS["last_price"]
+        )
+        price_clean = price_text.replace("$", "").replace(",", "").strip()
+        last_price = Decimal(price_clean)
+        return last_price
 
-        except Exception as e:
-            raise TradingError(f"Failed to get quote for {symbol}: {e}") from e
-
-    async def _enable_extended_hours(self) -> None:
+    async def _enable_extended_hours(self) -> None: # TODO fix this. not currently working. it doesn't detect it even when visible.
         """Enable extended hours trading if available."""
         if await self.browser.is_visible(config.SELECTORS["extended_hours_trading"]):
             # Check if it's currently off
@@ -205,7 +194,7 @@ class AsyncTradingModule:
         """Set the order action (buy/sell)."""
         await self.browser.click(config.SELECTORS["action_dropdown"])
         action_option = config.get_action_option_selector(action.value)
-        await self.browser.wait_for_selector(action_option) # This line is not working
+        await self.browser.wait_for_selector(action_option)
         await self.browser.click(action_option)
 
     async def _set_quantity(self, quantity: Decimal) -> None:
@@ -227,11 +216,12 @@ class AsyncTradingModule:
             await self.browser.click(config.SELECTORS["limit_order_option"])
 
             # Set limit price
-            await self.browser.page.get_by_text(config.SELECTORS["limit_price_text"]).click()
+            limit_price_box = self.browser.get_by_text(config.SELECTORS["limit_price_text"])
+            await limit_price_box.click()
 
             formatted_price = f"{price:.2f}" if price > 0.1 else f"{price:.4f}"
 
-            await self.browser.page.get_by_label(config.SELECTORS["limit_price_label"]).fill(formatted_price)
+            await self.browser.fill(config.SELECTORS["limit_price_input"], formatted_price)
 
         elif order_type == OrderType.MARKET:
             # Set market order
@@ -255,10 +245,13 @@ class AsyncTradingModule:
             raise AccountRestrictedError(f"Order preview validation failed: account {order.account_number} is restricted")
 
         if await self.browser.is_visible(config.SELECTORS["insufficient_funds_error"]):
-            raise NotEnoughFundsError(f"Order preview validation failed: account {order.account_number} has insufficient funds")
+            raise InsufficientFundsError(f"Order preview validation failed: account {order.account_number} has insufficient funds")
         
         if await self.browser.is_visible(config.SELECTORS["position_not_owned_error"]):
             raise PositionNotOwnedError(f"Order preview validation failed: account {order.account_number} does not own position")
+        
+        if await self.browser.is_visible(config.SELECTORS["conflicting_order_error"]):
+            raise ConflictingOrderError(f"Order preview validation failed: account {order.account_number} has a conflicting order")
 
         # Check for place order button (indicates successful preview)
         place_order_button = config.SELECTORS["place_order_button"]
@@ -273,7 +266,7 @@ class AsyncTradingModule:
             )
 
         # Validate preview content TODO make this more rigid
-        preview_text = await self.browser.page.content()
+        preview_text = await self.browser.get_page_content()
 
         if not (
             order.account_number.upper() in preview_text
@@ -291,15 +284,7 @@ class AsyncTradingModule:
                 config.SELECTORS["error_message"]
             )
 
-            # Close error dialog
-            await self.browser.click(config.SELECTORS["close_dialog_button"])
-
-            # Determine error type
-            error_lower = error_text.lower()
-            if "insufficient" in error_lower or "funds" in error_lower:
-                raise InsufficientFundsError(f"Insufficient funds: {error_text}")
-            else:
-                raise InvalidOrderError(f"Order error: {error_text}")
+            raise InvalidOrderError(f"Order error: {error_text}")
 
     async def _execute_order(self, order: Order) -> None:
         """Execute the order."""

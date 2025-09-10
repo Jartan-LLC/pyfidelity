@@ -75,7 +75,7 @@ class FidelityConfig:
         "fidelity_loading": [".pvd-spinner__mask-inner", ".loading-spinner-mask-after", "pvd-loading-spinner"],
         
         # Account page
-        "account_dropdown": "#dest-acct-dropdown",
+        "account_dropdown": "#eq-ticket-account-label",
         "account_option": 'option',
         "available_actions_button": 'button:has-text("Available Actions")',
         "download_menuitem": '[role="menuitem"]:has-text("Download")',
