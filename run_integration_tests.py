@@ -81,6 +81,7 @@ def build_pytest_args(args):
     cmd = [sys.executable, "-m", "pytest"] + test_files + [
         "-v",
         "--capture=no",
+        "--junitxml=pytest-results.xml"
         f"--auth-method={args.auth_method}"
     ]
     
