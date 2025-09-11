@@ -17,11 +17,13 @@ class OrderAction(Enum):
     BUY = "buy"
     SELL = "sell"
 
+
 class OrderType(Enum):
     """Order type specifications."""
 
     MARKET = "market"
     LIMIT = "limit"
+
 
 @dataclass
 class Order:
@@ -33,11 +35,13 @@ class Order:
     quantity: Decimal
     action: OrderAction
     order_type: OrderType
-    dry: bool = True # Default to dry run for safety
+    dry: bool = True  # Default to dry run for safety
 
     # Optional fields
-    extended_hours: bool = False # Changes market orders to limit orders for extended hours
-    push_penny: bool = False # Changes market orders to limit orders for penny stocks
+    extended_hours: bool = (
+        False  # Changes market orders to limit orders for extended hours
+    )
+    push_penny: bool = False  # Changes market orders to limit orders for penny stocks
     limit_price: Optional[Decimal] = None
 
     # Status

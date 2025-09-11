@@ -38,11 +38,11 @@ class FidelityAsyncClient:
     Args:
         headless: Whether to run browser in headless mode for automation.
         session_file_path: Optional path to save/load session data for persistence.
-        
+
     Attributes:
         browser: AsyncBrowserManager instance for browser operations
         auth: AsyncAuthModule instance for authentication
-        accounts: AsyncAccountModule instance for account operations  
+        accounts: AsyncAccountModule instance for account operations
         trading: AsyncTradingModule instance for trading operations
         session_file_path: Path for session data persistence
 
@@ -51,7 +51,7 @@ class FidelityAsyncClient:
         async with FidelityAsyncClient(headless=True) as client:
             await client.login("username", "password")
             accounts = await client.get_accounts()
-            
+
         # With session persistence
         client = FidelityAsyncClient(session_file_path=Path("session.json"))
         await client.load_session()  # Restore previous session
@@ -67,13 +67,13 @@ class FidelityAsyncClient:
             headless: Whether to run browser in headless mode for automation.
             session_file_path: Optional path to save/load session data (JSON file).
         """
-        
+
         # Store session file path for centralized session management
         if isinstance(session_file_path, str):
             # Convert to Path object
             session_file_path = Path(self.session_file_path)
         self.session_file_path = session_file_path
-        
+
         # Initialize browser
         self.browser = AsyncBrowserManager(headless=headless)
         self.auth = AsyncAuthModule(self.browser)
@@ -83,7 +83,7 @@ class FidelityAsyncClient:
     async def __aenter__(self):
         """
         Async context manager entry.
-        
+
         Returns:
             Self for use in async with statements.
         """
@@ -92,7 +92,7 @@ class FidelityAsyncClient:
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         """
         Async context manager exit with automatic cleanup.
-        
+
         Args:
             exc_type: Exception type if an exception occurred.
             exc_val: Exception value if an exception occurred.
@@ -101,10 +101,12 @@ class FidelityAsyncClient:
         await self.close()
 
     @classmethod
-    async def open(cls, headless: bool = True, session_file_path: Optional[Path] = None) -> "FidelityAsyncClient":
+    async def open(
+        cls, headless: bool = True, session_file_path: Optional[Path] = None
+    ) -> "FidelityAsyncClient":
         """
         Async factory method to create and initialize the client.
-        
+
         Alternative to using the context manager for cases where explicit
         lifecycle management is preferred.
 
@@ -122,7 +124,7 @@ class FidelityAsyncClient:
     async def close(self) -> None:
         """
         Close the client and cleanup all resources.
-        
+
         Closes browser instances and cleans up all allocated resources.
         Safe to call multiple times.
         """
@@ -139,7 +141,7 @@ class FidelityAsyncClient:
     ) -> bool:
         """
         Login to Fidelity with comprehensive 2FA support.
-        
+
         Performs complete login flow including credential validation and
         automatic 2FA detection. May raise specific 2FA exceptions that
         require additional user interaction via submit_2fa() or confirm_2fa().
@@ -152,7 +154,7 @@ class FidelityAsyncClient:
 
         Returns:
             True if login successful and session established.
-            
+
         Raises:
             InvalidCredentialsError: If username or password is incorrect.
             LoginRateLimitError: If login attempts are rate limited.
@@ -161,17 +163,17 @@ class FidelityAsyncClient:
             AuthenticationError: For other authentication failures.
         """
         await self.auth.login(username, password, save_device)
-        
+
         # Optionally save session after successful login
         if save_session:
             await self.save_session()
-        
+
         return True
 
     async def confirm_2fa(self, save_session: bool = False) -> bool:
         """
         Confirm completion of app notification 2FA.
-        
+
         Call this method after approving the app notification on your device
         to complete the login process.
 
@@ -189,11 +191,13 @@ class FidelityAsyncClient:
         if save_session:
             await self.save_session()
         return True
-    
-    async def submit_2fa(self, code: str, save_device: bool = True, save_session: bool = True) -> bool:
+
+    async def submit_2fa(
+        self, code: str, save_device: bool = True, save_session: bool = True
+    ) -> bool:
         """
         Submit 2FA verification code to complete login.
-        
+
         Use this method to submit SMS or TOTP codes when required during
         the login process.
 
@@ -204,7 +208,7 @@ class FidelityAsyncClient:
 
         Returns:
             True if login successful and session established.
-            
+
         Raises:
             ValidationError: If code format is invalid.
             TwoFactorAuthError: If code is incorrect or submission fails.
@@ -217,7 +221,7 @@ class FidelityAsyncClient:
     async def logout(self) -> None:
         """
         Logout and clear authentication state.
-        
+
         Clears authentication state and closes browser session.
         Does not perform actual logout navigation on Fidelity website.
         """
@@ -226,13 +230,13 @@ class FidelityAsyncClient:
     async def validate_session(self) -> bool:
         """
         Validate current session authentication status.
-        
+
         Performs comprehensive session validation by checking authentication
         indicators and session cookies.
 
         Returns:
             True if session is valid and authenticated.
-            
+
         Raises:
             SessionValidationError: If session validation fails.
         """
@@ -242,7 +246,7 @@ class FidelityAsyncClient:
     def is_authenticated(self) -> bool:
         """
         Check if currently authenticated with valid session.
-        
+
         Returns:
             True if authenticated with valid, non-expired session.
         """
@@ -252,7 +256,7 @@ class FidelityAsyncClient:
     def username(self) -> Optional[str]:
         """
         Get the authenticated username.
-        
+
         Returns:
             Username if authenticated, None otherwise.
         """
@@ -263,26 +267,28 @@ class FidelityAsyncClient:
     async def save_session(self) -> bool:
         """
         Save current session data and browser state to configured file.
-        
+
         Captures complete session state including authentication data and
         browser cookies for later restoration.
-        
+
         Returns:
             True if session saved successfully.
-            
+
         Raises:
             AuthenticationError: If not authenticated or session_file_path not configured.
             SessionStateError: If session data cannot be saved.
         """
         if not self.session_file_path:
-            raise AuthenticationError("Cannot save session: session_file_path not configured")
-        
+            raise AuthenticationError(
+                "Cannot save session: session_file_path not configured"
+            )
+
         if not self.is_authenticated:
             raise AuthenticationError("Cannot save session: not authenticated")
-        
+
         # Get current session data from auth module
         session_data = await self.auth.get_current_session_data()
-        
+
         # Convert SessionData to dict for JSON serialization (dynamic)
         session_dict = {}
         for field_name, field_value in session_data.__dict__.items():
@@ -295,64 +301,69 @@ class FidelityAsyncClient:
             else:
                 # All other types (str, bool, dict, etc.)
                 session_dict[field_name] = field_value
-        
+
         # Ensure directory exists
         self.session_file_path.parent.mkdir(parents=True, exist_ok=True)
-        
+
         # Save to JSON file
-        with open(self.session_file_path, 'w') as f:
+        with open(self.session_file_path, "w") as f:
             json.dump(session_dict, f, indent=2)
-        
+
         return True
 
     async def load_session(self) -> bool:
         """
         Load and restore session from configured file.
-        
+
         Loads previously saved session data and restores browser state
         to resume authenticated session without re-login.
-        
+
         Returns:
             True if session loaded and validated successfully.
-            
+
         Raises:
             SessionStateError: If session file not found, invalid, or restoration fails.
         """
         if not self.session_file_path:
-            raise SessionStateError("Cannot load session: session_file_path not configured")
-        
+            raise SessionStateError(
+                "Cannot load session: session_file_path not configured"
+            )
+
         if not self.session_file_path.exists():
             raise SessionStateError(f"Session file not found: {self.session_file_path}")
-        
+
         # Load session data from JSON file
-        with open(self.session_file_path, 'r') as f:
+        with open(self.session_file_path, "r") as f:
             session_dict = json.load(f)
-        
+
         # Convert dict back to SessionData (dynamic)
         session_kwargs = {}
         for field_name, field_value in session_dict.items():
-            if field_name in ["created_at", "last_validated_at", "expires_at"] and field_value is not None:
+            if (
+                field_name in ["created_at", "last_validated_at", "expires_at"]
+                and field_value is not None
+            ):
                 # Convert ISO format strings back to datetime objects
                 session_kwargs[field_name] = datetime.fromisoformat(field_value)
             else:
                 # All other types (str, bool, dict, None, etc.)
                 session_kwargs[field_name] = field_value
-        
+
         session_data = SessionData(**session_kwargs)
-        
+
         # Delegate restoration to auth module
         return await self.auth.restore_from_session(session_data)
 
     async def validate_session(self) -> bool:
         """
         Validate current session authentication status.
-        
+
         Performs comprehensive session validation by checking authentication
         indicators and session cookies.
-        
+
         Returns:
             True if session is valid and authenticated.
-            
+
         Raises:
             SessionValidationError: If session validation fails.
         """
@@ -361,20 +372,22 @@ class FidelityAsyncClient:
     async def clear_session(self) -> bool:
         """
         Clear configured session file from disk.
-        
+
         Removes saved session file to force fresh login on next use.
-        
+
         Returns:
             True if session file was cleared successfully.
-            
+
         Raises:
             SessionStateError: If session_file_path not configured.
         """
         if not self.session_file_path:
-            raise SessionStateError("Cannot clear session: session_file_path not configured")
-        
+            raise SessionStateError(
+                "Cannot clear session: session_file_path not configured"
+            )
+
         self.session_file_path.unlink(missing_ok=True)
-        
+
         return True
 
     # Account methods
@@ -382,7 +395,7 @@ class FidelityAsyncClient:
     async def get_accounts(self) -> List[Account]:
         """
         Get comprehensive list of all accounts with complete position data.
-        
+
         Retrieves all account information including balances, account types,
         and detailed position/holdings data for each account.
 
@@ -400,13 +413,13 @@ class FidelityAsyncClient:
     async def get_simple_accounts(self) -> List[Account]:
         """
         Get list of all accounts with basic information only.
-        
+
         More efficient alternative to get_accounts() when detailed position
         data is not needed. Provides account numbers, names, types, and balances.
 
         Returns:
             List of Account objects with basic account information and balances.
-            
+
         Raises:
             AuthenticationError: If not authenticated.
             AccountError: If unable to retrieve account data.
@@ -418,7 +431,7 @@ class FidelityAsyncClient:
     async def get_positions(self) -> Dict[str, List[Position]]:
         """
         Get positions/holdings for all accounts.
-        
+
         Retrieves detailed position information including quantities, values,
         gains/losses, and cost basis data for all unmanaged accounts.
 
@@ -446,11 +459,11 @@ class FidelityAsyncClient:
         limit_price: Decimal = None,
         dry: bool = True,
         extended_hours: bool = False,
-        push_penny: bool = True
+        push_penny: bool = True,
     ) -> Order:
         """
         Place a trading order with comprehensive validation and execution.
-        
+
         Handles complete order placement including validation, account selection,
         symbol lookup, order configuration, preview validation, and execution.
         Supports market and limit orders, extended hours trading, and penny stock handling.
@@ -468,7 +481,7 @@ class FidelityAsyncClient:
 
         Returns:
             Order object updated with execution details and timestamps.
-            
+
         Raises:
             AuthenticationError: If not authenticated.
             ValidationError: If order parameters are invalid.
@@ -500,15 +513,17 @@ class FidelityAsyncClient:
             extended_hours=extended_hours,
             push_penny=push_penny,
             limit_price=limit_price,
-            created_at=datetime.now(timezone.utc)
-            )
+            created_at=datetime.now(timezone.utc),
+        )
 
         return await self.trading.place_order(order)
 
-    async def get_current_price(self, symbol: str, account_number: Optional[str] = None) -> Decimal:
+    async def get_current_price(
+        self, symbol: str, account_number: Optional[str] = None
+    ) -> Decimal:
         """
         Get current market price for given stock symbol.
-        
+
         Retrieves real-time stock price quote from Fidelity trading interface.
         Uses first available account if account_number not specified.
 
@@ -527,7 +542,7 @@ class FidelityAsyncClient:
         """
         if not self.is_authenticated:
             raise AuthenticationError("Cannot get current price: not authenticated")
-        
+
         # Get account number
         if not account_number:
             accounts = await self.get_simple_accounts()

@@ -48,19 +48,17 @@ class FidelityConfig:
     # CSS Selectors
     SELECTORS = {
         # Login page
-        "username_input": '#dom-username-input',
-        "password_input": '#dom-pswd-input',
+        "username_input": "#dom-username-input",
+        "password_input": "#dom-pswd-input",
         "login_button": 'button:has-text("Log in")',
         "totp_input": 'input[placeholder="XXXXXX"]',
         "continue_button": 'button:has-text("Continue")',
         "submit_button": 'button:has-text("Submit")',
         "save_device_checkbox": 'label:has-text("Don\'t ask me again")',
-        
         # Authentication error messages
         "invalid_credentials": 'p:has-text("You\'ve entered an incorrect username or password")',
         "rate_limit_error": 'h1:has-text("Sorry, we can\'t complete this action right now.")',
         "all_accounts_header": 'text="All accounts"',
-        
         # 2FA selectors
         "totp_code_input": 'input[placeholder="XXXXX"]',
         "totp_code_prompt": 'text="Enter the code from your"',
@@ -70,50 +68,46 @@ class FidelityConfig:
         "try_another_way_link": 'a:has-text("Try another way")',
         "text_me_button": 'button:has-text("Text me the code")',
         "sms_code_input": 'input[placeholder="XXXXXX"]',
-        
         # Navigation
-        "fidelity_loading": [".pvd-spinner__mask-inner", ".loading-spinner-mask-after", "pvd-loading-spinner"],
-        
+        "fidelity_loading": [
+            ".pvd-spinner__mask-inner",
+            ".loading-spinner-mask-after",
+            "pvd-loading-spinner",
+        ],
         # Account page
         "account_dropdown": "#eq-ticket-account-label",
-        "account_option": 'option',
+        "account_option": "option",
         "available_actions_button": 'button:has-text("Available Actions")',
         "download_menuitem": '[role="menuitem"]:has-text("Download")',
         "total_account_value": "tr:has(th:text('Total account value')) td.pvd-table__data-cell--right",
         "cash_available_withdraw": "tr:has(th:text('Cash available to withdraw')) td.pvd-table__data-cell--right",
-        
         # Trading page
-        "symbol_input": '#eq-ticket-dest-symbol',
+        "symbol_input": "#eq-ticket-dest-symbol",
         "quantity_input": "#eqt-mts-stock-quatity",
         "action_dropdown": ".eq-ticket-action-label",
         "order_type_dropdown": "#dest-dropdownlist-button-ordertype",
-        "limit_price_input": '#eqt-mts-limit-price',
+        "limit_price_input": "#eqt-mts-limit-price",
         "preview_button": 'button:has-text("Preview order")',
         "place_order_button": 'button:has-text("Place order")',
-        
         # Trading - Extended hours
         "extended_hours_trading": 'text="Extended hours trading"',
         "extended_hours_off": 'text="Extended hours trading: OffUntil 8:00 PM ET"',
-        
         # Trading - Order types and actions
         "limit_order_option": '[role="option"]:has-text("Limit")',
         "market_order_option": '[role="option"]:has-text("Market")',
         "limit_price_text": "Limit price",
         "limit_price_label": "Limit price",
         "quantity_text": 'text="Quantity"',
-        
         # Trading - Error messages
         "account_restricted_error": ':has-text("The account specified in this order is restricted.")',
         "insufficient_funds_error": ':has-text("The Estimated Order Value for this order exceeds your")',
         "position_not_owned_error": ':has-text("was not found in cash in account")',
         "conflicting_order_error": ':has-text("Due to an existing, conflicting order")',
         "close_dialog_button": 'button:has-text("Close dialog")',
-        
         # Transfer page
-        "from_dropdown": 'select:first-of-type',
-        "to_dropdown": 'select:last-of-type',
+        "from_dropdown": "select:first-of-type",
+        "to_dropdown": "select:last-of-type",
         "transfer_amount_input": "#transfer-amount",
-        
         # Common elements
         "error_dialog": 'div[role="dialog"]',
         "error_message": ".pvd-inline-alert__content",

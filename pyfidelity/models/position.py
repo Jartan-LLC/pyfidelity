@@ -17,6 +17,7 @@ class PositionType(Enum):
     LONG = "long"
     CASH = "cash"
 
+
 @dataclass
 class Position:
     """Represents a position/holding in an account."""

@@ -25,17 +25,17 @@ logger = get_logger(__name__)
 class AsyncAccountModule:
     """
     Async account management module for Fidelity account operations.
-    
+
     Handles account listing, position retrieval, balance information, and
     CSV data processing. Provides comprehensive account data management
     including parsing of position data and account metadata.
-    
+
     Args:
         browser_manager: AsyncBrowserManager instance for browser operations.
-        
+
     Attributes:
         browser: Browser manager for page interactions and data retrieval
-        
+
     Example:
         accounts_module = AsyncAccountModule(browser_manager)
         accounts = await accounts_module.get_accounts()
@@ -45,22 +45,24 @@ class AsyncAccountModule:
     def __init__(self, browser_manager: AsyncBrowserManager):
         """
         Initialize the account management module.
-        
+
         Args:
             browser_manager: AsyncBrowserManager instance for browser operations.
         """
         self.browser = browser_manager
 
-    def _parse_account_number_and_nickname(self, text: str) -> Optional[tuple]: # TODO refactor
+    def _parse_account_number_and_nickname(
+        self, text: str
+    ) -> Optional[tuple]:  # TODO refactor
         """
         Parse account number and nickname from dropdown option text.
-        
+
         Extracts account number (in parentheses) and nickname (before parentheses)
         from dropdown option text using regex patterns.
-        
+
         Args:
             text: Raw dropdown option text containing account info.
-            
+
         Returns:
             Tuple of (account_number, nickname) if parsing successful, None otherwise.
         """
@@ -73,16 +75,16 @@ class AsyncAccountModule:
             return account_match.group(0), nickname_match.group(0).strip()
         return None
 
-    def _determine_account_type(self, nickname: str) -> AccountType: # TODO refactor
+    def _determine_account_type(self, nickname: str) -> AccountType:  # TODO refactor
         """
         Determine account type from account nickname.
-        
+
         Analyzes account nickname text to classify account type based on
         common keywords (roth, traditional, joint, etc.).
-        
+
         Args:
             nickname: Account nickname/description text.
-            
+
         Returns:
             AccountType enum value based on nickname analysis.
         """
@@ -109,16 +111,16 @@ class AsyncAccountModule:
         else:
             return AccountType.OTHER
 
-    def _clean_currency_value(self, value: str) -> Decimal: # TODO refactor
+    def _clean_currency_value(self, value: str) -> Decimal:  # TODO refactor
         """
         Clean and convert currency string to Decimal.
-        
+
         Removes currency symbols, commas, and handles negative values
         in parentheses format. Converts to Decimal for precise calculations.
-        
+
         Args:
             value: Raw currency string (e.g., "$1,234.56", "($500.00)").
-            
+
         Returns:
             Decimal representation of the currency value, or Decimal("0") if invalid.
         """
@@ -136,22 +138,22 @@ class AsyncAccountModule:
             return Decimal(clean_value)
         except Exception:
             return Decimal("0")
-    
-    def _clean_percent_value(self, value: str) -> Decimal: # TODO refactor
+
+    def _clean_percent_value(self, value: str) -> Decimal:  # TODO refactor
         """
         Clean and convert percentage string to Decimal.
-        
+
         Removes percentage symbols and converts to Decimal for calculations.
-        
+
         Args:
             value: Raw percentage string (e.g., "5.25%", "-2.1%").
-            
+
         Returns:
             Decimal representation of the percentage value, or Decimal("0") if invalid.
         """
         if not value:
             return Decimal("0")
-        
+
         # Remove percentage symbols
         clean_value = value.replace("%", "").strip()
 
@@ -163,13 +165,13 @@ class AsyncAccountModule:
     async def download_positions_csv(self) -> str:
         """
         Download positions CSV data from Fidelity and return content.
-        
+
         Navigates to positions page, triggers CSV download, saves to temporary
         file, reads content, and cleans up the file.
-        
+
         Returns:
             CSV content as string containing all position data.
-            
+
         Raises:
             AccountError: If download fails or CSV is inaccessible.
         """
@@ -186,7 +188,7 @@ class AsyncAccountModule:
 
         async def download_callback():
             await self.browser.click(config.SELECTORS["download_menuitem"])
-        
+
         download = await self.browser.expect_download(download_callback)
 
         # Save to temp file
@@ -202,9 +204,9 @@ class AsyncAccountModule:
             # Clean up the downloaded file
             if os.path.exists(positions_csv):
                 os.remove(positions_csv)
-        
+
         return csv_content
-    
+
         """ OLD UI DETAILS:
         
         # Fall back to old UI
@@ -214,21 +216,20 @@ class AsyncAccountModule:
                     )
                 download = await download_info.value"""
 
-
     def _parse_positions_csv(self, csv_content: str) -> Dict[str, List[Position]]:
         """
         Parse positions data from CSV content into structured objects.
-        
+
         Processes CSV data to create Position objects with complete financial
         data including quantities, prices, gains/losses, and cost basis information.
         Groups positions by account number.
-        
+
         Args:
             csv_content: Raw CSV content string from Fidelity download.
-            
+
         Returns:
             Dictionary mapping account numbers to lists of Position objects.
-            
+
         Raises:
             AccountError: If CSV format is invalid or required fields are missing.
         """
@@ -238,7 +239,7 @@ class AsyncAccountModule:
         # Handle empty CSV content
         if not csv_content or not csv_content.strip():
             return account_positions
-        
+
         # Parse CSV
         csv_reader = csv.DictReader(csv_content.splitlines())
 
@@ -252,14 +253,14 @@ class AsyncAccountModule:
             "Last Price",
             "Last Price Change",
             "Current Value",
-            "Today\'s Gain/Loss Dollar",
-            "Today\'s Gain/Loss Percent",
+            "Today's Gain/Loss Dollar",
+            "Today's Gain/Loss Percent",
             "Total Gain/Loss Dollar",
             "Total Gain/Loss Percent",
             "Percent Of Account",
             "Cost Basis Total",
             "Average Cost Basis",
-            "Type"
+            "Type",
         ]
 
         CASH_SYMBOLS = ["FCASH**", "SPAXX", "FDRXX", "FDVXX"]
@@ -267,12 +268,16 @@ class AsyncAccountModule:
         # Check if fieldnames exist
         if not csv_reader.fieldnames:
             raise AccountError("CSV has no fieldnames")
-        
+
         # Check for missing fields
-        missing_fields = [field for field in required_fields if field not in csv_reader.fieldnames]
+        missing_fields = [
+            field for field in required_fields if field not in csv_reader.fieldnames
+        ]
         if missing_fields:
-            raise AccountError(f"CSV missing required fields: {', '.join(missing_fields)}")
-        
+            raise AccountError(
+                f"CSV missing required fields: {', '.join(missing_fields)}"
+            )
+
         # Gather row data
         for row in csv_reader:
             # Skip blank rows
@@ -280,24 +285,33 @@ class AsyncAccountModule:
                 continue
 
             # Skip disclaimer rows
-            if any(phrase in row["Account Number"] for phrase in ("The data", "Brokerage services", "Date downloaded")):
+            if any(
+                phrase in row["Account Number"]
+                for phrase in ("The data", "Brokerage services", "Date downloaded")
+            ):
                 continue
 
             # Skip pending activity rows
             if row["Symbol"] == "Pending activity":
                 continue
-            
+
             # Skip managed accounts (start with "Y")
             if row["Account Number"].startswith("Y"):
                 continue
 
             # Setup position
             position = Position(
-                account_number= row["Account Number"].strip().upper(),
-                account_name= row["Account Name"].strip().upper(),
-                symbol= row["Symbol"].strip().upper(),
-                type= PositionType.CASH if row["Symbol"].strip().upper() in CASH_SYMBOLS else PositionType.LONG,
-                margin= False if row["Type"].strip().upper() == "CASH" else True, # TODO check if this actually works for magin positions
+                account_number=row["Account Number"].strip().upper(),
+                account_name=row["Account Name"].strip().upper(),
+                symbol=row["Symbol"].strip().upper(),
+                type=(
+                    PositionType.CASH
+                    if row["Symbol"].strip().upper() in CASH_SYMBOLS
+                    else PositionType.LONG
+                ),
+                margin=(
+                    False if row["Type"].strip().upper() == "CASH" else True
+                ),  # TODO check if this actually works for magin positions
             )
 
             # Add remaining details as available
@@ -308,26 +322,46 @@ class AsyncAccountModule:
             if row["Last Price"]:
                 position.last_price = self._clean_currency_value(row["Last Price"])
             if row["Last Price Change"]:
-                position.last_price_change = self._clean_currency_value(row["Last Price Change"])
+                position.last_price_change = self._clean_currency_value(
+                    row["Last Price Change"]
+                )
             if row["Current Value"]:
-                position.current_value = self._clean_currency_value(row["Current Value"])
-            if row["Today\'s Gain/Loss Dollar"]:
-                position.todays_gainloss_dollar = self._clean_currency_value(row["Today\'s Gain/Loss Dollar"])
-            if row["Today\'s Gain/Loss Percent"]:
-                position.todays_gainloss_percent = self._clean_percent_value(row["Today\'s Gain/Loss Percent"])
+                position.current_value = self._clean_currency_value(
+                    row["Current Value"]
+                )
+            if row["Today's Gain/Loss Dollar"]:
+                position.todays_gainloss_dollar = self._clean_currency_value(
+                    row["Today's Gain/Loss Dollar"]
+                )
+            if row["Today's Gain/Loss Percent"]:
+                position.todays_gainloss_percent = self._clean_percent_value(
+                    row["Today's Gain/Loss Percent"]
+                )
             if row["Total Gain/Loss Dollar"]:
-                position.total_gainloss_dollar = self._clean_currency_value(row["Total Gain/Loss Dollar"])
+                position.total_gainloss_dollar = self._clean_currency_value(
+                    row["Total Gain/Loss Dollar"]
+                )
             if row["Total Gain/Loss Percent"]:
-                position.total_gainloss_percent = self._clean_percent_value(row["Total Gain/Loss Percent"])
+                position.total_gainloss_percent = self._clean_percent_value(
+                    row["Total Gain/Loss Percent"]
+                )
             if row["Percent Of Account"]:
-                position.percent_of_account = self._clean_percent_value(row["Percent Of Account"])
+                position.percent_of_account = self._clean_percent_value(
+                    row["Percent Of Account"]
+                )
             if row["Cost Basis Total"]:
-                position.cost_basis_total = self._clean_currency_value(row["Cost Basis Total"])
+                position.cost_basis_total = self._clean_currency_value(
+                    row["Cost Basis Total"]
+                )
             if row["Average Cost Basis"]:
-                position.average_cost_basis = self._clean_currency_value(row["Average Cost Basis"])
+                position.average_cost_basis = self._clean_currency_value(
+                    row["Average Cost Basis"]
+                )
 
             # Add timestamp
-            position.last_updated = datetime.now(timezone.utc) # TODO convert to using the timestamp provided by CSV. Use datetime as fallback.
+            position.last_updated = datetime.now(
+                timezone.utc
+            )  # TODO convert to using the timestamp provided by CSV. Use datetime as fallback.
 
             # Add account to accounts if not exist
             if position.account_number not in account_positions.keys():
@@ -335,13 +369,13 @@ class AsyncAccountModule:
 
             # Acc position to account's positions list
             account_positions[position.account_number].append(position)
-        
+
         return account_positions
 
     async def get_positions(self) -> Dict[str, List[Position]]:
         """
         Get positions/holdings for all unmanaged accounts.
-        
+
         Downloads and parses position data for all accounts, excluding
         managed accounts. Provides complete position information including
         quantities, values, gains/losses, and cost basis data.
@@ -349,7 +383,7 @@ class AsyncAccountModule:
         Returns:
             Dictionary mapping account numbers to lists of Position objects
             containing complete position data for each account.
-            
+
         Raises:
             AuthenticationError: If not authenticated.
             AccountError: If position data cannot be retrieved or parsed.
@@ -364,14 +398,14 @@ class AsyncAccountModule:
     async def get_simple_accounts(self) -> List[Account]:
         """
         Get list of all accounts with basic information only.
-        
+
         Retrieves account list with account numbers, names, types, total values,
         and available cash, but without detailed position information. More
         efficient than get_accounts() when position data is not needed.
 
         Returns:
             List of Account objects with basic account information and balances.
-            
+
         Raises:
             AuthenticationError: If not authenticated.
             AccountError: If account data cannot be retrieved.
@@ -387,7 +421,7 @@ class AsyncAccountModule:
 
         # Get account dropdown options
         account_dropdown = self.browser.get_by_label("From")
-        
+
         # Get all options from the dropdown
         options = account_dropdown.locator("option")
         options = await options.all()
@@ -397,7 +431,9 @@ class AsyncAccountModule:
             option_text = await option.inner_text()
             parsed = self._parse_account_number_and_nickname(option_text)
 
-            if not parsed: # Failed to parse account. Likely a placeholder/"More options"
+            if (
+                not parsed
+            ):  # Failed to parse account. Likely a placeholder/"More options"
                 continue
 
             account_number, account_name = parsed
@@ -405,41 +441,54 @@ class AsyncAccountModule:
 
             option_value = await option.get_attribute("value")
 
-            if not option_value: # If option has no value. Not 100% sure what this does.
+            if (
+                not option_value
+            ):  # If option has no value. Not 100% sure what this does.
                 continue
-            
+
             await account_dropdown.select_option(option_value)
             # await self.browser.select_option(from_selector, option_value)
-            await asyncio.sleep(0.1) # Wait for balance to update
+            await asyncio.sleep(0.1)  # Wait for balance to update
 
             # Get total_value
-            total_value = await self.browser.get_text(config.SELECTORS["total_account_value"])
+            total_value = await self.browser.get_text(
+                config.SELECTORS["total_account_value"]
+            )
             total_value = self._clean_currency_value(total_value)
 
             # Get available_cash
-            available_cash = await self.browser.get_text(config.SELECTORS["cash_available_withdraw"])
+            available_cash = await self.browser.get_text(
+                config.SELECTORS["cash_available_withdraw"]
+            )
             available_cash = self._clean_currency_value(available_cash)
 
             # Construct Account object
-            account = Account(account_number, account_name, account_type, total_value, available_cash, last_updated=datetime.now(timezone.utc))
+            account = Account(
+                account_number,
+                account_name,
+                account_type,
+                total_value,
+                available_cash,
+                last_updated=datetime.now(timezone.utc),
+            )
 
             # Add to accounts list
             accounts.append(account)
-        
+
         # Return accounts
         return accounts
 
     async def get_accounts(self) -> List[Account]:
         """
         Get comprehensive list of all accounts with complete position data.
-        
+
         Combines basic account information with detailed position data to
         provide complete account overview including holdings, balances,
         and position details for each account.
 
         Returns:
             List of Account objects with complete account and position information.
-            
+
         Raises:
             AuthenticationError: If not authenticated.
             AccountError: If account or position data cannot be retrieved.
@@ -453,7 +502,9 @@ class AsyncAccountModule:
 
         # Merge position objects into account objects
         for account in accounts:
-            if account.account_number in positions.keys(): # Handles accounts with no positions
+            if (
+                account.account_number in positions.keys()
+            ):  # Handles accounts with no positions
                 account.positions = positions[account.account_number]
 
         return accounts

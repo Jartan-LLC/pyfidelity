@@ -37,17 +37,17 @@ logger = get_logger(__name__)
 class AsyncTradingModule:
     """
     Async trading module for Fidelity trading operations.
-    
+
     Handles order placement, order validation, price quotes, and trading
     execution. Provides comprehensive trading functionality including
     market and limit orders, extended hours trading, and penny stock handling.
-    
+
     Args:
         browser_manager: AsyncBrowserManager instance for browser operations.
-        
+
     Attributes:
         browser: Browser manager for trading page interactions
-        
+
     Example:
         trading = AsyncTradingModule(browser_manager)
         order = Order(account_number="123456", symbol="AAPL", quantity=10, action=OrderAction.BUY)
@@ -57,16 +57,16 @@ class AsyncTradingModule:
     def __init__(self, browser_manager: AsyncBrowserManager):
         """
         Initialize the trading module.
-        
+
         Args:
             browser_manager: AsyncBrowserManager instance for browser operations.
         """
         self.browser = browser_manager
-    
+
     async def place_order(self, order: Order) -> Order:
         """
         Place a trading order with comprehensive validation and execution.
-        
+
         Handles complete order placement flow including validation, account selection,
         symbol lookup, order type configuration, preview validation, and execution.
         Automatically handles penny stocks, extended hours trading, and dry run simulation.
@@ -77,7 +77,7 @@ class AsyncTradingModule:
 
         Returns:
             Order object updated with execution details and timestamps.
-            
+
         Raises:
             ValidationError: If order parameters are invalid.
             AccountRestrictedError: If account is restricted from trading.
@@ -108,17 +108,23 @@ class AsyncTradingModule:
         # Check for penny stocks
         if last_price < Decimal("1.00") and order.order_type != OrderType.LIMIT:
             if not order.push_penny:
-                raise TradingError("Order type cannot be MARKET for penny stocks. Set push_penny to True to automatically convert to LIMIT order.")
+                raise TradingError(
+                    "Order type cannot be MARKET for penny stocks. Set push_penny to True to automatically convert to LIMIT order."
+                )
             order.order_type = OrderType.LIMIT
 
             # Use different increments based on price level
-            difference_price = Decimal("0.01") if last_price > Decimal("0.1") else Decimal("0.0001")
+            difference_price = (
+                Decimal("0.01") if last_price > Decimal("0.1") else Decimal("0.0001")
+            )
 
             if order.action == OrderAction.BUY:
                 order.limit_price = last_price + difference_price
             else:
                 # Ensure we don't go below minimum price
-                order.limit_price = max(Decimal("0.0001"), last_price - difference_price)
+                order.limit_price = max(
+                    Decimal("0.0001"), last_price - difference_price
+                )
 
         # Enable extended hours if requested
         if order.extended_hours:
@@ -138,7 +144,8 @@ class AsyncTradingModule:
 
         # Set order type and price
         await self._set_order_type_and_price(
-            order.order_type, order.limit_price if order.order_type == OrderType.LIMIT else None
+            order.order_type,
+            order.limit_price if order.order_type == OrderType.LIMIT else None,
         )
 
         # Preview the order
@@ -160,13 +167,13 @@ class AsyncTradingModule:
     def _validate_order_request(self, order: Order) -> None:
         """
         Validate order request parameters comprehensively.
-        
+
         Performs complete validation of order parameters including account number,
         symbol format, quantity, action, order type, and limit price requirements.
-        
+
         Args:
             order: Order object to validate.
-            
+
         Raises:
             ValidationError: If any order parameter is invalid.
             InvalidOrderError: If order configuration is inconsistent.
@@ -198,44 +205,46 @@ class AsyncTradingModule:
         # Check limit price provided if type is limit order
         if order.order_type == OrderType.LIMIT:
             if order.limit_price is None or order.limit_price == 0:
-                raise InvalidOrderError("Invalid order: limit_price must be set for limit orders")
+                raise InvalidOrderError(
+                    "Invalid order: limit_price must be set for limit orders"
+                )
             order.limit_price = validate_price(order.limit_price)
 
     async def _select_account(self, account_number: str) -> None:
         """
         Select the trading account from dropdown.
-        
+
         Clicks account dropdown and selects the specified account.
         Includes retry logic if account option is not immediately visible.
-        
+
         Args:
             account_number: Account number to select for trading.
         """
         # Click account dropdown
         await self.browser.click(config.SELECTORS["account_dropdown"])
-        
+
         # Check account option appears
         account_option = config.get_account_option_selector(account_number)
         if not self.browser.is_visible(account_option):
             await self.browser.reload_page()
             await self.browser.click(config.SELECTORS["account_dropdown"])
-        
+
         # Select the account
         await self.browser.click(account_option)
 
     async def _enter_symbol_and_get_quote(self, symbol: str) -> Decimal:
         """
         Enter stock symbol and retrieve current market quote.
-        
+
         Fills symbol input field, triggers quote lookup, and extracts
         the current last price from the quote panel.
-        
+
         Args:
             symbol: Stock ticker symbol to quote.
-            
+
         Returns:
             Current last price as Decimal.
-            
+
         Raises:
             TradingError: If symbol is not found or quote cannot be retrieved.
         """
@@ -245,20 +254,24 @@ class AsyncTradingModule:
         await self.browser.press_key("Enter")
 
         # Wait for quote panel
-        await self.browser.wait_for_selector(config.XPATH_SELECTORS["quote_panel"]) # Sometimes shows Symbol not found even when symbol is real. retry process a second time if so. TODO
+        await self.browser.wait_for_selector(
+            config.XPATH_SELECTORS["quote_panel"]
+        )  # Sometimes shows Symbol not found even when symbol is real. retry process a second time if so. TODO
 
         # Get last price
-        price_text = await self.browser.get_text(
-            config.XPATH_SELECTORS["last_price"]
-        )
+        price_text = await self.browser.get_text(config.XPATH_SELECTORS["last_price"])
         price_clean = price_text.replace("$", "").replace(",", "").strip()
         last_price = Decimal(price_clean)
         return last_price
 
-    async def _enable_extended_hours(self) -> None: # TODO fix this. not currently working. it doesn't detect it even when visible.
+    async def _enable_extended_hours(
+        self,
+    ) -> (
+        None
+    ):  # TODO fix this. not currently working. it doesn't detect it even when visible.
         """
         Enable extended hours trading if available.
-        
+
         Checks for extended hours trading toggle and enables it if currently off.
         Extended hours trading allows orders outside normal market hours.
         """
@@ -270,9 +283,9 @@ class AsyncTradingModule:
     async def _set_order_action(self, action: OrderAction) -> None:
         """
         Set the order action (buy/sell) in the trading interface.
-        
+
         Clicks action dropdown and selects the specified buy or sell action.
-        
+
         Args:
             action: OrderAction enum value (BUY or SELL).
         """
@@ -284,9 +297,9 @@ class AsyncTradingModule:
     async def _set_quantity(self, quantity: Decimal) -> None:
         """
         Set the order quantity in the trading interface.
-        
+
         Clicks quantity field and enters the specified number of shares.
-        
+
         Args:
             quantity: Number of shares to trade.
         """
@@ -294,7 +307,9 @@ class AsyncTradingModule:
         await self.browser.click(config.SELECTORS["quantity_input"])
 
         # Fill quantity
-        quantity_str = str(int(quantity)) if quantity % 1 == 0 else str(quantity) # might be pointless distinction
+        quantity_str = (
+            str(int(quantity)) if quantity % 1 == 0 else str(quantity)
+        )  # might be pointless distinction
         await self.browser.fill(config.SELECTORS["quantity_text"], quantity_str)
 
     async def _set_order_type_and_price(
@@ -302,14 +317,14 @@ class AsyncTradingModule:
     ) -> None:
         """
         Set the order type and limit price if applicable.
-        
+
         Configures order type (market or limit) and sets limit price
         for limit orders with appropriate decimal formatting.
-        
+
         Args:
             order_type: OrderType enum value (MARKET or LIMIT).
             price: Limit price for limit orders, None for market orders.
-            
+
         Raises:
             InvalidOrderError: If order type is unknown or price is invalid.
         """
@@ -319,18 +334,22 @@ class AsyncTradingModule:
             await self.browser.click(config.SELECTORS["limit_order_option"])
 
             # Set limit price
-            limit_price_box = self.browser.get_by_text(config.SELECTORS["limit_price_text"])
+            limit_price_box = self.browser.get_by_text(
+                config.SELECTORS["limit_price_text"]
+            )
             await limit_price_box.click()
 
             formatted_price = f"{price:.2f}" if price > 0.1 else f"{price:.4f}"
 
-            await self.browser.fill(config.SELECTORS["limit_price_input"], formatted_price)
+            await self.browser.fill(
+                config.SELECTORS["limit_price_input"], formatted_price
+            )
 
         elif order_type == OrderType.MARKET:
             # Set market order
             await self.browser.click(config.SELECTORS["order_type_dropdown"])
             await self.browser.click(config.SELECTORS["market_order_option"])
-        
+
         else:
             # Unknown order type
             raise InvalidOrderError(f"Unknown order type: {order_type}")
@@ -338,7 +357,7 @@ class AsyncTradingModule:
     async def _preview_order(self) -> None:
         """
         Preview the order before execution.
-        
+
         Clicks preview button and waits for order preview page to load
         with order details and validation results.
         """
@@ -348,13 +367,13 @@ class AsyncTradingModule:
     async def _validate_order_preview(self, order: Order) -> None:
         """
         Validate the order preview matches the request and check for errors.
-        
+
         Verifies that the preview page shows correct order details and
         checks for various error conditions that would prevent execution.
-        
+
         Args:
             order: Original order object to validate against preview.
-            
+
         Raises:
             AccountRestrictedError: If account is restricted from trading.
             InsufficientFundsError: If account has insufficient funds.
@@ -365,16 +384,24 @@ class AsyncTradingModule:
 
         # Check for restricted account
         if await self.browser.is_visible(config.SELECTORS["account_restricted_error"]):
-            raise AccountRestrictedError(f"Order preview validation failed: account {order.account_number} is restricted")
+            raise AccountRestrictedError(
+                f"Order preview validation failed: account {order.account_number} is restricted"
+            )
 
         if await self.browser.is_visible(config.SELECTORS["insufficient_funds_error"]):
-            raise InsufficientFundsError(f"Order preview validation failed: account {order.account_number} has insufficient funds")
-        
+            raise InsufficientFundsError(
+                f"Order preview validation failed: account {order.account_number} has insufficient funds"
+            )
+
         if await self.browser.is_visible(config.SELECTORS["position_not_owned_error"]):
-            raise PositionNotOwnedError(f"Order preview validation failed: account {order.account_number} does not own position")
-        
+            raise PositionNotOwnedError(
+                f"Order preview validation failed: account {order.account_number} does not own position"
+            )
+
         if await self.browser.is_visible(config.SELECTORS["conflicting_order_error"]):
-            raise ConflictingOrderError(f"Order preview validation failed: account {order.account_number} has a conflicting order")
+            raise ConflictingOrderError(
+                f"Order preview validation failed: account {order.account_number} has a conflicting order"
+            )
 
         # Check for place order button (indicates successful preview)
         place_order_button = config.SELECTORS["place_order_button"]
@@ -398,35 +425,32 @@ class AsyncTradingModule:
         ):
             raise OrderExecutionError("Order preview does not match request")
 
-
     async def _check_for_order_errors(self) -> None:
         """
         Check for and handle order error dialogs.
-        
+
         Looks for error dialog boxes and extracts error messages
         to provide specific error information.
-        
+
         Raises:
             InvalidOrderError: If order error dialog is found with error details.
         """
         # Check for error dialog
         if await self.browser.is_visible(config.SELECTORS["error_dialog"]):
-            error_text = await self.browser.get_text(
-                config.SELECTORS["error_message"]
-            )
+            error_text = await self.browser.get_text(config.SELECTORS["error_message"])
 
             raise InvalidOrderError(f"Order error: {error_text}")
 
     async def _execute_order(self, order: Order) -> None:
         """
         Execute the order and update order status.
-        
+
         Clicks place order button, waits for execution confirmation,
         and updates the order object with execution timestamp.
-        
+
         Args:
             order: Order object to update with execution details.
-            
+
         Raises:
             OrderExecutionError: If order execution fails or times out.
         """
@@ -446,7 +470,7 @@ class AsyncTradingModule:
     async def get_current_price(self, symbol: str, account_number: str) -> Decimal:
         """
         Get current stock price for given symbol.
-        
+
         Navigates to trading page, selects account, enters symbol,
         and retrieves the current market price quote.
 

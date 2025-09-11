@@ -41,7 +41,7 @@ class Account:
     account_type: AccountType
     total_value: Decimal
     available_cash: Decimal
-    
+
     # Optional fields
     positions: List[Position] = field(default_factory=list)
     last_updated: Optional[datetime] = None

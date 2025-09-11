@@ -116,6 +116,7 @@ def validate_quantity(quantity: Union[int, float, str, Decimal]) -> Decimal:
 
     return decimal_quantity
 
+
 def validate_order_action(action: Union[OrderAction, str]) -> OrderAction:
     """
     Validate order action.
@@ -129,25 +130,25 @@ def validate_order_action(action: Union[OrderAction, str]) -> OrderAction:
             return OrderAction.BUY
         if action.strip().upper() == "SELL":
             return OrderAction.SELL
-    
+
     raise ValidationError(f"Invalid order action: {action}")
+
 
 def validate_order_type(type: Union[OrderType, str]) -> OrderType:
     """
     Validate order type.
     """
-    
+
     if isinstance(type, OrderType):
         return type
-    
+
     if isinstance(type, str):
         if type.strip().upper() == "MARKET":
             return OrderType.MARKET
         if type.strip().upper() == "LIMIT":
             return OrderType.LIMIT
-    
+
     raise ValidationError(f"Invalid order type: {type}")
-        
 
 
 def validate_price(price: Union[int, float, str, Decimal]) -> Decimal:

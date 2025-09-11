@@ -33,18 +33,18 @@ logger = get_logger(__name__)
 class AsyncAuthModule:
     """
     Async authentication module for Fidelity login and session management.
-    
+
     Handles complete authentication flow including login, 2FA verification,
     session validation, and session persistence. Manages authentication state
     and provides session restoration capabilities.
-    
+
     Args:
         browser_manager: AsyncBrowserManager instance for browser operations.
-        
+
     Attributes:
         browser: Browser manager for page interactions
         _session_data: Current session data and authentication state
-        
+
     Example:
         auth = AsyncAuthModule(browser_manager)
         await auth.login("username", "password")
@@ -55,7 +55,7 @@ class AsyncAuthModule:
     def __init__(self, browser_manager: AsyncBrowserManager):
         """
         Initialize the authentication module.
-        
+
         Args:
             browser_manager: AsyncBrowserManager instance for browser operations.
         """
@@ -66,10 +66,10 @@ class AsyncAuthModule:
     def is_authenticated(self) -> bool:
         """
         Check if currently authenticated with valid session.
-        
+
         Verifies authentication status and checks session expiration.
         Automatically clears authentication if session has expired.
-        
+
         Returns:
             True if authenticated with valid session, False otherwise.
         """
@@ -90,7 +90,7 @@ class AsyncAuthModule:
     def username(self) -> Optional[str]:
         """
         Get the authenticated username.
-        
+
         Returns:
             Username if authenticated, None otherwise.
         """
@@ -99,7 +99,7 @@ class AsyncAuthModule:
     def _create_blank_session_data(self) -> SessionData:
         """
         Create a blank/unauthenticated session data object.
-        
+
         Returns:
             SessionData object with default unauthenticated state.
         """
@@ -111,13 +111,13 @@ class AsyncAuthModule:
             browser_state={},
             is_authenticated=False,
             expires_at=None,
-            metadata={}
+            metadata={},
         )
 
     def _clear_authentication(self) -> None:
         """
         Clear authentication state and reset to unauthenticated.
-        
+
         Resets session data to blank state, clearing all authentication
         information and session metadata.
         """
@@ -126,14 +126,14 @@ class AsyncAuthModule:
     def _validate_login_params(self, username: str, password: str) -> Tuple[str, str]:
         """
         Validate and sanitize login parameters.
-        
+
         Args:
             username: Raw username input.
             password: Raw password input.
-            
+
         Returns:
             Tuple of (validated_username, validated_password).
-            
+
         Raises:
             ValidationError: If username or password is empty or invalid.
         """
@@ -149,7 +149,7 @@ class AsyncAuthModule:
     ) -> bool:
         """
         Login to Fidelity with comprehensive 2FA handling.
-        
+
         Performs complete login flow including credential validation,
         2FA detection and handling, and session establishment. Automatically
         handles different 2FA methods (TOTP, SMS, app notifications).
@@ -194,12 +194,16 @@ class AsyncAuthModule:
             await self.browser.wait_for_loading()
 
             # Check that credentials were valid
-            if await self.browser.select(config.SELECTORS["invalid_credentials"]): # TODO check works
+            if await self.browser.select(
+                config.SELECTORS["invalid_credentials"]
+            ):  # TODO check works
                 raise InvalidCredentialsError("Invalid username or password")
-            
+
             # Check we're not ratelimited by checking for header text: "Sorry, we can't complete this action right now."
             if await self.browser.select(config.SELECTORS["rate_limit_error"]):
-                raise LoginRateLimitError("Login rate limit exceeded. Please try again later.")
+                raise LoginRateLimitError(
+                    "Login rate limit exceeded. Please try again later."
+                )
 
             # Set session data with username
             self._session_data.username = username
@@ -210,7 +214,7 @@ class AsyncAuthModule:
 
             # Check if login was successful using session validation
             return await self.validate_session()
-        
+
         except AppNotificationRequiredError:
             raise
         except TOTPCodeRequiredError:
@@ -222,15 +226,13 @@ class AsyncAuthModule:
             await self.browser.close()
             raise
 
-    async def _handle_2fa(
-        self, save_device: bool
-    ) -> bool:
+    async def _handle_2fa(self, save_device: bool) -> bool:
         """
         Handle 2FA authentication flow detection and routing.
-        
+
         Analyzes the current page state to determine 2FA requirements and
         routes to appropriate 2FA method (TOTP, SMS, app notification).
-        
+
         Args:
             save_device: Whether to save device for future logins.
 
@@ -252,26 +254,32 @@ class AsyncAuthModule:
 
             # Wait for 2FA widget to load
             await self.browser.wait_for_selector("#dom-widget div", timeout=5000)
-            
+
             # If save_device is requested, check the checkbox if available
             if save_device:
                 await self._save_device()
 
             # If TOTP is required, raise error
-            if await self.browser.is_visible(config.SELECTORS["totp_code_input"]) and await self.browser.is_visible(config.SELECTORS["totp_code_prompt"]):
+            if await self.browser.is_visible(
+                config.SELECTORS["totp_code_input"]
+            ) and await self.browser.is_visible(config.SELECTORS["totp_code_prompt"]):
                 raise TOTPCodeRequiredError(
                     "TOTP code required. Please call submit_2fa() with the code."
                 )
-            
+
             # If push notification is required, handle that flow
-            if await self.browser.is_visible(config.SELECTORS["send_notification_button"]):
+            if await self.browser.is_visible(
+                config.SELECTORS["send_notification_button"]
+            ):
                 await self.browser.click(config.SELECTORS["send_notification_button"])
                 raise AppNotificationRequiredError(
                     "App notification sent. Please approve it on your device and then call confirm_2fa()."
                 )
-            
+
             # This should never get reached. Raise error.
-            raise TwoFactorAuthError(f"Unknown 2FA screen encountered: {self.browser.url}")
+            raise TwoFactorAuthError(
+                f"Unknown 2FA screen encountered: {self.browser.url}"
+            )
 
         except TOTPCodeRequiredError:
             raise
@@ -279,11 +287,11 @@ class AsyncAuthModule:
             raise
         except Exception as e:
             raise TwoFactorAuthError(f"2FA handling failed: {e}") from e
-    
+
     async def confirm_2fa(self) -> bool:
         """
         Confirm login completion after app notification approval.
-        
+
         Checks if app notification was approved and login completed.
         If notification timed out or failed, falls back to SMS code method.
 
@@ -296,15 +304,18 @@ class AsyncAuthModule:
         """
         try:
             # Check that we aren't still on the waiting for approval screen or if we timed out
-            if (await self.browser.select(config.SELECTORS["notification_sent_header"])
-                or await self.browser.select(config.SELECTORS["timeout_header"]) # TODO check timeout selector works
-            ):
+            if await self.browser.select(
+                config.SELECTORS["notification_sent_header"]
+            ) or await self.browser.select(
+                config.SELECTORS["timeout_header"]
+            ):  # TODO check timeout selector works
                 await self.browser.click(config.SELECTORS["try_another_way_link"])
                 await self.browser.wait_for_loading()
                 await self.browser.click(config.SELECTORS["text_me_button"])
                 raise SMSCodeRequiredError(
-                    "SMS code required. Please call submit_2fa() with the received code.")
-            
+                    "SMS code required. Please call submit_2fa() with the received code."
+                )
+
             # Validate session
             return await self.validate_session()
 
@@ -313,12 +324,10 @@ class AsyncAuthModule:
         except Exception as e:
             raise TwoFactorAuthError(f"2FA confirmation failed: {e}") from e
 
-    async def submit_2fa(
-        self, code: str, save_device: bool = True
-    ) -> bool:
+    async def submit_2fa(self, code: str, save_device: bool = True) -> bool:
         """
         Complete login with 2FA verification code.
-        
+
         Submits SMS or TOTP verification code to complete the authentication
         process and establish authenticated session.
 
@@ -341,20 +350,18 @@ class AsyncAuthModule:
                 await self._save_device()
 
             await self._submit_2fa_code(code)
-            
+
             return await self.validate_session()
         except Exception as e:
             raise TwoFactorAuthError(f"2FA submission failed: {e}") from e
 
-    async def _submit_2fa_code(
-        self, code: str
-    ) -> None:
+    async def _submit_2fa_code(self, code: str) -> None:
         """
         Submit 2FA code through the web interface.
-        
+
         Fills the 2FA code input field and submits the form to complete
         the authentication process.
-        
+
         Args:
             code: Verification code to submit.
         """
@@ -370,10 +377,10 @@ class AsyncAuthModule:
         # Wait for navigation
         await self.browser.wait_for_loading()
 
-    async def _save_device(self) -> None: # TODO refactor
+    async def _save_device(self) -> None:  # TODO refactor
         """
         Check the save device checkbox if available.
-        
+
         Attempts to check the "Don't ask me again" or similar checkbox
         to save the device for future logins and reduce 2FA prompts.
         """
@@ -381,17 +388,17 @@ class AsyncAuthModule:
         if await self.browser.is_visible(save_device_selector):
             await self.browser.click(save_device_selector)
 
-                # # Verify it was checked
-                # checkbox_checked = await self.browser.is_checked(
-                #     f"{save_device_selector} input"
-                # )
-                # if not checkbox_checked:
-                #     logger.warning("Failed to check 'Don't ask me again' checkbox")
+            # # Verify it was checked
+            # checkbox_checked = await self.browser.is_checked(
+            #     f"{save_device_selector} input"
+            # )
+            # if not checkbox_checked:
+            #     logger.warning("Failed to check 'Don't ask me again' checkbox")
 
     async def logout(self) -> None:
         """
         Logout and cleanup authentication state.
-        
+
         Clears authentication state and closes browser session.
         Does not perform actual logout navigation on Fidelity site.
         """
@@ -401,39 +408,39 @@ class AsyncAuthModule:
         # Could implement actual logout navigation here if needed
         # For now, just clear the authentication state and browser
         # TODO
- 
+
     async def get_current_session_data(self) -> SessionData:
         """
         Extract current authentication state for session persistence.
-        
+
         Captures complete session state including browser cookies, storage,
         and authentication metadata for later restoration.
-        
+
         Returns:
             SessionData object containing current session state and browser data.
-            
+
         Raises:
             SessionStateError: If not currently authenticated or session invalid.
         """
         if not self.is_authenticated:
             raise SessionStateError("Cannot create session data: not authenticated")
-        
+
         # Get browser state from browser manager
         browser_state = await self.browser.get_state()
-        
+
         # Update browser state in session data
         self._session_data.browser_state = browser_state
-        
+
         return self._session_data
 
     async def validate_session(self) -> bool:
         """
         Validate current session by checking authentication indicators.
-        
+
         Performs comprehensive session validation by navigating to protected
         page, checking for login redirects, and validating session cookies.
         Updates session expiration data based on cookie information.
-        
+
         Returns:
             True if session is valid and authenticated.
 
@@ -448,39 +455,47 @@ class AsyncAuthModule:
 
             # Check that we aren't on the login page
             if "login" in self.browser.url:
-                raise SessionValidationError("Session is not valid: redirected to login")
+                raise SessionValidationError(
+                    "Session is not valid: redirected to login"
+                )
 
             # Get all cookies
             cookies = await self.browser.get_cookies()
-            
+
             # Look for the connect.sid session cookie
-            connect_sid = next((c for c in cookies if c['name'] == 'connect.sid'), None)
-            
-            if not connect_sid or not connect_sid.get('value', '').startswith('s%3A'):
-                raise SessionValidationError("Session is not valid: missing or invalid connect.sid cookie")
-            
+            connect_sid = next((c for c in cookies if c["name"] == "connect.sid"), None)
+
+            if not connect_sid or not connect_sid.get("value", "").startswith("s%3A"):
+                raise SessionValidationError(
+                    "Session is not valid: missing or invalid connect.sid cookie"
+                )
+
             # Extract expiration from cookie if available
-            if 'expires' in connect_sid and connect_sid['expires'] and connect_sid['expires'] != -1:
+            if (
+                "expires" in connect_sid
+                and connect_sid["expires"]
+                and connect_sid["expires"] != -1
+            ):
                 # Parse cookie expiration (format: "2025-09-01T23:15:37.873Z" or Unix timestamp)
-                expires_value = connect_sid['expires']
+                expires_value = connect_sid["expires"]
                 expires_dt = datetime.fromtimestamp(expires_value)
                 expires_dt = expires_dt.replace(tzinfo=timezone.utc)
-                
+
                 # Update session data with expiration
                 self._session_data.expires_at = expires_dt
-                
+
                 # Check if cookie is expired (compare UTC to UTC)
                 now_utc = datetime.now(timezone.utc)
-                if now_utc >= expires_dt:                    
+                if now_utc >= expires_dt:
                     raise SessionValidationError("Session is not valid: expired")
             else:
                 # If no expiration, set it as None
                 self._session_data.expires_at = None
-            
+
             # Cookie exists and is valid - update session data
             self._session_data.is_authenticated = True
             self._session_data.last_validated_at = datetime.now(timezone.utc)
-            
+
             return True
         except SessionValidationError:
             self._clear_authentication()
@@ -489,16 +504,16 @@ class AsyncAuthModule:
     async def restore_from_session(self, session_data: SessionData) -> bool:
         """
         Restore and validate authentication state from saved session data.
-        
+
         Restores browser state from saved session data and validates that
         the restored session is still valid and authenticated.
-        
+
         Args:
             session_data: Previously saved SessionData object to restore.
-            
+
         Returns:
             True if session restoration and validation successful.
-            
+
         Raises:
             SessionValidationError: If restored session is invalid or expired.
             BrowserError: If browser startup with restored state fails.
@@ -506,10 +521,10 @@ class AsyncAuthModule:
         try:
             # Store session data as our single source of truth
             self._session_data = session_data
-            
+
             # Start browser with restored state
             await self.browser.start(browser_state=session_data.browser_state)
-            
+
             # Validate the restored session
             return await self.validate_session()
         except Exception:

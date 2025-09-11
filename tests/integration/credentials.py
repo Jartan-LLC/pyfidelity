@@ -9,6 +9,7 @@ from typing import Optional, NamedTuple
 
 class FidelityCredentials(NamedTuple):
     """Container for Fidelity credentials."""
+
     username: str
     password: str
     totp_secret: Optional[str] = None
@@ -17,10 +18,10 @@ class FidelityCredentials(NamedTuple):
 def get_credentials() -> Optional[FidelityCredentials]:
     """
     Get Fidelity credentials from environment variables
-    
+
     Priority order:
     1. Environment variables
-    
+
     Returns:
         FidelityCredentials if available, None otherwise
     """
@@ -28,27 +29,28 @@ def get_credentials() -> Optional[FidelityCredentials]:
     username = os.getenv("FIDELITY_USERNAME")
     password = os.getenv("FIDELITY_PASSWORD")
     totp_secret = os.getenv("FIDELITY_TOTP_SECRET")
-    
+
     if username and password:
         return FidelityCredentials(
-            username=username,
-            password=password,
-            totp_secret=totp_secret
+            username=username, password=password, totp_secret=totp_secret
         )
-    
+
     return None
 
 
 def has_credentials() -> bool:
     """Check if credentials are available."""
     creds = get_credentials()
-    return creds is not None and creds.username is not None and creds.password is not None
+    return (
+        creds is not None and creds.username is not None and creds.password is not None
+    )
 
 
 def has_totp_secret() -> bool:
     """Check if TOTP secret is available."""
     creds = get_credentials()
     return creds is not None and creds.totp_secret is not None
+
 
 if __name__ == "__main__":
     # Test credential loading

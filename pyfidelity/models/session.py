@@ -13,9 +13,10 @@ from typing import Dict, Any, Optional
 class SessionData:
     """
     Container for session metadata and browser state.
-    
+
     Used for session persistence and restoration across client instances.
     """
+
     username: str
     created_at: datetime
     last_validated_at: datetime
