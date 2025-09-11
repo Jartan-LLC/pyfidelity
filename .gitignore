@@ -1,5 +1,3 @@
-*.sh
-*.bat
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
@@ -133,28 +131,11 @@ dmypy.json
 # pytype static type analyzer
 .pytype/
 
-# Test configuration files with credentials
-tests/config.local.py
-tests/credentials.json
-tests/integration/credentials.local.py
-.env.test
-.env.local
-
 # Browser data and sessions
 browser_data/
 sessions/
 *.session
 tests/integration/.session/
-
-# Development environment
-activate_dev.sh
-activate_dev.bat
-test_unit.sh
-test_unit.bat
-test_integration.sh
-test_integration.bat
-test_coverage.sh
-test_coverage.bat
 
 # IDE files
 .vscode/
