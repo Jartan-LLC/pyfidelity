@@ -40,6 +40,13 @@ def pytest_addoption(parser):
         action="store",
         help="Optional penny stock ticker symbol for penny stock handling tests"
     )
+    parser.addoption(
+        "--headless",
+        action="store",
+        default="true",
+        choices=["true", "false"],
+        help="Whether to run browser in headless mode (default: true)"
+    )
 
 
 def pytest_configure(config):
@@ -65,9 +72,12 @@ async def clear_session() -> None:
     
     assert not SESSION_PATH.exists(), "Failed to clear shared session file"
 
-async def _create_authenticated_client() -> FidelityAsyncClient:
+async def _create_authenticated_client(headless: bool = True) -> FidelityAsyncClient:
     """
     Restores an authenticated async client using session restoration.
+
+    Args:
+        headless: Whether to run browser in headless mode
 
     Returns:
         FidelityAsyncClient: Fully authenticated client
@@ -77,7 +87,7 @@ async def _create_authenticated_client() -> FidelityAsyncClient:
         SessionValidationError: If restored session is invalid
     """
 
-    client = await FidelityAsyncClient.open(headless=False, session_file_path=SESSION_PATH)
+    client = await FidelityAsyncClient.open(headless=headless, session_file_path=SESSION_PATH)
 
     if await client.load_session():
         return client
@@ -93,14 +103,16 @@ async def client(request) -> AsyncGenerator[FidelityAsyncClient, None]:
     Yields:
         FidelityAsyncClient: Authenticated client for testing
     """
-
-    client = await _create_authenticated_client()
+    headless_str = request.config.getoption("--headless")
+    headless = headless_str.lower() == "true"
+    
+    client = await _create_authenticated_client(headless=headless)
     yield client
     await client.close()
 
 
 @pytest_asyncio.fixture(scope="session")
-async def test_account_number() -> str:
+async def test_account_number(request) -> str:
     """Get the first available account number for testing.
     
     Returns:
@@ -108,9 +120,11 @@ async def test_account_number() -> str:
     Raises:
         pytest.skip: If no accounts are available for testing
     """
+    headless_str = request.config.getoption("--headless")
+    headless = headless_str.lower() == "true"
 
     try:
-        client = await _create_authenticated_client()
+        client = await _create_authenticated_client(headless=headless)
         accounts = await client.get_simple_accounts()
         if not accounts:
             pytest.skip("No accounts available for testing")
@@ -145,6 +159,17 @@ def dry_mode(request) -> bool:
     return dry_str.lower() == "true"
 
 
+@pytest.fixture(scope="session")
+def headless_mode(request) -> bool:
+    """Get the headless mode setting from command line options.
+    
+    Returns:
+        bool: True for headless mode, False to show browser UI
+    """
+    headless_str = request.config.getoption("--headless")
+    return headless_str.lower() == "true"
+
+
 @pytest_asyncio.fixture(scope="session")
 async def test_ticker_price(request) -> Decimal:
     """Get the current price for the test ticker symbol.
@@ -166,8 +191,11 @@ async def test_ticker_price(request) -> Decimal:
     if not ticker:
         pytest.skip("No test ticker provided. Use --test-ticker option.")
     
+    headless_str = request.config.getoption("--headless")
+    headless = headless_str.lower() == "true"
+    
     try:
-        client = await _create_authenticated_client()
+        client = await _create_authenticated_client(headless=headless)
         price = await client.get_current_price(ticker.upper())
         return price
     finally:
@@ -205,8 +233,11 @@ async def penny_stock_price(request):
     if not ticker:
         pytest.skip("No penny stock test ticker provided. Use --penny-stock-ticker option.")
     
+    headless_str = request.config.getoption("--headless")
+    headless = headless_str.lower() == "true"
+    
     try:
-        client = await _create_authenticated_client()
+        client = await _create_authenticated_client(headless=headless)
         price = await client.get_current_price(ticker.upper())
         return price
     finally:

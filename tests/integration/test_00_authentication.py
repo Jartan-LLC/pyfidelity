@@ -38,11 +38,15 @@ async def test_establish_async_authentication_session(request):
     if auth_method == "session-restore":
         pytest.skip("Skipping session establishment in session-restore mode")
     
+    # Get headless mode from pytest command line
+    headless_str = request.config.getoption("--headless")
+    headless = headless_str.lower() == "true"
+    
     # === AUTHENTICATION ===
     
     # Try session restoration first
     try:
-        async with FidelityAsyncClient(headless=False, session_file_path=SESSION_PATH) as client:
+        async with FidelityAsyncClient(headless=headless, session_file_path=SESSION_PATH) as client:
             if await client.load_session():
                 return
     except (SessionValidationError, SessionStateError):
@@ -54,7 +58,7 @@ async def test_establish_async_authentication_session(request):
         raise AuthenticationError("No Fidelity credentials available and session restore failed")
 
     # Then proceed to normal login procedure
-    async with FidelityAsyncClient(headless=False, session_file_path=SESSION_PATH) as client:
+    async with FidelityAsyncClient(headless=headless, session_file_path=SESSION_PATH) as client:
         try:
             success = await client.login(credentials.username, credentials.password, save_session=True)
         except AppNotificationRequiredError:

@@ -410,12 +410,15 @@ async def test_limit_order_requires_price(client: FidelityAsyncClient, test_acco
 @pytest.mark.integration
 @pytest.mark.trading
 @pytest.mark.asyncio
-async def test_authentication_required(test_account_number: str, test_ticker: str):
+async def test_authentication_required(request, test_account_number: str, test_ticker: str):
     """Test that trading operations require authentication."""
-    from .conftest import SESSION_PATH
+    
+    # Get headless mode from pytest command line
+    headless_str = request.config.getoption("--headless")
+    headless = headless_str.lower() == "true"
     
     # Create a new unauthenticated client
-    async with FidelityAsyncClient(headless=True, session_file_path=SESSION_PATH) as unauthenticated_client:
+    async with FidelityAsyncClient(headless=headless) as unauthenticated_client:
         # Verify the client is not authenticated
         assert not unauthenticated_client.is_authenticated, "Client should not be authenticated"
         

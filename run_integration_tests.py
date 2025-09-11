@@ -95,6 +95,9 @@ def build_pytest_args(args):
     # Add dry mode setting
     cmd.append(f"--dry={'true' if args.dry else 'false'}")
     
+    # Add headless mode setting
+    cmd.append(f"--headless={'true' if args.headless else 'false'}")
+    
     # Add verbose flags if requested
     if args.verbose:
         cmd.extend(["--tb=long", "--showlocals"])
@@ -157,11 +160,12 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  python run_integration_tests.py                                    # Run all tests (dry mode)
+  python run_integration_tests.py                                    # Run all tests (dry mode, headless)
   python run_integration_tests.py --test-types accounts              # Run only accounts tests
   python run_integration_tests.py --test-types trading --test-ticker AAPL  # Run only trading tests
-  python run_integration_tests.py --test-ticker AAPL --dry false     # Run live trading tests
+  python run_integration_tests.py --test-ticker AAPL --no-dry        # Run live trading tests
   python run_integration_tests.py --verbose --clear-session          # Verbose with fresh session
+  python run_integration_tests.py --no-headless                      # Run with visible browser UI
         """
     )
     
@@ -191,6 +195,13 @@ Examples:
     )
     
     parser.add_argument(
+        "--no-dry",
+        dest="dry",
+        action="store_false",
+        help="Disable dry mode to enable live trading"
+    )
+    
+    parser.add_argument(
         "--auth-method", 
         choices=["session-restore", "auto"],
         default="auto",
@@ -209,7 +220,19 @@ Examples:
         help="Run tests in verbose mode with detailed error information"
     )
     
-
+    parser.add_argument(
+        "--headless",
+        action="store_true",
+        default=True,
+        help="Run browser in headless mode (default: true)"
+    )
+    
+    parser.add_argument(
+        "--no-headless",
+        dest="headless",
+        action="store_false",
+        help="Disable headless mode to show browser UI"
+    )
     
     args = parser.parse_args()
     
