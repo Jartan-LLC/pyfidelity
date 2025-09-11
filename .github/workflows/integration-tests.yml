@@ -1,0 +1,39 @@
+name: Integration Tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      test_flags:
+        description: 'Flags for run_integration_tests.py (e.g., --test-ticker TLRY --verbose)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  integration-tests:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v5
+
+    - name: Setup Python Environment
+      uses: ./.github/actions/setup-python-env
+
+    - name: Run Integration Tests
+      env:
+        FIDELITY_USERNAME: ${{ secrets.FIDELITY_USERNAME }}
+        FIDELITY_PASSWORD: ${{ secrets.FIDELITY_PASSWORD }}
+        FIDELITY_TOTP_SECRET: ${{ secrets.FIDELITY_TOTP_SECRET }}
+      run: |
+        echo "Running integration tests with flags: ${{ github.event.inputs.test_flags }}"
+        python run_integration_tests.py ${{ github.event.inputs.test_flags }}
+
+    - name: Upload test results
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: integration-test-results
+        path: pytest-results.xml
+        retention-days: 30
