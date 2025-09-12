@@ -23,13 +23,47 @@ logger = get_logger(__name__)
 
 
 class AsyncAccountModule:
-    """Async account management module."""
+    """
+    Async account management module for Fidelity account operations.
+    
+    Handles account listing, position retrieval, balance information, and
+    CSV data processing. Provides comprehensive account data management
+    including parsing of position data and account metadata.
+    
+    Args:
+        browser_manager: AsyncBrowserManager instance for browser operations.
+        
+    Attributes:
+        browser: Browser manager for page interactions and data retrieval
+        
+    Example:
+        accounts_module = AsyncAccountModule(browser_manager)
+        accounts = await accounts_module.get_accounts()
+        positions = await accounts_module.get_positions()
+    """
 
     def __init__(self, browser_manager: AsyncBrowserManager):
+        """
+        Initialize the account management module.
+        
+        Args:
+            browser_manager: AsyncBrowserManager instance for browser operations.
+        """
         self.browser = browser_manager
 
     def _parse_account_number_and_nickname(self, text: str) -> Optional[tuple]: # TODO refactor
-        """Parse account number and nickname from dropdown text."""
+        """
+        Parse account number and nickname from dropdown option text.
+        
+        Extracts account number (in parentheses) and nickname (before parentheses)
+        from dropdown option text using regex patterns.
+        
+        Args:
+            text: Raw dropdown option text containing account info.
+            
+        Returns:
+            Tuple of (account_number, nickname) if parsing successful, None otherwise.
+        """
         # Regex to match account number in parentheses
         account_match = re.search(r"(?<=\()(Z|\d)\d{6,}(?=\))", text)
         # Regex to match nickname before parentheses
@@ -40,7 +74,18 @@ class AsyncAccountModule:
         return None
 
     def _determine_account_type(self, nickname: str) -> AccountType: # TODO refactor
-        """Determine account type from nickname."""
+        """
+        Determine account type from account nickname.
+        
+        Analyzes account nickname text to classify account type based on
+        common keywords (roth, traditional, joint, etc.).
+        
+        Args:
+            nickname: Account nickname/description text.
+            
+        Returns:
+            AccountType enum value based on nickname analysis.
+        """
         nickname_lower = nickname.lower()
 
         if "roth" in nickname_lower:
@@ -65,7 +110,18 @@ class AsyncAccountModule:
             return AccountType.OTHER
 
     def _clean_currency_value(self, value: str) -> Decimal: # TODO refactor
-        """Clean and convert currency string to Decimal."""
+        """
+        Clean and convert currency string to Decimal.
+        
+        Removes currency symbols, commas, and handles negative values
+        in parentheses format. Converts to Decimal for precise calculations.
+        
+        Args:
+            value: Raw currency string (e.g., "$1,234.56", "($500.00)").
+            
+        Returns:
+            Decimal representation of the currency value, or Decimal("0") if invalid.
+        """
         if not value:
             return Decimal("0")
 
@@ -82,6 +138,17 @@ class AsyncAccountModule:
             return Decimal("0")
     
     def _clean_percent_value(self, value: str) -> Decimal: # TODO refactor
+        """
+        Clean and convert percentage string to Decimal.
+        
+        Removes percentage symbols and converts to Decimal for calculations.
+        
+        Args:
+            value: Raw percentage string (e.g., "5.25%", "-2.1%").
+            
+        Returns:
+            Decimal representation of the percentage value, or Decimal("0") if invalid.
+        """
         if not value:
             return Decimal("0")
         
@@ -94,7 +161,18 @@ class AsyncAccountModule:
             return Decimal("0")
 
     async def download_positions_csv(self) -> str:
-        """Download positions CSV and return content as str."""
+        """
+        Download positions CSV data from Fidelity and return content.
+        
+        Navigates to positions page, triggers CSV download, saves to temporary
+        file, reads content, and cleans up the file.
+        
+        Returns:
+            CSV content as string containing all position data.
+            
+        Raises:
+            AccountError: If download fails or CSV is inaccessible.
+        """
 
         # Navigate to summary page
         await self.browser.goto(config.SUMMARY_URL)
@@ -138,7 +216,22 @@ class AsyncAccountModule:
 
 
     def _parse_positions_csv(self, csv_content: str) -> Dict[str, List[Position]]:
-        """Parse positions from CSV content."""
+        """
+        Parse positions data from CSV content into structured objects.
+        
+        Processes CSV data to create Position objects with complete financial
+        data including quantities, prices, gains/losses, and cost basis information.
+        Groups positions by account number.
+        
+        Args:
+            csv_content: Raw CSV content string from Fidelity download.
+            
+        Returns:
+            Dictionary mapping account numbers to lists of Position objects.
+            
+        Raises:
+            AccountError: If CSV format is invalid or required fields are missing.
+        """
 
         account_positions = {}
 
@@ -248,9 +341,18 @@ class AsyncAccountModule:
     async def get_positions(self) -> Dict[str, List[Position]]:
         """
         Get positions/holdings for all unmanaged accounts.
+        
+        Downloads and parses position data for all accounts, excluding
+        managed accounts. Provides complete position information including
+        quantities, values, gains/losses, and cost basis data.
 
         Returns:
-            Dict of account->positions for all
+            Dictionary mapping account numbers to lists of Position objects
+            containing complete position data for each account.
+            
+        Raises:
+            AuthenticationError: If not authenticated.
+            AccountError: If position data cannot be retrieved or parsed.
         """
 
         # Download positions CSV
@@ -261,10 +363,18 @@ class AsyncAccountModule:
 
     async def get_simple_accounts(self) -> List[Account]:
         """
-        Gets list of all accounts without positions.
+        Get list of all accounts with basic information only.
+        
+        Retrieves account list with account numbers, names, types, total values,
+        and available cash, but without detailed position information. More
+        efficient than get_accounts() when position data is not needed.
 
         Returns:
-            List of Account objects
+            List of Account objects with basic account information and balances.
+            
+        Raises:
+            AuthenticationError: If not authenticated.
+            AccountError: If account data cannot be retrieved.
         """
 
         # Navigate to summary page
@@ -321,10 +431,18 @@ class AsyncAccountModule:
 
     async def get_accounts(self) -> List[Account]:
         """
-        Get list of all accounts and their positions.
+        Get comprehensive list of all accounts with complete position data.
+        
+        Combines basic account information with detailed position data to
+        provide complete account overview including holdings, balances,
+        and position details for each account.
 
         Returns:
-            List of Account objects
+            List of Account objects with complete account and position information.
+            
+        Raises:
+            AuthenticationError: If not authenticated.
+            AccountError: If account or position data cannot be retrieved.
         """
 
         # Use get_simple_accounts to get initial account objects

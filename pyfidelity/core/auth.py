@@ -31,15 +31,48 @@ logger = get_logger(__name__)
 
 
 class AsyncAuthModule:
-    """Async authentication module."""
+    """
+    Async authentication module for Fidelity login and session management.
+    
+    Handles complete authentication flow including login, 2FA verification,
+    session validation, and session persistence. Manages authentication state
+    and provides session restoration capabilities.
+    
+    Args:
+        browser_manager: AsyncBrowserManager instance for browser operations.
+        
+    Attributes:
+        browser: Browser manager for page interactions
+        _session_data: Current session data and authentication state
+        
+    Example:
+        auth = AsyncAuthModule(browser_manager)
+        await auth.login("username", "password")
+        if auth.is_authenticated:
+            session_data = await auth.get_current_session_data()
+    """
 
     def __init__(self, browser_manager: AsyncBrowserManager):
+        """
+        Initialize the authentication module.
+        
+        Args:
+            browser_manager: AsyncBrowserManager instance for browser operations.
+        """
         self.browser = browser_manager
         self._session_data: SessionData = self._create_blank_session_data()
 
     @property
     def is_authenticated(self) -> bool:
-        """Check if currently authenticated."""
+        """
+        Check if currently authenticated with valid session.
+        
+        Verifies authentication status and checks session expiration.
+        Automatically clears authentication if session has expired.
+        
+        Returns:
+            True if authenticated with valid session, False otherwise.
+        """
         if not self._session_data.is_authenticated:
             return False
 
@@ -55,11 +88,21 @@ class AsyncAuthModule:
 
     @property
     def username(self) -> Optional[str]:
-        """Get the authenticated username."""
+        """
+        Get the authenticated username.
+        
+        Returns:
+            Username if authenticated, None otherwise.
+        """
         return self._session_data.username if self.is_authenticated else None
 
     def _create_blank_session_data(self) -> SessionData:
-        """Create a blank/unauthenticated session data object."""
+        """
+        Create a blank/unauthenticated session data object.
+        
+        Returns:
+            SessionData object with default unauthenticated state.
+        """
         now = datetime.now(timezone.utc)
         return SessionData(
             username="",
@@ -72,11 +115,28 @@ class AsyncAuthModule:
         )
 
     def _clear_authentication(self) -> None:
-        """Clear authentication state."""
+        """
+        Clear authentication state and reset to unauthenticated.
+        
+        Resets session data to blank state, clearing all authentication
+        information and session metadata.
+        """
         self._session_data = self._create_blank_session_data()
 
     def _validate_login_params(self, username: str, password: str) -> Tuple[str, str]:
-        """Validate login parameters."""
+        """
+        Validate and sanitize login parameters.
+        
+        Args:
+            username: Raw username input.
+            password: Raw password input.
+            
+        Returns:
+            Tuple of (validated_username, validated_password).
+            
+        Raises:
+            ValidationError: If username or password is empty or invalid.
+        """
         username = validate_non_empty_string(username, "Username")
         password = validate_non_empty_string(password, "Password")
         return username, password
@@ -88,19 +148,27 @@ class AsyncAuthModule:
         save_device: bool = True,
     ) -> bool:
         """
-        Login to Fidelity with optional 2FA.
+        Login to Fidelity with comprehensive 2FA handling.
+        
+        Performs complete login flow including credential validation,
+        2FA detection and handling, and session establishment. Automatically
+        handles different 2FA methods (TOTP, SMS, app notifications).
 
         Args:
-            username: Fidelity username
-            password: Fidelity password
-            save_device: Whether to save device for future logins
+            username: Fidelity username.
+            password: Fidelity password.
+            save_device: Whether to save device for future logins to reduce 2FA prompts.
 
         Returns:
-            True if login successful
+            True if login successful and session established.
 
         Raises:
-            AuthenticationError: If login fails
-            TwoFactorAuthError: If 2FA is required but not provided
+            InvalidCredentialsError: If username or password is incorrect.
+            LoginRateLimitError: If login attempts are rate limited.
+            AppNotificationRequiredError: If app notification approval is required.
+            TOTPCodeRequiredError: If TOTP code input is required.
+            AuthenticationError: For other authentication failures.
+            TwoFactorAuthError: For 2FA-related errors.
         """
 
         try:
@@ -157,19 +225,22 @@ class AsyncAuthModule:
     async def _handle_2fa(
         self, save_device: bool
     ) -> bool:
-        """Handle 2FA authentication flow.
+        """
+        Handle 2FA authentication flow detection and routing.
+        
+        Analyzes the current page state to determine 2FA requirements and
+        routes to appropriate 2FA method (TOTP, SMS, app notification).
         
         Args:
-            save_device: Whether to save device for future logins
+            save_device: Whether to save device for future logins.
 
         Returns:
-            True if 2FA does not appear required
+            True if 2FA is not required (already authenticated).
 
         Raises:
-            AppNotificationRequiredError: If app notification acceptance is required
-            TOTPCodeRequiredError: If TOTP code is required
-            TwoFactorAuthError for other 2FA-related errors
-        
+            AppNotificationRequiredError: If app notification approval is required.
+            TOTPCodeRequiredError: If TOTP code input is required.
+            TwoFactorAuthError: For other 2FA-related errors or unknown states.
         """
 
         try:
@@ -211,14 +282,17 @@ class AsyncAuthModule:
     
     async def confirm_2fa(self) -> bool:
         """
-        Confirm login after approving app notification.
+        Confirm login completion after app notification approval.
+        
+        Checks if app notification was approved and login completed.
+        If notification timed out or failed, falls back to SMS code method.
 
         Returns:
-            True if login successful
+            True if login successful and session validated.
 
         Raises:
-            TwoFactorAuthError: If confirmation fails
-            SMSCodeRequiredError: If SMS code is required instead
+            SMSCodeRequiredError: If SMS code is required as fallback.
+            TwoFactorAuthError: If confirmation fails or times out.
         """
         try:
             # Check that we aren't still on the waiting for approval screen or if we timed out
@@ -243,16 +317,21 @@ class AsyncAuthModule:
         self, code: str, save_device: bool = True
     ) -> bool:
         """
-        Complete login with 2FA code.
+        Complete login with 2FA verification code.
+        
+        Submits SMS or TOTP verification code to complete the authentication
+        process and establish authenticated session.
 
         Args:
-            code: SMS or TOTP verification code
+            code: SMS or TOTP verification code (6-digit string).
+            save_device: Whether to save device for future logins.
 
         Returns:
-            True: If login successful
+            True if login successful and session validated.
 
         Raises:
-            TwoFactorAuthError: If code is invalid
+            ValidationError: If code format is invalid.
+            TwoFactorAuthError: If code is incorrect or submission fails.
         """
         try:
             code = validate_non_empty_string(code, "SMS code")
@@ -270,7 +349,15 @@ class AsyncAuthModule:
     async def _submit_2fa_code(
         self, code: str
     ) -> None:
-        """Submit 2FA code and complete authentication."""
+        """
+        Submit 2FA code through the web interface.
+        
+        Fills the 2FA code input field and submits the form to complete
+        the authentication process.
+        
+        Args:
+            code: Verification code to submit.
+        """
         # Fill the code
         await self.browser.fill(config.SELECTORS["sms_code_input"], code)
 
@@ -284,7 +371,12 @@ class AsyncAuthModule:
         await self.browser.wait_for_loading()
 
     async def _save_device(self) -> None: # TODO refactor
-        """Check the save device checkbox if available."""
+        """
+        Check the save device checkbox if available.
+        
+        Attempts to check the "Don't ask me again" or similar checkbox
+        to save the device for future logins and reduce 2FA prompts.
+        """
         save_device_selector = config.SELECTORS["save_device_checkbox"]
         if await self.browser.is_visible(save_device_selector):
             await self.browser.click(save_device_selector)
@@ -297,7 +389,12 @@ class AsyncAuthModule:
                 #     logger.warning("Failed to check 'Don't ask me again' checkbox")
 
     async def logout(self) -> None:
-        """Clears authentication state and closes browser."""
+        """
+        Logout and cleanup authentication state.
+        
+        Clears authentication state and closes browser session.
+        Does not perform actual logout navigation on Fidelity site.
+        """
         self._clear_authentication()
         await self.browser.close()
 
@@ -307,13 +404,16 @@ class AsyncAuthModule:
  
     async def get_current_session_data(self) -> SessionData:
         """
-        Extract current authentication state for session saving.
+        Extract current authentication state for session persistence.
+        
+        Captures complete session state including browser cookies, storage,
+        and authentication metadata for later restoration.
         
         Returns:
-            SessionData: Current session metadata and browser state
+            SessionData object containing current session state and browser data.
             
         Raises:
-            SessionStateError: If not currently authenticated
+            SessionStateError: If not currently authenticated or session invalid.
         """
         if not self.is_authenticated:
             raise SessionStateError("Cannot create session data: not authenticated")
@@ -328,13 +428,17 @@ class AsyncAuthModule:
 
     async def validate_session(self) -> bool:
         """
-        Validate current session by checking for login redirect and connect.sid cookie.
+        Validate current session by checking authentication indicators.
+        
+        Performs comprehensive session validation by navigating to protected
+        page, checking for login redirects, and validating session cookies.
+        Updates session expiration data based on cookie information.
         
         Returns:
-            True if session is valid
+            True if session is valid and authenticated.
 
         Raises:
-            SessionValidationError: If session is invalid or expired
+            SessionValidationError: If session is invalid, expired, or missing required cookies.
         """
         try:
 
@@ -384,14 +488,20 @@ class AsyncAuthModule:
 
     async def restore_from_session(self, session_data: SessionData) -> bool:
         """
-        Restore and validate authentication state from session data.
+        Restore and validate authentication state from saved session data.
+        
+        Restores browser state from saved session data and validates that
+        the restored session is still valid and authenticated.
         
         Args:
-            session_data: Session data to restore from
+            session_data: Previously saved SessionData object to restore.
             
         Returns:
-            True if session restoration and validation successful
-
+            True if session restoration and validation successful.
+            
+        Raises:
+            SessionValidationError: If restored session is invalid or expired.
+            BrowserError: If browser startup with restored state fails.
         """
         try:
             # Store session data as our single source of truth
