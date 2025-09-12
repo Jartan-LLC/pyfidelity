@@ -322,7 +322,10 @@ class FidelityAsyncClient:
             True if session loaded and validated successfully.
 
         Raises:
-            SessionStateError: If session file not found, invalid, or restoration fails.
+            SessionStateError: If session_file_path not configured or session file not found.
+            SessionValidationError: If restored session is invalid or expired.
+            BrowserAlreadyOpenError: If browser is already started.
+            BrowserError: If browser startup with restored state fails.
         """
         if not self.session_file_path:
             raise SessionStateError(
