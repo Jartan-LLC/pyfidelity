@@ -1,9 +1,3 @@
-"""
-Setup script for Fidelity API v2.
-
-This is the new setup file for the completely refactored Fidelity API.
-"""
-
 from setuptools import setup, find_packages
 from pathlib import Path
 
@@ -13,57 +7,53 @@ if readme_path.exists():
     with open(readme_path, "r", encoding="utf-8") as f:
         long_description = f.read()
 else:
-    long_description = "Modern async/sync library for Fidelity trading automation"
+    long_description = "Modern async library for Fidelity trading automation"
+
+# Read requirements from files
+def read_requirements(filename):
+    """Read requirements from a file, ignoring comments and empty lines."""
+    req_path = Path(__file__).parent / filename
+    if req_path.exists():
+        with open(req_path, "r", encoding="utf-8") as f:
+            return [
+                line.strip() 
+                for line in f 
+                if line.strip() and not line.strip().startswith("#")
+            ]
+    return []
+
+# Get install and dev requirements
+install_requires = read_requirements("requirements.txt")
+dev_requires = read_requirements("requirements-dev.txt")
 
 setup(
     name="pyfidelity",
-    version="2.0.0",
+    version="2.1.0",
     author="Jartan",
     author_email="jartanftw@gmail.com",
-    description="Modern async/sync library for Fidelity trading automation",
+    description="Modern async library for Fidelity trading automation",
     long_description=long_description,
     long_description_content_type="text/markdown",
-    url="https://github.com/JartanFTW/pyfidelity",
+    url="https://github.com/the-Jamz/pyfidelity",
     packages=find_packages(),
     classifiers=[
         "Development Status :: 4 - Beta",
         "Intended Audience :: Developers",
         "Intended Audience :: Financial and Insurance Industry",
-        "License :: OSI Approved :: MIT License",
         "Operating System :: OS Independent",
         "Programming Language :: Python :: 3",
-        "Programming Language :: Python :: 3.9",
         "Programming Language :: Python :: 3.10",
         "Programming Language :: Python :: 3.11",
         "Programming Language :: Python :: 3.12",
         "Topic :: Office/Business :: Financial :: Investment",
         "Topic :: Software Development :: Libraries :: Python Modules",
     ],
-    python_requires=">=3.9",
-    install_requires=[
-        "playwright>=1.40.0",
-        "playwright-stealth>=1.0.6",
-        "pyotp>=2.8.0",
-    ],
+    python_requires=">=3.10",
+    install_requires=install_requires,
     extras_require={
-        "dev": [
-            "pytest>=7.0.0",
-            "pytest-asyncio>=0.21.0",
-            "pytest-mock>=3.10.0",
-            "black>=23.0.0",
-            "flake8>=6.0.0",
-        ],
-        "test": [
-            "pytest>=7.0.0",
-            "pytest-asyncio>=0.21.0",
-            "pytest-mock>=3.10.0",
-        ],
+        "dev": dev_requires,
     },
-    entry_points={
-        "console_scripts": [
-            "fidelity-api-example=examples.basic_usage:main",
-        ],
-    },
+    entry_points={},
     keywords=[
         "fidelity",
         "trading",
@@ -72,12 +62,11 @@ setup(
         "finance",
         "stocks",
         "async",
-        "sync",
         "playwright",
     ],
     project_urls={
-        "Bug Reports": "https://github.com/JartanFTW/pyfidelity/issues",
-        "Source": "https://github.com/JartanFTW/pyfidelity",
-        "Documentation": "https://github.com/JartanFTW/pyfidelity/wiki",
+        "Bug Reports": "https://github.com/the-Jamz/pyfidelity/issues",
+        "Source": "https://github.com/the-Jamz/pyfidelity",
+        "Documentation": "https://github.com/the-Jamz/pyfidelity/wiki",
     },
 )
