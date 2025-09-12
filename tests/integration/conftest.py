@@ -7,7 +7,7 @@ from typing import AsyncGenerator
 import pytest
 import pytest_asyncio
 
-from pyfidelity import FidelityAsyncClient, AuthenticationError
+from pyfidelity import AuthenticationError, FidelityAsyncClient
 from pyfidelity.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -133,7 +133,8 @@ async def test_account_number(request) -> str:
             pytest.skip("No accounts available for testing")
         return accounts[0].account_number
     finally:
-        await client.close()
+        if "client" in locals():
+            await client.close()
 
 
 @pytest.fixture(scope="session")
@@ -202,7 +203,8 @@ async def test_ticker_price(request) -> Decimal:
         price = await client.get_current_price(ticker.upper())
         return price
     finally:
-        await client.close()
+        if "client" in locals():
+            await client.close()
 
 
 @pytest.fixture(scope="session")
@@ -248,4 +250,5 @@ async def penny_stock_price(request):
         price = await client.get_current_price(ticker.upper())
         return price
     finally:
-        await client.close()
+        if "client" in locals():
+            await client.close()
