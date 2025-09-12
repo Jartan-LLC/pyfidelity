@@ -87,6 +87,8 @@ class AsyncTradingModule:
             InvalidOrderError: If order configuration is invalid.
             OrderExecutionError: If order execution fails.
             TradingError: For other trading-related errors.
+            BrowserError: If browser operations fail.
+            playwright.async_api.TimeoutError: If browser operations time out.
         """
         # Validate the order request
         self._validate_order_request(order)
@@ -247,6 +249,8 @@ class AsyncTradingModule:
 
         Raises:
             TradingError: If symbol is not found or quote cannot be retrieved.
+            playwright.async_api.TimeoutError: If browser operations time out.
+            ValueError: If price conversion to Decimal fails.
         """
         # Enter symbol
         await self.browser.click(config.SELECTORS["symbol_input"])
@@ -484,6 +488,9 @@ class AsyncTradingModule:
         Raises:
             ValidationError: If symbol or account number is invalid.
             TradingError: If unable to get quote for symbol.
+            BrowserError: If browser operations fail.
+            playwright.async_api.TimeoutError: If browser operations time out.
+            ValueError: If price conversion to Decimal fails.
         """
         # Validate account and symbol
         account_number = validate_account_number(account_number)

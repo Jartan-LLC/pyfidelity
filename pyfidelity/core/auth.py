@@ -169,6 +169,9 @@ class AsyncAuthModule:
             TOTPCodeRequiredError: If TOTP code input is required.
             AuthenticationError: For other authentication failures.
             TwoFactorAuthError: For 2FA-related errors.
+            BrowserError: If browser operations fail.
+            ValidationError: If username or password validation fails.
+            playwright.async_api.TimeoutError: If browser operations time out.
         """
 
         try:
@@ -243,6 +246,8 @@ class AsyncAuthModule:
             AppNotificationRequiredError: If app notification approval is required.
             TOTPCodeRequiredError: If TOTP code input is required.
             TwoFactorAuthError: For other 2FA-related errors or unknown states.
+            playwright.async_api.TimeoutError: If browser operations time out.
+            playwright.async_api.Error: If browser interactions fail.
         """
 
         try:
@@ -301,6 +306,8 @@ class AsyncAuthModule:
         Raises:
             SMSCodeRequiredError: If SMS code is required as fallback.
             TwoFactorAuthError: If confirmation fails or times out.
+            playwright.async_api.TimeoutError: If browser operations time out.
+            SessionValidationError: If session validation fails after confirmation.
         """
         try:
             # Check that we aren't still on the waiting for approval screen or if we timed out
@@ -341,6 +348,8 @@ class AsyncAuthModule:
         Raises:
             ValidationError: If code format is invalid.
             TwoFactorAuthError: If code is incorrect or submission fails.
+            playwright.async_api.TimeoutError: If browser operations time out.
+            SessionValidationError: If session validation fails after code submission.
         """
         try:
             code = validate_non_empty_string(code, "SMS code")

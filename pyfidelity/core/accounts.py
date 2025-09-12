@@ -65,6 +65,10 @@ class AsyncAccountModule:
 
         Returns:
             Tuple of (account_number, nickname) if parsing successful, None otherwise.
+
+        Raises:
+            re.error: If regex pattern compilation or matching fails.
+            AttributeError: If string methods fail on invalid input.
         """
         # Regex to match account number in parentheses
         account_match = re.search(r"(?<=\()(Z|\d)\d{6,}(?=\))", text)
@@ -87,6 +91,9 @@ class AsyncAccountModule:
 
         Returns:
             AccountType enum value based on nickname analysis.
+
+        Raises:
+            AttributeError: If string methods fail on invalid input.
         """
         nickname_lower = nickname.lower()
 
@@ -123,6 +130,10 @@ class AsyncAccountModule:
 
         Returns:
             Decimal representation of the currency value, or Decimal("0") if invalid.
+
+        Raises:
+            decimal.InvalidOperation: If Decimal conversion fails (handled internally).
+            AttributeError: If string methods fail on invalid input (handled internally).
         """
         if not value:
             return Decimal("0")
@@ -174,6 +185,10 @@ class AsyncAccountModule:
 
         Raises:
             AccountError: If download fails or CSV is inaccessible.
+            BrowserError: If browser operations fail.
+            playwright.async_api.TimeoutError: If browser operations time out.
+            OSError: If file system operations fail.
+            IOError: If file read/write operations fail.
         """
 
         # Navigate to summary page
@@ -232,6 +247,9 @@ class AsyncAccountModule:
 
         Raises:
             AccountError: If CSV format is invalid or required fields are missing.
+            csv.Error: If CSV parsing fails.
+            ValueError: If data conversion fails.
+            KeyError: If required CSV fields are missing.
         """
 
         account_positions = {}
@@ -409,6 +427,9 @@ class AsyncAccountModule:
         Raises:
             AuthenticationError: If not authenticated.
             AccountError: If account data cannot be retrieved.
+            BrowserError: If browser operations fail.
+            playwright.async_api.TimeoutError: If browser operations time out.
+            ValueError: If decimal conversion fails for account balances.
         """
 
         # Navigate to summary page

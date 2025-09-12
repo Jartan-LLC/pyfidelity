@@ -104,6 +104,8 @@ class AsyncBrowserManager:
         Raises:
             BrowserAlreadyOpenError: If browser is already started.
             BrowserError: If browser startup fails.
+            playwright.async_api.Error: If Playwright initialization fails.
+            playwright.async_api.TimeoutError: If browser launch times out.
         """
 
         # If browser already started raise error
@@ -181,6 +183,8 @@ class AsyncBrowserManager:
 
         Raises:
             BrowserNotOpenError: If browser is not initialized.
+            playwright.async_api.TimeoutError: If page navigation times out.
+            playwright.async_api.Error: If navigation fails due to network or page errors.
         """
         if not self.page:
             raise BrowserNotOpenError("Browser not initialized")
@@ -228,6 +232,7 @@ class AsyncBrowserManager:
 
         Raises:
             BrowserNotOpenError: If browser is not initialized.
+            playwright.async_api.TimeoutError: If page load state or loading indicators time out.
         """
         if not self.page:
             raise BrowserNotOpenError("Browser not initialized")
@@ -584,6 +589,6 @@ class AsyncBrowserManager:
             BrowserNotOpenError: If browser page is not initialized.
         """
         if not self.page:
-            BrowserNotOpenError("Browser not initialized")
+            raise BrowserNotOpenError("Browser not initialized")
 
         return self.page.url

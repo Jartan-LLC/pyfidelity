@@ -277,6 +277,10 @@ class FidelityAsyncClient:
         Raises:
             AuthenticationError: If not authenticated or session_file_path not configured.
             SessionStateError: If session data cannot be saved.
+            OSError: If file system operations fail.
+            IOError: If file write operations fail.
+            json.JSONEncodeError: If JSON serialization fails.
+            PermissionError: If file permissions prevent writing.
         """
         if not self.session_file_path:
             raise AuthenticationError(
@@ -326,6 +330,12 @@ class FidelityAsyncClient:
             SessionValidationError: If restored session is invalid or expired.
             BrowserAlreadyOpenError: If browser is already started.
             BrowserError: If browser startup with restored state fails.
+            OSError: If file system operations fail.
+            IOError: If file read operations fail.
+            json.JSONDecodeError: If JSON parsing fails.
+            PermissionError: If file permissions prevent reading.
+            KeyError: If required session data fields are missing.
+            ValueError: If session data conversion fails.
         """
         if not self.session_file_path:
             raise SessionStateError(
@@ -357,21 +367,6 @@ class FidelityAsyncClient:
         # Delegate restoration to auth module
         return await self.auth.restore_from_session(session_data)
 
-    async def validate_session(self) -> bool:
-        """
-        Validate current session authentication status.
-
-        Performs comprehensive session validation by checking authentication
-        indicators and session cookies.
-
-        Returns:
-            True if session is valid and authenticated.
-
-        Raises:
-            SessionValidationError: If session validation fails.
-        """
-        return await self.auth.validate_session()
-
     async def clear_session(self) -> bool:
         """
         Clear configured session file from disk.
@@ -383,6 +378,8 @@ class FidelityAsyncClient:
 
         Raises:
             SessionStateError: If session_file_path not configured.
+            OSError: If file system operations fail.
+            PermissionError: If file permissions prevent deletion.
         """
         if not self.session_file_path:
             raise SessionStateError(
