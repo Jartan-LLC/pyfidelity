@@ -29,6 +29,7 @@ from pathlib import Path
 from pyfidelity import (
     FidelityAsyncClient,
     AppNotificationRequiredError,
+    SessionValidationError,
     SMSCodeRequiredError,
     TOTPCodeRequiredError,
     OrderAction,
@@ -46,7 +47,7 @@ async def main():
         try:
             await client.load_session()
             print("Session restored successfully")
-        except:
+        except SessionValidationError:
             # Login with 2FA handling
             try:
                 await client.login("username", "password", save_session=True)
