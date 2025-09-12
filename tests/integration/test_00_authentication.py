@@ -5,19 +5,20 @@ This test file MUST run first to establish authenticated sessions for
 async clients that will be used by all other integration tests.
 """
 
-import pytest
 import pyotp
+import pytest
 
 from pyfidelity import (
-    FidelityAsyncClient,
+    AppNotificationRequiredError,
     AuthenticationError,
+    FidelityAsyncClient,
     LoginRateLimitError,
     SessionStateError,
     SessionValidationError,
-    AppNotificationRequiredError,
     SMSCodeRequiredError,
     TOTPCodeRequiredError,
 )
+
 from .conftest import SESSION_PATH, client
 from .credentials import get_credentials
 
@@ -58,9 +59,7 @@ async def test_establish_async_authentication_session(request):
     # Get credentials
     credentials = get_credentials()
     if not credentials:
-        raise AuthenticationError(
-            "No Fidelity credentials available and session restore failed"
-        )
+        pytest.exit("No Fidelity credentials available and session restore failed")
 
     # Then proceed to normal login procedure
     async with FidelityAsyncClient(
