@@ -5,24 +5,25 @@ Verifies that exceptions are properly wrapped, context is preserved,
 and traceback chains are maintained.
 """
 
+from decimal import Decimal
+from unittest.mock import AsyncMock, Mock, patch
+
 import pytest
-from unittest.mock import Mock, patch, AsyncMock
-from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from pyfidelity.exceptions import (
-    FidelityAPIError,
-    BrowserError,
-    AuthenticationError,
-    TradingError,
     AccountError,
+    AppNotificationRequired,
+    AuthenticationError,
+    BrowserError,
+    FidelityAPIError,
     SMSCodeRequired,
     TOTPCodeRequired,
-    AppNotificationRequired,
+    TradingError,
     TwoFactorRequired,
 )
 from pyfidelity.models.order import Order, OrderAction, OrderType
-from decimal import Decimal
 
 
 class TestExceptionHierarchy:

@@ -8,7 +8,7 @@ import functools
 import inspect
 from typing import Any, Dict, Type
 
-from ..exceptions import FidelityAPIError, BrowserError
+from ..exceptions import BrowserError, FidelityAPIError
 from ..utils.logging import get_logger
 
 
