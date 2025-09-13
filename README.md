@@ -28,10 +28,10 @@ from decimal import Decimal
 from pathlib import Path
 from pyfidelity import (
     FidelityAsyncClient,
-    AppNotificationRequiredError,
-    SessionValidationError,
-    SMSCodeRequiredError,
-    TOTPCodeRequiredError,
+    AppNotificationRequired,
+    AuthenticationError,
+    SMSCodeRequired,
+    TOTPCodeRequired,
     OrderAction,
     OrderType
 )
@@ -47,17 +47,17 @@ async def main():
         try:
             await client.load_session()
             print("Session restored successfully")
-        except SessionValidationError:
+        except AuthenticationError:
             # Login with 2FA handling
             try:
                 await client.login("username", "password", save_session=True)
-            except AppNotificationRequiredError:
+            except AppNotificationRequired:
                 input("Please approve the app notification and press Enter...")
                 await client.confirm_2fa(save_session=True)
-            except SMSCodeRequiredError:
+            except SMSCodeRequired:
                 code = input("Enter SMS code: ")
                 await client.submit_2fa(code, save_session=True)
-            except TOTPCodeRequiredError:
+            except TOTPCodeRequired:
                 code = input("Enter TOTP code: ")
                 await client.submit_2fa(code, save_session=True)
         
