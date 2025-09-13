@@ -5,204 +5,227 @@ Provides structured error handling with specific exception types for different
 categories of errors that can occur during API operations.
 """
 
-from typing import Any, Dict, Optional
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
 
 
 class FidelityAPIError(Exception):
-    """Base exception for all Fidelity API errors."""
-
+    """
+    Enhanced base exception that automatically captures context.
+    
+    IMPORTANT: Never manually set __cause__ - always use 'raise ... from' syntax
+    to properly chain exceptions. Python handles __cause__ and __context__ automatically.
+    """
+    
     def __init__(
         self,
         message: str,
-        details: Optional[Dict[str, Any]] = None,
+        *,  # Force keyword args for clarity
+        operation: Optional[str] = None,
+        context: Optional[Dict[str, Any]] = None
     ):
+        # Don't include wrapped exception in message - Python displays it automatically
         super().__init__(message)
         self.message = message
-        self.details = details or {}
-
+        self.operation = operation
+        self.context = context or {}
+        self.timestamp = datetime.now(timezone.utc)
+        
+    def add_context(self, key: str, value: Any) -> None:
+        """Add context after exception creation."""
+        self.context[key] = value
+        
+    @property
+    def original_exception(self) -> Optional[Exception]:
+        """Get the original wrapped exception if any.
+        
+        Returns __cause__ (explicit chaining via 'from') or __context__ (implicit chaining).
+        """
+        return self.__cause__ or self.__context__
+        
+    def get_exception_chain(self) -> List[Exception]:
+        """Get all exceptions in the chain."""
+        chain = []
+        current = self
+        while current is not None:
+            chain.append(current)
+            current = getattr(current, '__cause__', None) or getattr(current, '__context__', None)
+        return chain
+    
     def __str__(self) -> str:
+        """Format exception with context."""
         return self.message
 
 
 class AuthenticationError(FidelityAPIError):
-    """Raised when authentication fails or session expires."""
-
-    pass
-
-
-class TwoFactorAuthError(AuthenticationError):
-    """Raised when 2FA is required or 2FA verification fails."""
-
-    pass
-
-
-class AppNotificationRequiredError(TwoFactorAuthError):
-    """Raised when app notification acceptance is required."""
-
-    pass
-
-
-class SMSCodeRequiredError(TwoFactorAuthError):
-    """Raised when SMS code is required for 2FA but not provided."""
-
-    pass
-
-
-class TOTPCodeRequiredError(TwoFactorAuthError):
-    """Raised when TOTP code is required for 2FA but not provided."""
-
-    pass
+    """All authentication failures."""
+    
+    @property
+    def requires_2fa(self) -> bool:
+        """Check if 2FA is needed."""
+        return self.context.get("2fa_required", False)
+    
+    @property
+    def twofa_type(self) -> Optional[str]:
+        """Get 2FA type if required."""
+        return self.context.get("2fa_type")
+    
+    def __str__(self) -> str:
+        """Format authentication errors with helpful context."""
+        msg = self.message
+        if self.context.get("rate_limited"):
+            msg += " (Rate limited - please wait before retrying)"
+        if self.context.get("invalid_credentials"):
+            msg += " (Invalid username or password)"
+        return msg
 
 
-class SessionValidationError(AuthenticationError):
-    """Raised when session validation fails during restoration."""
+class TwoFactorRequired(AuthenticationError):
+    """Base for all 2FA exceptions."""
+    
+    def __init__(
+        self,
+        message: str,
+        *,
+        operation: Optional[str] = None,
+        context: Optional[Dict[str, Any]] = None
+    ):
+        super().__init__(message, operation=operation, context=context)
+        # Ensure 2FA flag is set
+        self.context["2fa_required"] = True
+    
+    @property
+    def requires_2fa(self) -> bool:
+        """Always returns True for 2FA exceptions."""
+        return True
 
-    pass
+
+class SMSCodeRequired(TwoFactorRequired):
+    """SMS 2FA required."""
+    
+    def __init__(
+        self,
+        message: str = "SMS verification code required",
+        *,
+        operation: Optional[str] = None,
+        context: Optional[Dict[str, Any]] = None
+    ):
+        super().__init__(message, operation=operation, context=context)
+        self.context["2fa_type"] = "sms"
 
 
-class LoginRateLimitError(AuthenticationError):
-    """Raised when Fidelity is blocking logins."""
+class TOTPCodeRequired(TwoFactorRequired):
+    """TOTP 2FA required."""
+    
+    def __init__(
+        self,
+        message: str = "TOTP verification code required",
+        *,
+        operation: Optional[str] = None,
+        context: Optional[Dict[str, Any]] = None
+    ):
+        super().__init__(message, operation=operation, context=context)
+        self.context["2fa_type"] = "totp"
 
-    pass
 
-
-class InvalidCredentialsError(AuthenticationError):
-    """Raised when attempting to login with invalid credentials."""
-
-    pass
-
-
-class SessionStateError(FidelityAPIError):
-    """Raised when session state is invalid for the requested operation."""
-
-    pass
+class AppNotificationRequired(TwoFactorRequired):
+    """App notification 2FA required."""
+    
+    def __init__(
+        self,
+        message: str = "App notification approval required",
+        *,
+        operation: Optional[str] = None,
+        context: Optional[Dict[str, Any]] = None
+    ):
+        super().__init__(message, operation=operation, context=context)
+        self.context["2fa_type"] = "app_notification"
 
 
 class TradingError(FidelityAPIError):
-    """Raised when trading operations fail."""
-
-    pass
-
-
-class InsufficientFundsError(TradingError):
-    """Raised when there are insufficient funds for a trade."""
-
-    pass
-
-
-class InvalidOrderError(TradingError):
-    """Raised when order parameters are invalid."""
-
-    pass
-
-
-class AccountRestrictedError(TradingError):
-    """Raised when a restricted account attempts to perform a trade operation."""
-
-    pass
-
-
-class PositionNotOwnedError(TradingError):
-    """Raised when an account attempts to sell a position it does not own in cash."""
-
-    pass
-
-
-class ConflictingOrderError(TradingError):
-    """Raised when an existing, conflicting order exists."""
-
-    pass
-
-
-class OrderExecutionError(TradingError):
-    """Raised when order execution fails."""
-
-    pass
+    """All trading failures."""
+    
+    def __str__(self) -> str:
+        """Format trading errors with helpful context."""
+        msg = self.message
+        if self.context.get("symbol"):
+            msg += f" (Symbol: {self.context['symbol']})"
+        if self.context.get("insufficient_funds"):
+            msg += " (Insufficient funds)"
+        if self.context.get("position_not_owned"):
+            msg += " (Position not owned)"
+        if self.context.get("conflicting_order"):
+            msg += " (Conflicting order exists)"
+        if self.context.get("account_restricted"):
+            msg += " (Account restricted)"
+        return msg
 
 
 class AccountError(FidelityAPIError):
-    """Raised when account operations fail."""
+    """All account operations failures."""
+    
+    def __str__(self) -> str:
+        """Format account errors with helpful context."""
+        msg = self.message
+        if self.context.get("account_number"):
+            # Only show last 4 digits for security
+            account = self.context["account_number"]
+            if len(account) > 4:
+                msg += f" (Account: ***{account[-4:]})"
+            else:
+                msg += f" (Account: {account})"
+        if self.context.get("not_found"):
+            msg += " (Account not found)"
+        if self.context.get("access_denied"):
+            msg += " (Access denied)"
+        return msg
 
-    pass
 
 
-class AccountNotFoundError(AccountError):
-    """Raised when a specified account cannot be found."""
 
-    pass
-
-
-class AccountAccessError(AccountError):
-    """Raised when access to an account is denied."""
-
-    pass
+class BrowserError(FidelityAPIError):
+    """All browser automation failures."""
+    
+    def __str__(self) -> str:
+        """Format browser errors with helpful context."""
+        msg = self.message
+        if self.context.get("url"):
+            msg += f" (URL: {self.context['url']})"
+        if self.context.get("selector"):
+            msg += f" (Selector: {self.context['selector']})"
+        if self.context.get("playwright_error"):
+            msg += f" (Playwright: {self.context['playwright_error']})"
+        return msg
 
 
 class NetworkError(FidelityAPIError):
-    """Raised when network operations fail."""
-
-    pass
-
-
-class FidelityConnectionError(NetworkError):
-    """Raised when connection to Fidelity fails."""
-
-    pass
+    """All network/connection failures."""
+    
+    def __str__(self) -> str:
+        """Format network errors with helpful context."""
+        msg = self.message
+        if self.context.get("status_code"):
+            msg += f" (Status: {self.context['status_code']})"
+        if self.context.get("url"):
+            msg += f" (URL: {self.context['url']})"
+        return msg
 
 
 class ValidationError(FidelityAPIError):
-    """Raised when input validation fails."""
-
-    pass
+    """All input validation failures."""
+    
+    def __str__(self) -> str:
+        """Format validation errors with helpful context."""
+        msg = self.message
+        if self.context.get("field"):
+            msg += f" (Field: {self.context['field']})"
+        if self.context.get("value"):
+            msg += f" (Value: {self.context['value']})"
+        if self.context.get("requirement"):
+            msg += f" (Requirement: {self.context['requirement']})"
+        return msg
 
 
 class ConfigurationError(FidelityAPIError):
     """Raised when configuration is invalid or missing."""
-
-    pass
-
-
-class BrowserError(FidelityAPIError):
-    """Raised when browser automation fails."""
-
-    pass
-
-
-class PageLoadError(BrowserError):
-    """Raised when page loading fails."""
-
-    pass
-
-
-class ElementNotFoundError(BrowserError):
-    """Raised when required page elements cannot be found."""
-
-    pass
-
-
-class ElementNotClickableError(BrowserError):
-    """Raised when an element is not clickable."""
-
-    pass
-
-
-class ElementNotFillableError(BrowserError):
-    """Raised when an element is not fillable."""
-
-    pass
-
-
-class ElementNotSelectableError(BrowserError):
-    """Raised when a selector value is not selectable."""
-
-    pass
-
-
-class BrowserNotOpenError(BrowserError):
-    """Raised when attempting to use a browser which is not initialized."""
-
-
-class BrowserAlreadyOpenError(BrowserError):
-    """Raised when attempting to open a second browser within a client when one is already open."""
-
     pass
