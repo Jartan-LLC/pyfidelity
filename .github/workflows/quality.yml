@@ -44,38 +44,18 @@ jobs:
         flake8 pyfidelity/ tests/ --count --select=E9,F63,F7,F82 --show-source --statistics
         flake8 pyfidelity/ tests/ --count --exit-zero --max-complexity=10 --max-line-length=88 --statistics
 
-    - name: Check import sorting
+    - name: Sort imports with isort
       run: |
-        python -c "
-        import ast
-        import os
-        
-        def check_imports(file_path):
-            with open(file_path, 'r') as f:
-                try:
-                    tree = ast.parse(f.read())
-                    imports = []
-                    for node in ast.walk(tree):
-                        if isinstance(node, ast.Import):
-                            for alias in node.names:
-                                imports.append(('import', alias.name))
-                        elif isinstance(node, ast.ImportFrom):
-                            module = node.module or ''
-                            for alias in node.names:
-                                imports.append(('from', module, alias.name))
-                    return True
-                except SyntaxError:
-                    print(f'Syntax error in {file_path}')
-                    return False
-        
-        # Check all Python files
-        for root, dirs, files in os.walk('.'):
-            if '.git' in root or '__pycache__' in root or 'venv' in root:
-                continue
-            for file in files:
-                if file.endswith('.py'):
-                    file_path = os.path.join(root, file)
-                    check_imports(file_path)
-        
-        print('Import check completed')
-        "
+        isort pyfidelity/ tests/ --profile black
+    
+    - name: Auto-commit import sorting changes
+      uses: stefanzweifel/git-auto-commit-action@v6
+      with:
+        commit_message: "Auto-sort imports with isort [skip ci]"
+        file_pattern: "pyfidelity/ tests/"
+        commit_user_name: "github-actions[bot]"
+        commit_user_email: "github-actions[bot]@users.noreply.github.com"
+        commit_author: "github-actions[bot] <github-actions[bot]@users.noreply.github.com>"
+        skip_dirty_check: false
+        skip_fetch: false
+        skip_checkout: false
