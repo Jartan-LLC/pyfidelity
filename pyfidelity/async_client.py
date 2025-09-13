@@ -6,7 +6,6 @@ into a single, easy-to-use client.
 """
 
 import json
-import warnings
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -16,7 +15,7 @@ from .core.accounts import AsyncAccountModule
 from .core.auth import AsyncAuthModule
 from .core.browser import AsyncBrowserManager
 from .core.trading import AsyncTradingModule
-from .exceptions import AuthenticationError, SessionStateError
+from .exceptions import AuthenticationError
 from .models.account import Account
 from .models.order import Order, OrderAction, OrderType
 from .models.position import Position
@@ -156,11 +155,13 @@ class FidelityAsyncClient:
             True if login successful and session established.
 
         Raises:
-            InvalidCredentialsError: If username or password is incorrect.
-            LoginRateLimitError: If login attempts are rate limited.
-            AppNotificationRequiredError: If app notification approval is required.
-            TOTPCodeRequiredError: If TOTP code input is required.
-            AuthenticationError: For other authentication failures.
+            AuthenticationError: If username/password is incorrect, rate limited, or authentication fails.
+            AppNotificationRequired: If app notification approval is required for 2FA.
+            TOTPCodeRequired: If TOTP code input is required for 2FA.
+            SMSCodeRequired: If SMS code is required for 2FA.
+            TwoFactorRequired: For other 2FA-related errors.
+            ValidationError: If username or password validation fails.
+            BrowserError: If browser operations fail.
         """
         await self.auth.login(username, password, save_device)
 
@@ -184,8 +185,9 @@ class FidelityAsyncClient:
             True if login successful and session established.
 
         Raises:
-            SMSCodeRequiredError: If app notification failed and SMS code is required.
-            TwoFactorAuthError: If 2FA confirmation fails.
+            SMSCodeRequired: If SMS code is required as fallback after app notification timeout.
+            TwoFactorRequired: If 2FA confirmation fails or times out.
+            AuthenticationError: If session validation fails after confirmation.
         """
         await self.auth.confirm_2fa()
         if save_session:
@@ -210,8 +212,9 @@ class FidelityAsyncClient:
             True if login successful and session established.
 
         Raises:
+            TwoFactorRequired: If code is incorrect or 2FA submission fails.
+            AuthenticationError: If session validation fails after code submission.
             ValidationError: If code format is invalid.
-            TwoFactorAuthError: If code is incorrect or submission fails.
         """
         await self.auth.submit_2fa(code, save_device)
         if save_session:
@@ -238,7 +241,8 @@ class FidelityAsyncClient:
             True if session is valid and authenticated.
 
         Raises:
-            SessionValidationError: If session validation fails.
+            AuthenticationError: If session is invalid, expired, missing required cookies, or validation fails.
+            BrowserError: If browser operations fail.
         """
         return await self.auth.validate_session()
 
@@ -275,12 +279,7 @@ class FidelityAsyncClient:
             True if session saved successfully.
 
         Raises:
-            AuthenticationError: If not authenticated or session_file_path not configured.
-            SessionStateError: If session data cannot be saved.
-            OSError: If file system operations fail.
-            IOError: If file write operations fail.
-            json.JSONEncodeError: If JSON serialization fails.
-            PermissionError: If file permissions prevent writing.
+            AuthenticationError: If not authenticated, session_file_path not configured, or session state is invalid.
         """
         if not self.session_file_path:
             raise AuthenticationError(
@@ -326,24 +325,22 @@ class FidelityAsyncClient:
             True if session loaded and validated successfully.
 
         Raises:
-            SessionStateError: If session_file_path not configured or session file not found.
-            SessionValidationError: If restored session is invalid or expired.
-            BrowserAlreadyOpenError: If browser is already started.
-            BrowserError: If browser startup with restored state fails.
-            OSError: If file system operations fail.
-            IOError: If file read operations fail.
-            json.JSONDecodeError: If JSON parsing fails.
-            PermissionError: If file permissions prevent reading.
-            KeyError: If required session data fields are missing.
-            ValueError: If session data conversion fails.
+            AuthenticationError: If session_file_path not configured, session file not found, restored session is invalid/expired, or validation fails.
+            BrowserError: If browser is already started or browser operations fail.
         """
         if not self.session_file_path:
-            raise SessionStateError(
-                "Cannot load session: session_file_path not configured"
+            raise AuthenticationError(
+                "Cannot load session: session_file_path not configured",
+                operation="load_session",
+                context={"session_state_error": True}
             )
 
         if not self.session_file_path.exists():
-            raise SessionStateError(f"Session file not found: {self.session_file_path}")
+            raise AuthenticationError(
+                f"Session file not found: {self.session_file_path}",
+                operation="load_session",
+                context={"session_state_error": True, "file_not_found": True}
+            )
 
         # Load session data from JSON file
         with open(self.session_file_path, "r") as f:
@@ -377,13 +374,13 @@ class FidelityAsyncClient:
             True if session file was cleared successfully.
 
         Raises:
-            SessionStateError: If session_file_path not configured.
-            OSError: If file system operations fail.
-            PermissionError: If file permissions prevent deletion.
+            AuthenticationError: If session_file_path not configured.
         """
         if not self.session_file_path:
-            raise SessionStateError(
-                "Cannot clear session: session_file_path not configured"
+            raise AuthenticationError(
+                "Cannot clear session: session_file_path not configured",
+                operation="clear_session",
+                context={"session_state_error": True}
             )
 
         self.session_file_path.unlink(missing_ok=True)
@@ -404,7 +401,8 @@ class FidelityAsyncClient:
 
         Raises:
             AuthenticationError: If not authenticated.
-            AccountError: If unable to retrieve account or position data.
+            AccountError: If account or position data cannot be retrieved or parsed.
+            BrowserError: If browser operations fail.
         """
         if not self.is_authenticated:
             raise AuthenticationError("Cannot get accounts: not authenticated")
@@ -422,7 +420,8 @@ class FidelityAsyncClient:
 
         Raises:
             AuthenticationError: If not authenticated.
-            AccountError: If unable to retrieve account data.
+            AccountError: If account data cannot be retrieved or parsed.
+            BrowserError: If browser operations fail.
         """
         if not self.is_authenticated:
             raise AuthenticationError("Cannot get simple accounts: not authenticated")
@@ -441,7 +440,8 @@ class FidelityAsyncClient:
 
         Raises:
             AuthenticationError: If not authenticated.
-            AccountError: If unable to retrieve or parse position data.
+            AccountError: If position data cannot be retrieved, downloaded, or parsed.
+            BrowserError: If browser operations fail during download.
         """
         if not self.is_authenticated:
             raise AuthenticationError("Cannot get positions: not authenticated")
@@ -484,12 +484,9 @@ class FidelityAsyncClient:
 
         Raises:
             AuthenticationError: If not authenticated.
+            TradingError: If trading operation fails (invalid order, insufficient funds, restricted account, execution failure, etc).
             ValidationError: If order parameters are invalid.
-            AccountRestrictedError: If account is restricted from trading.
-            InsufficientFundsError: If account has insufficient funds.
-            InvalidOrderError: If order configuration is invalid.
-            OrderExecutionError: If order execution fails.
-            TradingError: For other trading-related errors.
+            BrowserError: If browser operations fail.
         """
         if not self.is_authenticated:
             raise AuthenticationError("Cannot place order: not authenticated")
@@ -536,9 +533,10 @@ class FidelityAsyncClient:
 
         Raises:
             AuthenticationError: If not authenticated.
-            ValidationError: If symbol format is invalid.
             TradingError: If unable to get quote for symbol.
+            ValidationError: If symbol or account number is invalid.
             AccountError: If no accounts available and account_number not specified.
+            BrowserError: If browser operations fail.
         """
         if not self.is_authenticated:
             raise AuthenticationError("Cannot get current price: not authenticated")

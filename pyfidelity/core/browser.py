@@ -17,7 +17,8 @@ from playwright.async_api import (
 from playwright_stealth import Stealth
 
 from ..config import config
-from ..exceptions import BrowserAlreadyOpenError, BrowserError, BrowserNotOpenError
+from ..exceptions import BrowserError
+from ..utils.exception_handlers import browser_operation
 from ..utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -96,6 +97,7 @@ class AsyncBrowserManager:
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         await self.close()
 
+    @browser_operation("start")
     async def start(self, browser_state: Optional[dict] = None) -> None:
         """
         Start the browser and create context with optional state restoration.
@@ -108,38 +110,34 @@ class AsyncBrowserManager:
             browser_state: Optional browser state dict to restore session data.
 
         Raises:
-            BrowserAlreadyOpenError: If browser is already started.
-            BrowserError: If browser startup fails.
-            playwright.async_api.Error: If Playwright initialization fails.
-            playwright.async_api.TimeoutError: If browser launch times out.
+            BrowserError: If browser is already started or startup fails.
         """
-
         # If browser already started raise error
         if self.playwright is not None:
-            raise BrowserAlreadyOpenError("A browser is already opened for this client")
-
-        try:
-            if self.stealth:
-                # Use stealth-enabled playwright
-                self._stealth_context = self.stealth.use_async(async_playwright())
-                self.playwright = await self._stealth_context.__aenter__()
-            else:
-                # Use regular playwright without stealth
-                self.playwright = await async_playwright().start()
-
-            self.browser = await self.playwright.firefox.launch(
-                headless=self.headless, args=self._get_browser_args()
+            raise BrowserError(
+                "A browser is already opened for this client",
+                operation="start",
+                context={"already_open": True}
             )
 
-            self.context = await self.browser.new_context(
-                storage_state=browser_state, user_agent=config.browser.useragent
-            )
-            self.page = await self.context.new_page()
+        if self.stealth:
+            # Use stealth-enabled playwright
+            self._stealth_context = self.stealth.use_async(async_playwright())
+            self.playwright = await self._stealth_context.__aenter__()
+        else:
+            # Use regular playwright without stealth
+            self.playwright = await async_playwright().start()
 
-        except Exception as e:
-            await self.close()
-            raise BrowserError(f"Failed to start browser: {e}") from e
+        self.browser = await self.playwright.firefox.launch(
+            headless=self.headless, args=self._get_browser_args()
+        )
 
+        self.context = await self.browser.new_context(
+            storage_state=browser_state, user_agent=config.browser.useragent
+        )
+        self.page = await self.context.new_page()
+
+    @browser_operation("close")
     async def close(self) -> None:
         """
         Close the browser and cleanup all resources.
@@ -147,8 +145,10 @@ class AsyncBrowserManager:
         Performs complete cleanup by closing page, context, browser, and Playwright
         instances in proper order. Resets all instance attributes to None.
         Safe to call multiple times.
-        """
 
+        Raises:
+            BrowserError: If cleanup operations fail.
+        """
         # Close page
         if self.page:
             await self.page.close()
@@ -176,6 +176,7 @@ class AsyncBrowserManager:
         self.playwright = None
         self._stealth_context = None
 
+    @browser_operation("goto")
     async def goto(self, url: str, timeout: Optional[int] = None) -> None:
         """
         Navigate to a URL with loading state management.
@@ -188,12 +189,14 @@ class AsyncBrowserManager:
             timeout: Page load timeout in milliseconds. Uses config default if None.
 
         Raises:
-            BrowserNotOpenError: If browser is not initialized.
-            playwright.async_api.TimeoutError: If page navigation times out.
-            playwright.async_api.Error: If navigation fails due to network or page errors.
+            BrowserError: If browser is not initialized, navigation fails, or timeout occurs.
         """
         if not self.page:
-            raise BrowserNotOpenError("Browser not initialized")
+            raise BrowserError(
+                "Browser not initialized",
+                operation="goto",
+                context={"not_initialized": True}
+            )
 
         timeout = timeout or config.timeouts.page_load
 
@@ -211,10 +214,14 @@ class AsyncBrowserManager:
             timeout: Wait timeout in milliseconds. Uses config default if None.
 
         Raises:
-            BrowserNotOpenError: If browser is not initialized.
+            BrowserError: If browser is not initialized.
         """
         if not self.page:
-            raise BrowserNotOpenError("Browser not initialized")
+            raise BrowserError(
+                "Browser not initialized",
+                operation="_wait_for_fidelity_loading",
+                context={"not_initialized": True}
+            )
 
         timeout = timeout or config.timeouts.element_wait
         loading_selectors = config.SELECTORS["fidelity_loading"]
@@ -223,6 +230,7 @@ class AsyncBrowserManager:
             if await self.is_visible(selector):
                 await self.wait_for_selector(selector, timeout=timeout, state="hidden")
 
+    @browser_operation("wait_for_loading")
     async def wait_for_loading(
         self, state: str = "load", timeout: Optional[int] = None
     ) -> None:
@@ -237,11 +245,14 @@ class AsyncBrowserManager:
             timeout: Wait timeout in milliseconds. Uses config default if None.
 
         Raises:
-            BrowserNotOpenError: If browser is not initialized.
-            playwright.async_api.TimeoutError: If page load state or loading indicators time out.
+            BrowserError: If browser is not initialized or wait times out.
         """
         if not self.page:
-            raise BrowserNotOpenError("Browser not initialized")
+            raise BrowserError(
+                "Browser not initialized",
+                operation="wait_for_loading",
+                context={"not_initialized": True}
+            )
 
         timeout = timeout or config.timeouts.page_load
 
@@ -249,6 +260,7 @@ class AsyncBrowserManager:
         await self._wait_for_fidelity_loading()
         await asyncio.sleep(3)
 
+    @browser_operation("wait_for_selector")
     async def wait_for_selector(
         self, selector: str, timeout: Optional[int] = None, state: str = "visible"
     ) -> None:
@@ -261,15 +273,20 @@ class AsyncBrowserManager:
             state: Element state to wait for ('visible', 'hidden', 'attached', 'detached').
 
         Raises:
-            BrowserNotOpenError: If browser is not initialized.
+            BrowserError: If browser is not initialized, element not found, or wait times out.
         """
         if not self.page:
-            raise BrowserNotOpenError("Browser not initialized")
+            raise BrowserError(
+                "Browser not initialized",
+                operation="wait_for_selector",
+                context={"not_initialized": True}
+            )
 
         timeout = timeout or config.timeouts.element_wait
 
         await self.page.wait_for_selector(selector, timeout=timeout, state=state)
 
+    @browser_operation("click")
     async def click(self, selector: str, timeout: Optional[int] = None) -> None:
         """
         Click an element identified by selector.
@@ -279,15 +296,20 @@ class AsyncBrowserManager:
             timeout: Click timeout in milliseconds. Uses config default if None.
 
         Raises:
-            BrowserNotOpenError: If browser is not initialized.
+            BrowserError: If browser is not initialized, element not found, element not clickable, or timeout occurs.
         """
         if not self.page:
-            raise BrowserNotOpenError("Browser not initialized")
+            raise BrowserError(
+                "Browser not initialized",
+                operation="click",
+                context={"not_initialized": True}
+            )
 
         timeout = timeout or config.timeouts.element_wait
 
         await self.page.click(selector, timeout=timeout)
 
+    @browser_operation("fill")
     async def fill(
         self, selector: str, value: str, timeout: Optional[int] = None
     ) -> None:
@@ -302,15 +324,20 @@ class AsyncBrowserManager:
             timeout: Fill timeout in milliseconds. Uses config default if None.
 
         Raises:
-            BrowserNotOpenError: If browser is not initialized.
+            BrowserError: If browser is not initialized, element not found, element not fillable, or timeout occurs.
         """
         if not self.page:
-            raise BrowserNotOpenError("Browser not initialized")
+            raise BrowserError(
+                "Browser not initialized",
+                operation="fill",
+                context={"not_initialized": True}
+            )
 
         timeout = timeout or config.timeouts.element_wait
 
         await self.page.fill(selector, value, timeout=timeout)
 
+    @browser_operation("get_text")
     async def get_text(self, selector: str, timeout: Optional[int] = None) -> str:
         """
         Get text content of an element.
@@ -323,15 +350,20 @@ class AsyncBrowserManager:
             Text content of the element, or empty string if no content.
 
         Raises:
-            BrowserNotOpenError: If browser is not initialized.
+            BrowserError: If browser is not initialized, element not found, or timeout occurs.
         """
         if not self.page:
-            raise BrowserNotOpenError("Browser not initialized")
+            raise BrowserError(
+                "Browser not initialized",
+                operation="get_text",
+                context={"not_initialized": True}
+            )
 
         timeout = timeout or config.timeouts.element_wait
 
         return await self.page.text_content(selector) or ""
 
+    @browser_operation("select_option")
     async def select_option(
         self, selector: str, value: str, timeout: Optional[int] = None
     ) -> None:
@@ -344,15 +376,20 @@ class AsyncBrowserManager:
             timeout: Selection timeout in milliseconds. Uses config default if None.
 
         Raises:
-            BrowserNotOpenError: If browser is not initialized.
+            BrowserError: If browser is not initialized, element not found, option not found, or timeout occurs.
         """
         if not self.page:
-            raise BrowserNotOpenError("Browser not initialized")
+            raise BrowserError(
+                "Browser not initialized",
+                operation="select_option",
+                context={"not_initialized": True}
+            )
 
         timeout = timeout or config.timeouts.element_wait
 
         await self.page.select_option(selector, value, timeout=timeout)
 
+    @browser_operation("locator")
     async def locator(self, selector: str) -> Locator:
         """
         Create a locator for an element.
@@ -364,13 +401,18 @@ class AsyncBrowserManager:
             Playwright Locator object for the element.
 
         Raises:
-            BrowserNotOpenError: If browser is not initialized.
+            BrowserError: If browser is not initialized or locator creation fails.
         """
         if not self.page:
-            raise BrowserNotOpenError("Browser not initialized")
+            raise BrowserError(
+                "Browser not initialized",
+                operation="locator",
+                context={"not_initialized": True}
+            )
 
-        return await self.page.locator(selector)
+        return self.page.locator(selector)
 
+    @browser_operation("select")
     async def select(self, selector: str):
         """
         Select and return the first matching element.
@@ -382,13 +424,18 @@ class AsyncBrowserManager:
             ElementHandle for the first matching element, or None if not found.
 
         Raises:
-            BrowserNotOpenError: If browser is not initialized.
+            BrowserError: If browser is not initialized or query fails.
         """
         if not self.page:
-            raise BrowserNotOpenError("Browser not initialized")
+            raise BrowserError(
+                "Browser not initialized",
+                operation="select",
+                context={"not_initialized": True}
+            )
 
         return await self.page.query_selector(selector)
 
+    @browser_operation("select_all")
     async def select_all(self, selector: str):
         """
         Select and return all matching elements.
@@ -400,13 +447,18 @@ class AsyncBrowserManager:
             List of ElementHandle objects for all matching elements.
 
         Raises:
-            BrowserNotOpenError: If browser is not initialized.
+            BrowserError: If browser is not initialized or query fails.
         """
         if not self.page:
-            raise BrowserNotOpenError("Browser not initialized")
+            raise BrowserError(
+                "Browser not initialized",
+                operation="select_all",
+                context={"not_initialized": True}
+            )
 
         return await self.page.query_selector_all(selector)
 
+    @browser_operation("press_key")
     async def press_key(self, key: str) -> None:
         """
         Press a keyboard key.
@@ -415,13 +467,18 @@ class AsyncBrowserManager:
             key: Key name to press (e.g., 'Enter', 'Escape', 'ArrowDown').
 
         Raises:
-            BrowserNotOpenError: If browser is not initialized.
+            BrowserError: If browser is not initialized or key press fails.
         """
         if not self.page:
-            raise BrowserNotOpenError("Browser not initialized")
+            raise BrowserError(
+                "Browser not initialized",
+                operation="press_key",
+                context={"not_initialized": True}
+            )
 
         await self.page.keyboard.press(key)
 
+    @browser_operation("expect_download")
     async def expect_download(self, callback=None):
         """
         Handle download operations with callback or async context manager.
@@ -433,10 +490,14 @@ class AsyncBrowserManager:
             Download object if callback provided, or download context manager.
 
         Raises:
-            BrowserNotOpenError: If browser is not initialized.
+            BrowserError: If browser is not initialized or download handling fails.
         """
         if not self.page:
-            raise BrowserNotOpenError("Browser not initialized")
+            raise BrowserError(
+                "Browser not initialized",
+                operation="expect_download",
+                context={"not_initialized": True}
+            )
 
         if callback:
             # Callback pattern
@@ -448,6 +509,7 @@ class AsyncBrowserManager:
             # Async context manager pattern # TODO UNTESTED
             return self.page.expect_download()
 
+    @browser_operation("is_checked")
     async def is_checked(self, selector: str) -> bool:
         """
         Check if a checkbox or radio button is checked.
@@ -459,13 +521,18 @@ class AsyncBrowserManager:
             True if the element is checked, False otherwise.
 
         Raises:
-            BrowserNotOpenError: If browser is not initialized.
+            BrowserError: If browser is not initialized or element not found.
         """
         if not self.page:
-            raise BrowserNotOpenError("Browser not initialized")
+            raise BrowserError(
+                "Browser not initialized",
+                operation="is_checked",
+                context={"not_initialized": True}
+            )
 
         return await self.page.is_checked(selector)
 
+    @browser_operation("is_visible")
     async def is_visible(self, selector: str) -> bool:
         """
         Check if an element is visible on the page.
@@ -477,26 +544,36 @@ class AsyncBrowserManager:
             True if the element is visible, False otherwise.
 
         Raises:
-            BrowserNotOpenError: If browser is not initialized.
+            BrowserError: If browser is not initialized or visibility check fails.
         """
         if not self.page:
-            raise BrowserNotOpenError("Browser not initialized")
+            raise BrowserError(
+                "Browser not initialized",
+                operation="is_visible",
+                context={"not_initialized": True}
+            )
 
         return await self.page.is_visible(selector)
 
+    @browser_operation("reload_page")
     async def reload_page(self) -> None:
         """
         Reload the current page and wait for loading completion.
 
         Raises:
-            BrowserNotOpenError: If browser is not initialized.
+            BrowserError: If browser is not initialized or reload fails.
         """
         if not self.page:
-            raise BrowserNotOpenError("Browser not initialized")
+            raise BrowserError(
+                "Browser not initialized",
+                operation="reload_page",
+                context={"not_initialized": True}
+            )
 
         await self.page.reload()
         await self.wait_for_loading()
 
+    @browser_operation("get_page_content")
     async def get_page_content(self) -> str:
         """
         Get the full HTML content of the current page.
@@ -505,10 +582,14 @@ class AsyncBrowserManager:
             Complete HTML source of the current page.
 
         Raises:
-            BrowserNotOpenError: If browser is not initialized.
+            BrowserError: If browser is not initialized or content retrieval fails.
         """
         if not self.page:
-            raise BrowserNotOpenError("Browser not initialized")
+            raise BrowserError(
+                "Browser not initialized",
+                operation="get_page_content",
+                context={"not_initialized": True}
+            )
 
         return await self.page.content()
 
@@ -524,10 +605,14 @@ class AsyncBrowserManager:
             Playwright Locator object for the labeled element.
 
         Raises:
-            BrowserNotOpenError: If browser is not initialized.
+            BrowserError: If browser is not initialized.
         """
         if not self.page:
-            raise BrowserNotOpenError("Browser not initialized")
+            raise BrowserError(
+                "Browser not initialized",
+                operation="get_by_label",
+                context={"not_initialized": True}
+            )
 
         return self.page.get_by_label(text, exact=exact)
 
@@ -543,13 +628,18 @@ class AsyncBrowserManager:
             Playwright Locator object for the element containing the text.
 
         Raises:
-            BrowserNotOpenError: If browser is not initialized.
+            BrowserError: If browser is not initialized.
         """
         if not self.page:
-            raise BrowserNotOpenError("Browser not initialized")
+            raise BrowserError(
+                "Browser not initialized",
+                operation="get_by_text",
+                context={"not_initialized": True}
+            )
 
         return self.page.get_by_text(text, exact=exact)
 
+    @browser_operation("get_cookies")
     async def get_cookies(self) -> List[Dict[str, Any]]:
         """
         Get all cookies from the current browser context.
@@ -558,13 +648,18 @@ class AsyncBrowserManager:
             List of cookie dictionaries with keys like 'name', 'value', 'domain', 'expires', etc.
 
         Raises:
-            BrowserNotOpenError: If browser context is not initialized.
+            BrowserError: If browser context is not initialized or cookie retrieval fails.
         """
         if not self.context:
-            raise BrowserNotOpenError("Browser not initialized")
+            raise BrowserError(
+                "Browser not initialized",
+                operation="get_cookies",
+                context={"not_initialized": True}
+            )
 
         return await self.context.cookies()
 
+    @browser_operation("get_state")
     async def get_state(self) -> dict:
         """
         Extract current browser state for session saving.
@@ -576,10 +671,14 @@ class AsyncBrowserManager:
             Dictionary containing browser state data.
 
         Raises:
-            BrowserNotOpenError: If browser context is not initialized.
+            BrowserError: If browser context is not initialized or state extraction fails.
         """
         if not self.context:
-            raise BrowserNotOpenError("Browser not initialized")
+            raise BrowserError(
+                "Browser not initialized",
+                operation="get_state",
+                context={"not_initialized": True}
+            )
 
         return await self.context.storage_state()
 
@@ -592,9 +691,13 @@ class AsyncBrowserManager:
             Current page URL as string.
 
         Raises:
-            BrowserNotOpenError: If browser page is not initialized.
+            BrowserError: If browser page is not initialized.
         """
         if not self.page:
-            raise BrowserNotOpenError("Browser not initialized")
+            raise BrowserError(
+                "Browser not initialized",
+                operation="get_url",
+                context={"not_initialized": True}
+            )
 
         return self.page.url

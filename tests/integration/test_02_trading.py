@@ -12,13 +12,10 @@ import pytest
 
 from pyfidelity import (
     AuthenticationError,
-    ConflictingOrderError,
     FidelityAsyncClient,
-    InvalidOrderError,
     Order,
     OrderAction,
     OrderType,
-    PositionNotOwnedError,
     TradingError,
     ValidationError,
 )
@@ -139,14 +136,19 @@ async def test_place_order_market_sell(
             order_type=OrderType.MARKET,
             dry=dry_mode,
         )
-    except PositionNotOwnedError:
-        # In the case of dry mode, where the account didn't purchase the test stock in the prior buy test,
-        # this error raising would be correct, thus this test passes.
-        if dry_mode:
+    except TradingError as e:
+        # Check for specific trading errors via context
+        if e.context.get("position_not_owned"):
+            # In the case of dry mode, where the account didn't purchase the test stock in the prior buy test,
+            # this error raising would be correct, thus this test passes.
+            if dry_mode:
+                return
+            raise
+        elif e.context.get("conflicting_order"):
             return
-        raise
-    except ConflictingOrderError:
-        return
+        else:
+            # Re-raise other trading errors
+            raise
 
     # Validate order structure
     errors = validate_order_data(order)
@@ -226,14 +228,19 @@ async def test_place_order_limit_sell(
             limit_price=limit_price,
             dry=dry_mode,
         )
-    except PositionNotOwnedError:
-        # In the case of dry mode, where the account didn't purchase the test stock in the prior buy test,
-        # this error raising would be correct, thus this test passes.
-        if dry_mode:
+    except TradingError as e:
+        # Check for specific trading errors via context
+        if e.context.get("position_not_owned"):
+            # In the case of dry mode, where the account didn't purchase the test stock in the prior buy test,
+            # this error raising would be correct, thus this test passes.
+            if dry_mode:
+                return
+            raise
+        elif e.context.get("conflicting_order"):
             return
-        raise
-    except ConflictingOrderError:
-        return
+        else:
+            # Re-raise other trading errors
+            raise
 
     # Validate order structure
     errors = validate_order_data(order)
@@ -425,8 +432,8 @@ async def test_limit_order_requires_price(
     """Test that limit orders require a limit price. (Dry mode only)"""
     # This test only runs in dry mode for safety
 
-    # Test limit order without price should raise error
-    with pytest.raises((InvalidOrderError)):
+    # Test limit order without price should raise error (now caught as TradingError)
+    with pytest.raises(TradingError) as exc_info:
         await client.place_order(
             account_number=test_account_number,
             symbol=test_ticker,
@@ -436,6 +443,9 @@ async def test_limit_order_requires_price(
             # limit_price=None,  # Missing limit price
             dry=True,
         )
+    
+    # Verify it's specifically an invalid order error
+    assert exc_info.value.context.get("invalid_order"), "Should be an invalid order error"
 
     # Test limit order with price should work - use current price - small increment for buy
     limit_price = test_ticker_price - Decimal("0.01")

@@ -10,16 +10,11 @@ from typing import Optional
 
 from ..config import config
 from ..exceptions import (
-    AccountRestrictedError,
-    ConflictingOrderError,
-    InsufficientFundsError,
-    InvalidOrderError,
-    OrderExecutionError,
-    PositionNotOwnedError,
     TradingError,
     ValidationError,
 )
 from ..models.order import Order, OrderAction, OrderType
+from ..utils.exception_handlers import trading_operation
 from ..utils.logging import get_logger
 from ..utils.validators import (
     validate_account_number,
@@ -63,6 +58,7 @@ class AsyncTradingModule:
         """
         self.browser = browser_manager
 
+    @trading_operation("place_order")
     async def place_order(self, order: Order) -> Order:
         """
         Place a trading order with comprehensive validation and execution.
@@ -79,16 +75,9 @@ class AsyncTradingModule:
             Order object updated with execution details and timestamps.
 
         Raises:
+            TradingError: If trading operation fails (invalid order, insufficient funds, restricted account, execution failure, etc).
             ValidationError: If order parameters are invalid.
-            AccountRestrictedError: If account is restricted from trading.
-            InsufficientFundsError: If account has insufficient funds.
-            PositionNotOwnedError: If trying to sell unowned position.
-            ConflictingOrderError: If conflicting order exists.
-            InvalidOrderError: If order configuration is invalid.
-            OrderExecutionError: If order execution fails.
-            TradingError: For other trading-related errors.
             BrowserError: If browser operations fail.
-            playwright.async_api.TimeoutError: If browser operations time out.
         """
         # Validate the order request
         self._validate_order_request(order)
@@ -111,7 +100,9 @@ class AsyncTradingModule:
         if last_price < Decimal("1.00") and order.order_type != OrderType.LIMIT:
             if not order.push_penny:
                 raise TradingError(
-                    "Order type cannot be MARKET for penny stocks. Set push_penny to True to automatically convert to LIMIT order."
+                    "Order type cannot be MARKET for penny stocks. Set push_penny to True to automatically convert to LIMIT order.",
+                    operation="place_order",
+                    context={"symbol": order.symbol, "last_price": str(last_price)}
                 )
             order.order_type = OrderType.LIMIT
 
@@ -177,8 +168,8 @@ class AsyncTradingModule:
             order: Order object to validate.
 
         Raises:
-            ValidationError: If any order parameter is invalid.
-            InvalidOrderError: If order configuration is inconsistent.
+            TradingError: If order configuration is invalid (e.g., limit order without price).
+            ValidationError: If any order parameter is invalid (symbol format, quantity, etc).
         """
 
         # Validate not already executed
@@ -207,8 +198,10 @@ class AsyncTradingModule:
         # Check limit price provided if type is limit order
         if order.order_type == OrderType.LIMIT:
             if order.limit_price is None or order.limit_price == 0:
-                raise InvalidOrderError(
-                    "Invalid order: limit_price must be set for limit orders"
+                raise TradingError(
+                    "Invalid order: limit_price must be set for limit orders",
+                    operation="validate_order_request",
+                    context={"invalid_order": True, "reason": "missing_limit_price"}
                 )
             order.limit_price = validate_price(order.limit_price)
 
@@ -227,7 +220,7 @@ class AsyncTradingModule:
 
         # Check account option appears
         account_option = config.get_account_option_selector(account_number)
-        if not self.browser.is_visible(account_option):
+        if not await self.browser.is_visible(account_option):
             await self.browser.reload_page()
             await self.browser.click(config.SELECTORS["account_dropdown"])
 
@@ -249,8 +242,7 @@ class AsyncTradingModule:
 
         Raises:
             TradingError: If symbol is not found or quote cannot be retrieved.
-            playwright.async_api.TimeoutError: If browser operations time out.
-            ValueError: If price conversion to Decimal fails.
+            BrowserError: If browser operations fail or timeout.
         """
         # Enter symbol
         await self.browser.click(config.SELECTORS["symbol_input"])
@@ -330,7 +322,7 @@ class AsyncTradingModule:
             price: Limit price for limit orders, None for market orders.
 
         Raises:
-            InvalidOrderError: If order type is unknown or price is invalid.
+            TradingError: If order type is unknown or configuration is invalid.
         """
         if order_type == OrderType.LIMIT and price is not None:
             # Set limit order
@@ -356,7 +348,11 @@ class AsyncTradingModule:
 
         else:
             # Unknown order type
-            raise InvalidOrderError(f"Unknown order type: {order_type}")
+            raise TradingError(
+                f"Unknown order type: {order_type}",
+                operation="set_order_type_and_price",
+                context={"invalid_order": True, "order_type": str(order_type)}
+            )
 
     async def _preview_order(self) -> None:
         """
@@ -379,32 +375,36 @@ class AsyncTradingModule:
             order: Original order object to validate against preview.
 
         Raises:
-            AccountRestrictedError: If account is restricted from trading.
-            InsufficientFundsError: If account has insufficient funds.
-            PositionNotOwnedError: If trying to sell unowned position.
-            ConflictingOrderError: If conflicting order exists.
-            OrderExecutionError: If preview validation fails.
+            TradingError: If account is restricted, has insufficient funds, preview validation fails, etc.
         """
 
         # Check for restricted account
         if await self.browser.is_visible(config.SELECTORS["account_restricted_error"]):
-            raise AccountRestrictedError(
-                f"Order preview validation failed: account {order.account_number} is restricted"
+            raise TradingError(
+                f"Order preview validation failed: account {order.account_number} is restricted",
+                operation="validate_order_preview",
+                context={"account_restricted": True, "account_number": order.account_number}
             )
 
         if await self.browser.is_visible(config.SELECTORS["insufficient_funds_error"]):
-            raise InsufficientFundsError(
-                f"Order preview validation failed: account {order.account_number} has insufficient funds"
+            raise TradingError(
+                f"Order preview validation failed: account {order.account_number} has insufficient funds",
+                operation="validate_order_preview",
+                context={"insufficient_funds": True, "account_number": order.account_number}
             )
 
         if await self.browser.is_visible(config.SELECTORS["position_not_owned_error"]):
-            raise PositionNotOwnedError(
-                f"Order preview validation failed: account {order.account_number} does not own position"
+            raise TradingError(
+                f"Order preview validation failed: account {order.account_number} does not own position",
+                operation="validate_order_preview",
+                context={"position_not_owned": True, "account_number": order.account_number, "symbol": order.symbol}
             )
 
         if await self.browser.is_visible(config.SELECTORS["conflicting_order_error"]):
-            raise ConflictingOrderError(
-                f"Order preview validation failed: account {order.account_number} has a conflicting order"
+            raise TradingError(
+                f"Order preview validation failed: account {order.account_number} has a conflicting order",
+                operation="validate_order_preview",
+                context={"conflicting_order": True, "account_number": order.account_number}
             )
 
         # Check for place order button (indicates successful preview)
@@ -415,8 +415,10 @@ class AsyncTradingModule:
         except Exception:
             # Check for error messages
             await self._check_for_order_errors()
-            raise OrderExecutionError(
-                "Order preview failed - no place order button found"
+            raise TradingError(
+                "Order preview failed - no place order button found",
+                operation="validate_order_preview",
+                context={"order_execution_error": True}
             )
 
         # Validate preview content TODO make this more rigid
@@ -427,7 +429,11 @@ class AsyncTradingModule:
             and order.symbol.upper() in preview_text
             and order.action.value.title() in preview_text
         ):
-            raise OrderExecutionError("Order preview does not match request")
+            raise TradingError(
+                "Order preview does not match request",
+                operation="validate_order_preview",
+                context={"order_execution_error": True, "account_number": order.account_number, "symbol": order.symbol}
+            )
 
     async def _check_for_order_errors(self) -> None:
         """
@@ -437,13 +443,17 @@ class AsyncTradingModule:
         to provide specific error information.
 
         Raises:
-            InvalidOrderError: If order error dialog is found with error details.
+            TradingError: If order error dialog is found with error details.
         """
         # Check for error dialog
         if await self.browser.is_visible(config.SELECTORS["error_dialog"]):
             error_text = await self.browser.get_text(config.SELECTORS["error_message"])
 
-            raise InvalidOrderError(f"Order error: {error_text}")
+            raise TradingError(
+                f"Order error: {error_text}",
+                operation="check_for_order_errors",
+                context={"invalid_order": True, "error_text": error_text}
+            )
 
     async def _execute_order(self, order: Order) -> None:
         """
@@ -456,7 +466,7 @@ class AsyncTradingModule:
             order: Order object to update with execution details.
 
         Raises:
-            OrderExecutionError: If order execution fails or times out.
+            BrowserError: If browser operations fail.
         """
         # Click place order button
         await self.browser.click(config.SELECTORS["place_order_button"])
@@ -471,6 +481,7 @@ class AsyncTradingModule:
         order.executed = True
         order.executed_at = datetime.now(timezone.utc)
 
+    @trading_operation("get_current_price")
     async def get_current_price(self, symbol: str, account_number: str) -> Decimal:
         """
         Get current stock price for given symbol.
@@ -489,8 +500,6 @@ class AsyncTradingModule:
             ValidationError: If symbol or account number is invalid.
             TradingError: If unable to get quote for symbol.
             BrowserError: If browser operations fail.
-            playwright.async_api.TimeoutError: If browser operations time out.
-            ValueError: If price conversion to Decimal fails.
         """
         # Validate account and symbol
         account_number = validate_account_number(account_number)

@@ -9,14 +9,11 @@ import pyotp
 import pytest
 
 from pyfidelity import (
-    AppNotificationRequiredError,
+    AppNotificationRequired,
     AuthenticationError,
     FidelityAsyncClient,
-    LoginRateLimitError,
-    SessionStateError,
-    SessionValidationError,
-    SMSCodeRequiredError,
-    TOTPCodeRequiredError,
+    SMSCodeRequired,
+    TOTPCodeRequired,
 )
 
 from .conftest import SESSION_PATH, client
@@ -53,8 +50,12 @@ async def test_establish_async_authentication_session(request):
         ) as client:
             if await client.load_session():
                 return
-    except (SessionValidationError, SessionStateError):
-        pass
+    except AuthenticationError as e:
+        # Session validation or state errors are now part of AuthenticationError
+        if e.context.get("session_validation_error") or e.context.get("session_state_error"):
+            pass  # Expected - proceed to login
+        else:
+            raise  # Unexpected auth error
 
     # Get credentials
     credentials = get_credentials()
@@ -69,27 +70,27 @@ async def test_establish_async_authentication_session(request):
             success = await client.login(
                 credentials.username, credentials.password, save_session=True
             )
-        except AppNotificationRequiredError:
+        except AppNotificationRequired:
             input("Please accept the app notification and press Enter to continue...")
             try:
                 success = await client.confirm_2fa(save_session=True)
                 if not success:
                     raise AuthenticationError("Async login with Notif 2FA failed")
-            except SMSCodeRequiredError:
+            except SMSCodeRequired:
                 code = input("Enter SMS code: ").strip()
                 success = await client.submit_2fa(
                     code, save_device=True, save_session=True
                 )
                 if not success:
                     raise AuthenticationError("Async login with Notif & SMS 2FA failed")
-        except SMSCodeRequiredError:
+        except SMSCodeRequired:
             sms_code = input("Enter SMS code: ").strip()
             success = await client.submit_2fa(
                 sms_code, save_device=True, save_session=True
             )
             if not success:
                 raise AuthenticationError("Async login with SMS 2FA failed")
-        except TOTPCodeRequiredError:
+        except TOTPCodeRequired:
             # Generate TOTP code from credentials secret. If not available, raise error
             if not credentials.totp_secret:
                 raise AuthenticationError("TOTP secret not available for TOTP 2FA")
@@ -100,8 +101,12 @@ async def test_establish_async_authentication_session(request):
             )
             if not success:
                 raise AuthenticationError("Async login with TOTP 2FA failed")
-        except LoginRateLimitError:
-            pytest.exit("Authentication ratelimited - stopping all tests")
+        except AuthenticationError as e:
+            # Check if it's a rate limit error
+            if e.context.get("rate_limited"):
+                pytest.exit("Authentication ratelimited - stopping all tests")
+            else:
+                raise  # Re-raise other authentication errors
 
 
 @pytest.mark.integration

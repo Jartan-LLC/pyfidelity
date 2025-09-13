@@ -12,17 +12,14 @@ import pyotp
 
 from ..config import config
 from ..exceptions import (
-    AppNotificationRequiredError,
+    AppNotificationRequired,
     AuthenticationError,
-    InvalidCredentialsError,
-    LoginRateLimitError,
-    SessionStateError,
-    SessionValidationError,
-    SMSCodeRequiredError,
-    TOTPCodeRequiredError,
-    TwoFactorAuthError,
+    SMSCodeRequired,
+    TOTPCodeRequired,
+    TwoFactorRequired,
 )
 from ..models.session import SessionData
+from ..utils.exception_handlers import auth_operation
 from ..utils.logging import get_logger
 from ..utils.validators import validate_non_empty_string
 from .browser import AsyncBrowserManager
@@ -141,6 +138,7 @@ class AsyncAuthModule:
         password = validate_non_empty_string(password, "Password")
         return username, password
 
+    @auth_operation("login")
     async def login(
         self,
         username: str,
@@ -163,17 +161,14 @@ class AsyncAuthModule:
             True if login successful and session established.
 
         Raises:
-            InvalidCredentialsError: If username or password is incorrect.
-            LoginRateLimitError: If login attempts are rate limited.
-            AppNotificationRequiredError: If app notification approval is required.
-            TOTPCodeRequiredError: If TOTP code input is required.
-            AuthenticationError: For other authentication failures.
-            TwoFactorAuthError: For 2FA-related errors.
-            BrowserError: If browser operations fail.
+            AuthenticationError: If username/password is incorrect, rate limited, or authentication fails.
+            AppNotificationRequired: If app notification approval is required for 2FA.
+            TOTPCodeRequired: If TOTP code input is required for 2FA.
+            SMSCodeRequired: If SMS code is required for 2FA.
+            TwoFactorRequired: For other 2FA-related errors.
             ValidationError: If username or password validation fails.
-            playwright.async_api.TimeoutError: If browser operations time out.
+            BrowserError: If browser operations fail.
         """
-
         try:
             username, password = self._validate_login_params(username, password)
 
@@ -200,12 +195,18 @@ class AsyncAuthModule:
             if await self.browser.select(
                 config.SELECTORS["invalid_credentials"]
             ):  # TODO check works
-                raise InvalidCredentialsError("Invalid username or password")
+                raise AuthenticationError(
+                    "Invalid username or password",
+                    operation="login",
+                    context={"invalid_credentials": True}
+                )
 
             # Check we're not ratelimited by checking for header text: "Sorry, we can't complete this action right now."
             if await self.browser.select(config.SELECTORS["rate_limit_error"]):
-                raise LoginRateLimitError(
-                    "Login rate limit exceeded. Please try again later."
+                raise AuthenticationError(
+                    "Login rate limit exceeded. Please try again later.",
+                    operation="login",
+                    context={"rate_limited": True}
                 )
 
             # Set session data with username
@@ -218,12 +219,8 @@ class AsyncAuthModule:
             # Check if login was successful using session validation
             return await self.validate_session()
 
-        except AppNotificationRequiredError:
-            raise
-        except TOTPCodeRequiredError:
-            raise
-        except AuthenticationError:
-            await self.browser.close()
+        except (AppNotificationRequired, TOTPCodeRequired, TwoFactorRequired):
+            # 2FA exceptions should bubble up
             raise
         except Exception as e:
             await self.browser.close()
@@ -243,56 +240,49 @@ class AsyncAuthModule:
             True if 2FA is not required (already authenticated).
 
         Raises:
-            AppNotificationRequiredError: If app notification approval is required.
-            TOTPCodeRequiredError: If TOTP code input is required.
-            TwoFactorAuthError: For other 2FA-related errors or unknown states.
-            playwright.async_api.TimeoutError: If browser operations time out.
-            playwright.async_api.Error: If browser interactions fail.
+            AppNotificationRequired: If app notification approval is required for 2FA.
+            TOTPCodeRequired: If TOTP code input is required for 2FA.
+            TwoFactorRequired: For other 2FA-related errors or unknown 2FA states.
         """
+        # Check if we even need 2fa by checking if we're already on the portfolio page
+        current_url = self.browser.url
+        if "portfolio/summary" in current_url and "login" not in current_url:
+            return True
 
-        try:
+        # Wait for 2FA widget to load
+        await self.browser.wait_for_selector("#dom-widget div", timeout=5000)
 
-            # Check if we even need 2fa by checking if we're already on the portfolio page
-            current_url = self.browser.url
-            if "portfolio/summary" in current_url and "login" not in current_url:
-                return True
+        # If save_device is requested, check the checkbox if available
+        if save_device:
+            await self._save_device()
 
-            # Wait for 2FA widget to load
-            await self.browser.wait_for_selector("#dom-widget div", timeout=5000)
-
-            # If save_device is requested, check the checkbox if available
-            if save_device:
-                await self._save_device()
-
-            # If TOTP is required, raise error
-            if await self.browser.is_visible(
-                config.SELECTORS["totp_code_input"]
-            ) and await self.browser.is_visible(config.SELECTORS["totp_code_prompt"]):
-                raise TOTPCodeRequiredError(
-                    "TOTP code required. Please call submit_2fa() with the code."
-                )
-
-            # If push notification is required, handle that flow
-            if await self.browser.is_visible(
-                config.SELECTORS["send_notification_button"]
-            ):
-                await self.browser.click(config.SELECTORS["send_notification_button"])
-                raise AppNotificationRequiredError(
-                    "App notification sent. Please approve it on your device and then call confirm_2fa()."
-                )
-
-            # This should never get reached. Raise error.
-            raise TwoFactorAuthError(
-                f"Unknown 2FA screen encountered: {self.browser.url}"
+        # If TOTP is required, raise error
+        if await self.browser.is_visible(
+            config.SELECTORS["totp_code_input"]
+        ) and await self.browser.is_visible(config.SELECTORS["totp_code_prompt"]):
+            raise TOTPCodeRequired(
+                "TOTP code required. Please call submit_2fa() with the code.",
+                operation="handle_2fa"
             )
 
-        except TOTPCodeRequiredError:
-            raise
-        except AppNotificationRequiredError:
-            raise
-        except Exception as e:
-            raise TwoFactorAuthError(f"2FA handling failed: {e}") from e
+        # If push notification is required, handle that flow
+        if await self.browser.is_visible(
+            config.SELECTORS["send_notification_button"]
+        ):
+            await self.browser.click(config.SELECTORS["send_notification_button"])
+            raise AppNotificationRequired(
+                "App notification sent. Please approve it on your device and then call confirm_2fa().",
+                operation="handle_2fa"
+            )
 
+        # This should never get reached. Raise error.
+        raise TwoFactorRequired(
+            f"Unknown 2FA screen encountered: {self.browser.url}",
+            operation="handle_2fa",
+            context={"url": self.browser.url}
+        )
+
+    @auth_operation("confirm_2fa")
     async def confirm_2fa(self) -> bool:
         """
         Confirm login completion after app notification approval.
@@ -304,33 +294,28 @@ class AsyncAuthModule:
             True if login successful and session validated.
 
         Raises:
-            SMSCodeRequiredError: If SMS code is required as fallback.
-            TwoFactorAuthError: If confirmation fails or times out.
-            playwright.async_api.TimeoutError: If browser operations time out.
-            SessionValidationError: If session validation fails after confirmation.
+            SMSCodeRequired: If SMS code is required as fallback after app notification timeout.
+            TwoFactorRequired: If 2FA confirmation fails or times out.
+            AuthenticationError: If session validation fails after confirmation.
         """
-        try:
-            # Check that we aren't still on the waiting for approval screen or if we timed out
-            if await self.browser.select(
-                config.SELECTORS["notification_sent_header"]
-            ) or await self.browser.select(
-                config.SELECTORS["timeout_header"]
-            ):  # TODO check timeout selector works
-                await self.browser.click(config.SELECTORS["try_another_way_link"])
-                await self.browser.wait_for_loading()
-                await self.browser.click(config.SELECTORS["text_me_button"])
-                raise SMSCodeRequiredError(
-                    "SMS code required. Please call submit_2fa() with the received code."
-                )
+        # Check that we aren't still on the waiting for approval screen or if we timed out
+        if await self.browser.select(
+            config.SELECTORS["notification_sent_header"]
+        ) or await self.browser.select(
+            config.SELECTORS["timeout_header"]
+        ):  # TODO check timeout selector works
+            await self.browser.click(config.SELECTORS["try_another_way_link"])
+            await self.browser.wait_for_loading()
+            await self.browser.click(config.SELECTORS["text_me_button"])
+            raise SMSCodeRequired(
+                "SMS code required. Please call submit_2fa() with the received code.",
+                operation="confirm_2fa"
+            )
 
-            # Validate session
-            return await self.validate_session()
+        # Validate session
+        return await self.validate_session()
 
-        except SMSCodeRequiredError:
-            raise
-        except Exception as e:
-            raise TwoFactorAuthError(f"2FA confirmation failed: {e}") from e
-
+    @auth_operation("submit_2fa")
     async def submit_2fa(self, code: str, save_device: bool = True) -> bool:
         """
         Complete login with 2FA verification code.
@@ -346,23 +331,19 @@ class AsyncAuthModule:
             True if login successful and session validated.
 
         Raises:
+            TwoFactorRequired: If code is incorrect or 2FA submission fails.
+            AuthenticationError: If session validation fails after code submission.
             ValidationError: If code format is invalid.
-            TwoFactorAuthError: If code is incorrect or submission fails.
-            playwright.async_api.TimeoutError: If browser operations time out.
-            SessionValidationError: If session validation fails after code submission.
         """
-        try:
-            code = validate_non_empty_string(code, "SMS code")
+        code = validate_non_empty_string(code, "SMS code")
 
-            # If save_device is requested, check the checkbox if available
-            if save_device:
-                await self._save_device()
+        # If save_device is requested, check the checkbox if available
+        if save_device:
+            await self._save_device()
 
-            await self._submit_2fa_code(code)
+        await self._submit_2fa_code(code)
 
-            return await self.validate_session()
-        except Exception as e:
-            raise TwoFactorAuthError(f"2FA submission failed: {e}") from e
+        return await self.validate_session()
 
     async def _submit_2fa_code(self, code: str) -> None:
         """
@@ -404,6 +385,7 @@ class AsyncAuthModule:
             # if not checkbox_checked:
             #     logger.warning("Failed to check 'Don't ask me again' checkbox")
 
+    @auth_operation("logout")
     async def logout(self) -> None:
         """
         Logout and cleanup authentication state.
@@ -418,6 +400,7 @@ class AsyncAuthModule:
         # For now, just clear the authentication state and browser
         # TODO
 
+    @auth_operation("get_session_data")
     async def get_current_session_data(self) -> SessionData:
         """
         Extract current authentication state for session persistence.
@@ -429,10 +412,14 @@ class AsyncAuthModule:
             SessionData object containing current session state and browser data.
 
         Raises:
-            SessionStateError: If not currently authenticated or session invalid.
+            AuthenticationError: If not currently authenticated or session state is invalid.
         """
         if not self.is_authenticated:
-            raise SessionStateError("Cannot create session data: not authenticated")
+            raise AuthenticationError(
+                "Cannot create session data: not authenticated",
+                operation="get_session_data",
+                context={"session_state_error": True}
+            )
 
         # Get browser state from browser manager
         browser_state = await self.browser.get_state()
@@ -442,6 +429,7 @@ class AsyncAuthModule:
 
         return self._session_data
 
+    @auth_operation("validate_session")
     async def validate_session(self) -> bool:
         """
         Validate current session by checking authentication indicators.
@@ -454,18 +442,19 @@ class AsyncAuthModule:
             True if session is valid and authenticated.
 
         Raises:
-            SessionValidationError: If session is invalid, expired, or missing required cookies.
+            AuthenticationError: If session is invalid, expired, missing required cookies, or validation fails.
         """
         try:
-
             # Navigate to the summary page FIRST to prompt any cookie refreshes
             await self.browser.goto(config.SUMMARY_URL)
             await self.browser.wait_for_loading()
 
             # Check that we aren't on the login page
             if "login" in self.browser.url:
-                raise SessionValidationError(
-                    "Session is not valid: redirected to login"
+                raise AuthenticationError(
+                    "Session is not valid: redirected to login",
+                    operation="validate_session",
+                    context={"session_validation_error": True, "reason": "redirected_to_login"}
                 )
 
             # Get all cookies
@@ -475,8 +464,10 @@ class AsyncAuthModule:
             connect_sid = next((c for c in cookies if c["name"] == "connect.sid"), None)
 
             if not connect_sid or not connect_sid.get("value", "").startswith("s%3A"):
-                raise SessionValidationError(
-                    "Session is not valid: missing or invalid connect.sid cookie"
+                raise AuthenticationError(
+                    "Session is not valid: missing or invalid connect.sid cookie",
+                    operation="validate_session",
+                    context={"session_validation_error": True, "reason": "invalid_cookie"}
                 )
 
             # Extract expiration from cookie if available
@@ -496,7 +487,11 @@ class AsyncAuthModule:
                 # Check if cookie is expired (compare UTC to UTC)
                 now_utc = datetime.now(timezone.utc)
                 if now_utc >= expires_dt:
-                    raise SessionValidationError("Session is not valid: expired")
+                    raise AuthenticationError(
+                        "Session is not valid: expired",
+                        operation="validate_session",
+                        context={"session_validation_error": True, "reason": "expired"}
+                    )
             else:
                 # If no expiration, set it as None
                 self._session_data.expires_at = None
@@ -506,10 +501,13 @@ class AsyncAuthModule:
             self._session_data.last_validated_at = datetime.now(timezone.utc)
 
             return True
-        except SessionValidationError:
-            self._clear_authentication()
+        except AuthenticationError as e:
+            # Only clear auth if it's a session validation error
+            if e.context.get("session_validation_error"):
+                self._clear_authentication()
             raise
 
+    @auth_operation("restore_session")
     async def restore_from_session(self, session_data: SessionData) -> bool:
         """
         Restore and validate authentication state from saved session data.
@@ -524,7 +522,7 @@ class AsyncAuthModule:
             True if session restoration and validation successful.
 
         Raises:
-            SessionValidationError: If restored session is invalid or expired.
+            AuthenticationError: If restored session is invalid, expired, or validation fails.
             BrowserError: If browser startup with restored state fails.
         """
         try:
@@ -536,6 +534,6 @@ class AsyncAuthModule:
 
             # Validate the restored session
             return await self.validate_session()
-        except Exception:
+        except Exception as e:
             await self.browser.close()
             raise

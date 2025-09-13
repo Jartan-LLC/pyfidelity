@@ -16,6 +16,7 @@ from ..config import config
 from ..exceptions import AccountError
 from ..models.account import Account, AccountType
 from ..models.position import Position, PositionType
+from ..utils.exception_handlers import account_operation
 from ..utils.logging import get_logger
 from .browser import AsyncBrowserManager
 
@@ -173,6 +174,7 @@ class AsyncAccountModule:
         except Exception:
             return Decimal("0")
 
+    @account_operation("download_positions_csv")
     async def download_positions_csv(self) -> str:
         """
         Download positions CSV data from Fidelity and return content.
@@ -184,11 +186,8 @@ class AsyncAccountModule:
             CSV content as string containing all position data.
 
         Raises:
-            AccountError: If download fails or CSV is inaccessible.
+            AccountError: If download fails, CSV is inaccessible, or file operations fail.
             BrowserError: If browser operations fail.
-            playwright.async_api.TimeoutError: If browser operations time out.
-            OSError: If file system operations fail.
-            IOError: If file read/write operations fail.
         """
 
         # Navigate to summary page
@@ -246,10 +245,7 @@ class AsyncAccountModule:
             Dictionary mapping account numbers to lists of Position objects.
 
         Raises:
-            AccountError: If CSV format is invalid or required fields are missing.
-            csv.Error: If CSV parsing fails.
-            ValueError: If data conversion fails.
-            KeyError: If required CSV fields are missing.
+            AccountError: If CSV format is invalid, required fields are missing, or parsing fails.
         """
 
         account_positions = {}
@@ -285,7 +281,10 @@ class AsyncAccountModule:
 
         # Check if fieldnames exist
         if not csv_reader.fieldnames:
-            raise AccountError("CSV has no fieldnames")
+            raise AccountError(
+                "CSV has no fieldnames",
+                operation="parse_positions_csv"
+            )
 
         # Check for missing fields
         missing_fields = [
@@ -293,7 +292,9 @@ class AsyncAccountModule:
         ]
         if missing_fields:
             raise AccountError(
-                f"CSV missing required fields: {', '.join(missing_fields)}"
+                f"CSV missing required fields: {', '.join(missing_fields)}",
+                operation="parse_positions_csv",
+                context={"missing_fields": missing_fields}
             )
 
         # Gather row data
@@ -390,6 +391,7 @@ class AsyncAccountModule:
 
         return account_positions
 
+    @account_operation("get_positions")
     async def get_positions(self) -> Dict[str, List[Position]]:
         """
         Get positions/holdings for all unmanaged accounts.
@@ -403,8 +405,8 @@ class AsyncAccountModule:
             containing complete position data for each account.
 
         Raises:
-            AuthenticationError: If not authenticated.
-            AccountError: If position data cannot be retrieved or parsed.
+            AccountError: If position data cannot be retrieved, downloaded, or parsed.
+            BrowserError: If browser operations fail during download.
         """
 
         # Download positions CSV
@@ -413,6 +415,7 @@ class AsyncAccountModule:
         # Parse positions from CSV data
         return self._parse_positions_csv(positions_data)
 
+    @account_operation("get_simple_accounts")
     async def get_simple_accounts(self) -> List[Account]:
         """
         Get list of all accounts with basic information only.
@@ -425,11 +428,8 @@ class AsyncAccountModule:
             List of Account objects with basic account information and balances.
 
         Raises:
-            AuthenticationError: If not authenticated.
-            AccountError: If account data cannot be retrieved.
+            AccountError: If account data cannot be retrieved or parsed.
             BrowserError: If browser operations fail.
-            playwright.async_api.TimeoutError: If browser operations time out.
-            ValueError: If decimal conversion fails for account balances.
         """
 
         # Navigate to summary page
@@ -499,6 +499,7 @@ class AsyncAccountModule:
         # Return accounts
         return accounts
 
+    @account_operation("get_accounts")
     async def get_accounts(self) -> List[Account]:
         """
         Get comprehensive list of all accounts with complete position data.
@@ -511,8 +512,8 @@ class AsyncAccountModule:
             List of Account objects with complete account and position information.
 
         Raises:
-            AuthenticationError: If not authenticated.
-            AccountError: If account or position data cannot be retrieved.
+            AccountError: If account or position data cannot be retrieved or parsed.
+            BrowserError: If browser operations fail.
         """
 
         # Use get_simple_accounts to get initial account objects
