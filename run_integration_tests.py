@@ -81,7 +81,7 @@ def build_pytest_args(args):
     cmd = [sys.executable, "-m", "pytest"] + test_files + [
         "-v",
         "--capture=no",
-        "--junitxml=pytest-results.xml"
+        "--junitxml=pytest-results.xml",
         f"--auth-method={args.auth_method}"
     ]
     
@@ -256,7 +256,7 @@ Examples:
     if success:
         print("🎉 All async integration tests completed successfully!")
         print("\n💡 Tips:")
-        print("   - Shared session is saved and will be reused for future test runs")
+        print("   - Session is saved and will be reused for future test runs")
         print("   - Use --clear-session to force re-authentication")
         print("   - Use --verbose for detailed error information")
         print("   - Use --auth-method to test specific authentication methods")
