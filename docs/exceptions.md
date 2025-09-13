@@ -1,0 +1,363 @@
+# Exception Handling Guide
+
+This guide explains how to handle exceptions when using the Pyfidelity library.
+
+## Exception Hierarchy
+
+All Pyfidelity exceptions inherit from `FidelityAPIError`, making it easy to catch all library exceptions:
+
+```python
+from pyfidelity import FidelityAsyncClient, FidelityAPIError
+
+try:
+    async with FidelityAsyncClient() as client:
+        await client.login("username", "password")
+except FidelityAPIError as e:
+    print(f"Error: {e}")
+    print(f"Operation: {e.operation}")
+    print(f"Context: {e.context}")
+```
+
+## Main Exception Categories
+
+### Authentication Exceptions
+
+```python
+from pyfidelity import (
+    AuthenticationError,
+    TwoFactorRequired,
+    SMSCodeRequired,
+    TOTPCodeRequired,
+    AppNotificationRequired
+)
+
+try:
+    await client.login("username", "password")
+except SMSCodeRequired:
+    # SMS verification needed
+    code = input("Enter SMS code: ")
+    await client.submit_2fa(code)
+except TOTPCodeRequired:
+    # TOTP app code needed
+    code = input("Enter TOTP code: ")
+    await client.submit_2fa(code)
+except AppNotificationRequired:
+    # App notification sent
+    print("Please approve the notification on your device")
+    await asyncio.sleep(10)
+    await client.confirm_2fa()
+except AuthenticationError as e:
+    # Other auth errors (wrong password, rate limit, etc.)
+    if e.context.get("rate_limited"):
+        print("Too many login attempts. Please wait.")
+    elif e.context.get("invalid_credentials"):
+        print("Invalid username or password")
+```
+
+### Trading Exceptions
+
+```python
+from pyfidelity import TradingError
+
+try:
+    order = await client.place_order(
+        account_number="123456",
+        symbol="AAPL",
+        quantity=10,
+        action="buy",
+        order_type="market"
+    )
+except TradingError as e:
+    # Check specific error conditions via context
+    if e.context.get("insufficient_funds"):
+        print("Not enough money in account")
+    elif e.context.get("position_not_owned"):
+        print("Cannot sell - you don't own this stock")
+    elif e.context.get("account_restricted"):
+        print("Account is restricted from trading")
+    elif e.context.get("invalid_order"):
+        print(f"Order validation failed: {e.context.get('reason')}")
+    else:
+        print(f"Trading error: {e}")
+```
+
+### Account Exceptions
+
+```python
+from pyfidelity import AccountError
+
+try:
+    accounts = await client.get_accounts()
+except AccountError as e:
+    print(f"Failed to retrieve accounts: {e}")
+    # Context provides additional details
+    if e.context.get("csv_parsing_error"):
+        print("Failed to parse account data")
+```
+
+### Browser Exceptions
+
+```python
+from pyfidelity import BrowserError
+
+try:
+    await client.login("username", "password")
+except BrowserError as e:
+    # Browser automation failures
+    print(f"Browser error: {e}")
+    if e.context.get("timeout"):
+        print("Page load timeout - Fidelity might be slow")
+    elif e.context.get("not_initialized"):
+        print("Browser not started properly")
+```
+
+### Validation Exceptions
+
+```python
+from pyfidelity import ValidationError
+
+try:
+    order = await client.place_order(
+        account_number="invalid",
+        symbol="",  # Empty symbol
+        quantity=-10,  # Negative quantity
+        action="buy",
+        order_type="market"
+    )
+except ValidationError as e:
+    print(f"Invalid input: {e}")
+    print(f"Field: {e.context.get('field')}")
+    print(f"Requirement: {e.context.get('requirement')}")
+```
+
+## Exception Context
+
+All exceptions include a `context` dictionary with additional information:
+
+```python
+try:
+    await client.place_order(...)
+except TradingError as e:
+    # Access exception details
+    print(f"Message: {e.message}")
+    print(f"Operation: {e.operation}")
+    print(f"Timestamp: {e.timestamp}")
+    
+    # Context provides specific error details
+    context = e.context
+    print(f"Account: {context.get('account_number')}")
+    print(f"Symbol: {context.get('symbol')}")
+    print(f"Insufficient funds: {context.get('insufficient_funds')}")
+```
+
+## Exception Chaining
+
+Pyfidelity preserves the original exception chain for debugging:
+
+```python
+try:
+    await client.login("username", "password")
+except FidelityAPIError as e:
+    # Get the original exception if wrapped
+    original = e.original_exception
+    if original:
+        print(f"Caused by: {original}")
+    
+    # Get full exception chain
+    chain = e.get_exception_chain()
+    for exc in chain:
+        print(f"- {type(exc).__name__}: {exc}")
+```
+
+## Best Practices
+
+### 1. Catch Specific Exceptions When Possible
+
+```python
+# Good - handles specific 2FA scenarios
+try:
+    await client.login(username, password)
+except SMSCodeRequired:
+    code = get_sms_code()
+    await client.submit_2fa(code)
+except TOTPCodeRequired:
+    code = get_totp_code()
+    await client.submit_2fa(code)
+except AuthenticationError as e:
+    handle_auth_error(e)
+
+# Less ideal - loses specificity
+try:
+    await client.login(username, password)
+except FidelityAPIError as e:
+    handle_any_error(e)
+```
+
+### 2. Use Context for Error Recovery
+
+```python
+async def place_order_with_retry(client, order_params, max_retries=3):
+    for attempt in range(max_retries):
+        try:
+            return await client.place_order(**order_params)
+        except TradingError as e:
+            if e.context.get("insufficient_funds"):
+                # Can't retry this
+                raise
+            elif e.context.get("timeout"):
+                # Retry on timeout
+                if attempt < max_retries - 1:
+                    await asyncio.sleep(2 ** attempt)
+                    continue
+            raise
+```
+
+### 3. Log Full Exception Details
+
+```python
+import logging
+
+try:
+    await client.place_order(...)
+except TradingError as e:
+    # Log with full context for debugging
+    logging.error(
+        f"Trading failed: {e}",
+        extra={
+            "operation": e.operation,
+            "context": e.context,
+            "timestamp": e.timestamp.isoformat()
+        },
+        exc_info=True  # Include full traceback
+    )
+```
+
+### 4. Handle 2FA Flow Gracefully
+
+```python
+async def login_with_2fa(client, username, password):
+    """Login with automatic 2FA handling."""
+    try:
+        await client.login(username, password)
+        return True
+    except AppNotificationRequired:
+        print("Please approve the notification on your device...")
+        await asyncio.sleep(10)
+        
+        try:
+            await client.confirm_2fa()
+            return True
+        except SMSCodeRequired:
+            # Fallback to SMS if app notification times out
+            code = input("Enter SMS code: ")
+            await client.submit_2fa(code)
+            return True
+    except (SMSCodeRequired, TOTPCodeRequired) as e:
+        code = input(f"Enter {e.context.get('2fa_type', '2FA')} code: ")
+        await client.submit_2fa(code)
+        return True
+    except AuthenticationError as e:
+        print(f"Login failed: {e}")
+        return False
+```
+
+## Common Error Scenarios
+
+### Rate Limiting
+
+```python
+try:
+    await client.login(username, password)
+except AuthenticationError as e:
+    if e.context.get("rate_limited"):
+        # Wait before retrying
+        wait_time = e.context.get("retry_after", 300)
+        print(f"Rate limited. Waiting {wait_time} seconds...")
+        await asyncio.sleep(wait_time)
+```
+
+### Session Expiration
+
+```python
+try:
+    accounts = await client.get_accounts()
+except AuthenticationError as e:
+    if e.context.get("session_validation_error"):
+        # Session expired, need to re-login
+        await client.login(username, password)
+        accounts = await client.get_accounts()
+```
+
+### Order Validation
+
+```python
+try:
+    order = await client.place_order(
+        account_number=account,
+        symbol=symbol,
+        quantity=qty,
+        action="buy",
+        order_type="limit",
+        limit_price=None  # Oops, forgot price
+    )
+except TradingError as e:
+    if e.context.get("invalid_order"):
+        reason = e.context.get("reason")
+        if reason == "missing_limit_price":
+            # Retry with price
+            order = await client.place_order(
+                account_number=account,
+                symbol=symbol,
+                quantity=qty,
+                action="buy",
+                order_type="limit",
+                limit_price=100.00
+            )
+```
+
+## Exception Reference
+
+| Exception | When Raised | Key Context Fields |
+|-----------|------------|-------------------|
+| **AuthenticationError** | Login failures, session issues | `invalid_credentials`, `rate_limited`, `session_validation_error` |
+| **TwoFactorRequired** | 2FA needed (base class) | `2fa_required`, `2fa_type` |
+| **SMSCodeRequired** | SMS verification needed | `2fa_type: "sms"` |
+| **TOTPCodeRequired** | TOTP app code needed | `2fa_type: "totp"` |
+| **AppNotificationRequired** | App approval needed | `2fa_type: "app_notification"` |
+| **TradingError** | Order/trading failures | `insufficient_funds`, `position_not_owned`, `account_restricted`, `invalid_order` |
+| **AccountError** | Account data retrieval issues | `account_number`, `not_found`, `access_denied` |
+| **BrowserError** | Browser automation failures | `url`, `selector`, `timeout`, `not_initialized` |
+| **ValidationError** | Input validation failures | `field`, `value`, `requirement` |
+| **NetworkError** | Network/connection issues | `status_code`, `url` |
+| **ConfigurationError** | Configuration problems | Various config-specific fields |
+
+## Debugging Tips
+
+1. **Enable debug logging** to see full exception details:
+   ```python
+   import logging
+   logging.basicConfig(level=logging.DEBUG)
+   ```
+
+2. **Access the full exception chain** for root cause analysis:
+   ```python
+   except FidelityAPIError as e:
+       for exc in e.get_exception_chain():
+           print(f"{type(exc).__name__}: {exc}")
+   ```
+
+3. **Check context for specific error conditions** rather than parsing messages:
+   ```python
+   # Good
+   if e.context.get("insufficient_funds"):
+       handle_insufficient_funds()
+   
+   # Avoid
+   if "insufficient funds" in str(e):
+       handle_insufficient_funds()
+   ```
+
+4. **Use exception timestamps** for correlating with logs:
+   ```python
+   except FidelityAPIError as e:
+       print(f"Error at {e.timestamp.isoformat()}: {e}")
