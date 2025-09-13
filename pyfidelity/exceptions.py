@@ -5,7 +5,7 @@ Provides structured error handling with specific exception types for different
 categories of errors that can occur during API operations.
 """
 
-from typing import Optional, Dict, Any
+from typing import Any, Dict, Optional
 
 
 class FidelityAPIError(Exception):

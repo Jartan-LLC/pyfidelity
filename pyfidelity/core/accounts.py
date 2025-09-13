@@ -12,12 +12,12 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional
 
-from .browser import AsyncBrowserManager
 from ..config import config
 from ..exceptions import AccountError
 from ..models.account import Account, AccountType
 from ..models.position import Position, PositionType
 from ..utils.logging import get_logger
+from .browser import AsyncBrowserManager
 
 logger = get_logger(__name__)
 

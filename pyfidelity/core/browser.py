@@ -5,13 +5,19 @@ Provides async browser automation functionality used across all modules.
 """
 
 import asyncio
-from typing import Optional, List, Any, Dict
-from playwright.async_api import async_playwright, Browser, BrowserContext, Page
+from typing import Any, Dict, List, Optional
+
+from playwright.async_api import (
+    Browser,
+    BrowserContext,
+    Locator,
+    Page,
+    async_playwright,
+)
 from playwright_stealth import Stealth
-from playwright.async_api import Locator
 
 from ..config import config
-from ..exceptions import BrowserError, BrowserAlreadyOpenError, BrowserNotOpenError
+from ..exceptions import BrowserAlreadyOpenError, BrowserError, BrowserNotOpenError
 from ..utils.logging import get_logger
 
 logger = get_logger(__name__)

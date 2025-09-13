@@ -8,7 +8,6 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
-from .browser import AsyncBrowserManager
 from ..config import config
 from ..exceptions import (
     AccountRestrictedError,
@@ -30,6 +29,7 @@ from ..utils.validators import (
     validate_quantity,
     validate_symbol,
 )
+from .browser import AsyncBrowserManager
 
 logger = get_logger(__name__)
 

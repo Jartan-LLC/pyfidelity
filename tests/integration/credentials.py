@@ -4,7 +4,7 @@ Handles secure loading of Fidelity credentials from environment variables
 """
 
 import os
-from typing import Optional, NamedTuple
+from typing import NamedTuple, Optional
 
 
 class FidelityCredentials(NamedTuple):

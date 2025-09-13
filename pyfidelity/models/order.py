@@ -5,10 +5,10 @@ Defines data structures for representing trading orders and related information.
 """
 
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from enum import Enum
 from typing import Optional
-from datetime import datetime
 
 
 class OrderAction(Enum):

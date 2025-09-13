@@ -6,7 +6,7 @@ and other financial entities used throughout the API.
 """
 
 from .account import Account, AccountType
-from .order import Order, OrderType, OrderAction
+from .order import Order, OrderAction, OrderType
 from .position import Position
 from .session import SessionData
 

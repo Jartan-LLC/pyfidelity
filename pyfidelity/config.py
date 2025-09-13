@@ -4,9 +4,9 @@ Configuration management for Fidelity API.
 Centralizes URLs, selectors, timeouts, and other configuration settings.
 """
 
-from typing import Dict, Any
-from dataclasses import dataclass
 import os
+from dataclasses import dataclass
+from typing import Any, Dict
 
 
 @dataclass

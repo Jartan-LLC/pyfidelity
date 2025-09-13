@@ -10,13 +10,14 @@ from typing import List
 import pytest
 
 from pyfidelity import (
-    FidelityAsyncClient,
     Account,
+    AccountError,
     AccountType,
+    FidelityAsyncClient,
     Position,
     PositionType,
-    AccountError,
 )
+
 from .conftest import client
 
 

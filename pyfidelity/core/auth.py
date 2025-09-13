@@ -10,7 +10,6 @@ from typing import Any, Dict, Optional, Tuple
 
 import pyotp
 
-from .browser import AsyncBrowserManager
 from ..config import config
 from ..exceptions import (
     AppNotificationRequiredError,
@@ -26,6 +25,7 @@ from ..exceptions import (
 from ..models.session import SessionData
 from ..utils.logging import get_logger
 from ..utils.validators import validate_non_empty_string
+from .browser import AsyncBrowserManager
 
 logger = get_logger(__name__)
 

@@ -6,7 +6,7 @@ Provides data structures for session management and restoration.
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional
 
 
 @dataclass

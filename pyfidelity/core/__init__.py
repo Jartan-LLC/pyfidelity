@@ -5,8 +5,8 @@ Provides the main business logic modules for authentication, account management,
 and trading operations.
 """
 
-from .auth import AsyncAuthModule
 from .accounts import AsyncAccountModule
+from .auth import AsyncAuthModule
 from .trading import AsyncTradingModule
 
 __all__ = [

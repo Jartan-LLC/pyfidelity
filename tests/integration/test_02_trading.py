@@ -11,25 +11,26 @@ from typing import List
 import pytest
 
 from pyfidelity import (
+    AuthenticationError,
+    ConflictingOrderError,
     FidelityAsyncClient,
+    InvalidOrderError,
     Order,
     OrderAction,
     OrderType,
+    PositionNotOwnedError,
     TradingError,
     ValidationError,
-    AuthenticationError,
-    PositionNotOwnedError,
-    ConflictingOrderError,
-    InvalidOrderError,
 )
+
 from .conftest import (
     client,
+    dry_mode,
+    penny_stock_price,
+    penny_stock_ticker,
     test_account_number,
     test_ticker,
-    dry_mode,
     test_ticker_price,
-    penny_stock_ticker,
-    penny_stock_price,
 )
 
 
