@@ -332,14 +332,14 @@ class FidelityAsyncClient:
             raise AuthenticationError(
                 "Cannot load session: session_file_path not configured",
                 operation="load_session",
-                context={"session_state_error": True}
+                context={"session_state_error": True},
             )
 
         if not self.session_file_path.exists():
             raise AuthenticationError(
                 f"Session file not found: {self.session_file_path}",
                 operation="load_session",
-                context={"session_state_error": True, "file_not_found": True}
+                context={"session_state_error": True, "file_not_found": True},
             )
 
         # Load session data from JSON file
@@ -380,7 +380,7 @@ class FidelityAsyncClient:
             raise AuthenticationError(
                 "Cannot clear session: session_file_path not configured",
                 operation="clear_session",
-                context={"session_state_error": True}
+                context={"session_state_error": True},
             )
 
         self.session_file_path.unlink(missing_ok=True)

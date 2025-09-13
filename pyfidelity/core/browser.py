@@ -117,7 +117,7 @@ class AsyncBrowserManager:
             raise BrowserError(
                 "A browser is already opened for this client",
                 operation="start",
-                context={"already_open": True}
+                context={"already_open": True},
             )
 
         if self.stealth:
@@ -195,7 +195,7 @@ class AsyncBrowserManager:
             raise BrowserError(
                 "Browser not initialized",
                 operation="goto",
-                context={"not_initialized": True}
+                context={"not_initialized": True},
             )
 
         timeout = timeout or config.timeouts.page_load
@@ -220,7 +220,7 @@ class AsyncBrowserManager:
             raise BrowserError(
                 "Browser not initialized",
                 operation="_wait_for_fidelity_loading",
-                context={"not_initialized": True}
+                context={"not_initialized": True},
             )
 
         timeout = timeout or config.timeouts.element_wait
@@ -251,7 +251,7 @@ class AsyncBrowserManager:
             raise BrowserError(
                 "Browser not initialized",
                 operation="wait_for_loading",
-                context={"not_initialized": True}
+                context={"not_initialized": True},
             )
 
         timeout = timeout or config.timeouts.page_load
@@ -279,7 +279,7 @@ class AsyncBrowserManager:
             raise BrowserError(
                 "Browser not initialized",
                 operation="wait_for_selector",
-                context={"not_initialized": True}
+                context={"not_initialized": True},
             )
 
         timeout = timeout or config.timeouts.element_wait
@@ -302,7 +302,7 @@ class AsyncBrowserManager:
             raise BrowserError(
                 "Browser not initialized",
                 operation="click",
-                context={"not_initialized": True}
+                context={"not_initialized": True},
             )
 
         timeout = timeout or config.timeouts.element_wait
@@ -330,7 +330,7 @@ class AsyncBrowserManager:
             raise BrowserError(
                 "Browser not initialized",
                 operation="fill",
-                context={"not_initialized": True}
+                context={"not_initialized": True},
             )
 
         timeout = timeout or config.timeouts.element_wait
@@ -356,7 +356,7 @@ class AsyncBrowserManager:
             raise BrowserError(
                 "Browser not initialized",
                 operation="get_text",
-                context={"not_initialized": True}
+                context={"not_initialized": True},
             )
 
         timeout = timeout or config.timeouts.element_wait
@@ -382,7 +382,7 @@ class AsyncBrowserManager:
             raise BrowserError(
                 "Browser not initialized",
                 operation="select_option",
-                context={"not_initialized": True}
+                context={"not_initialized": True},
             )
 
         timeout = timeout or config.timeouts.element_wait
@@ -407,7 +407,7 @@ class AsyncBrowserManager:
             raise BrowserError(
                 "Browser not initialized",
                 operation="locator",
-                context={"not_initialized": True}
+                context={"not_initialized": True},
             )
 
         return self.page.locator(selector)
@@ -430,7 +430,7 @@ class AsyncBrowserManager:
             raise BrowserError(
                 "Browser not initialized",
                 operation="select",
-                context={"not_initialized": True}
+                context={"not_initialized": True},
             )
 
         return await self.page.query_selector(selector)
@@ -453,7 +453,7 @@ class AsyncBrowserManager:
             raise BrowserError(
                 "Browser not initialized",
                 operation="select_all",
-                context={"not_initialized": True}
+                context={"not_initialized": True},
             )
 
         return await self.page.query_selector_all(selector)
@@ -473,7 +473,7 @@ class AsyncBrowserManager:
             raise BrowserError(
                 "Browser not initialized",
                 operation="press_key",
-                context={"not_initialized": True}
+                context={"not_initialized": True},
             )
 
         await self.page.keyboard.press(key)
@@ -496,7 +496,7 @@ class AsyncBrowserManager:
             raise BrowserError(
                 "Browser not initialized",
                 operation="expect_download",
-                context={"not_initialized": True}
+                context={"not_initialized": True},
             )
 
         if callback:
@@ -527,7 +527,7 @@ class AsyncBrowserManager:
             raise BrowserError(
                 "Browser not initialized",
                 operation="is_checked",
-                context={"not_initialized": True}
+                context={"not_initialized": True},
             )
 
         return await self.page.is_checked(selector)
@@ -550,7 +550,7 @@ class AsyncBrowserManager:
             raise BrowserError(
                 "Browser not initialized",
                 operation="is_visible",
-                context={"not_initialized": True}
+                context={"not_initialized": True},
             )
 
         return await self.page.is_visible(selector)
@@ -567,7 +567,7 @@ class AsyncBrowserManager:
             raise BrowserError(
                 "Browser not initialized",
                 operation="reload_page",
-                context={"not_initialized": True}
+                context={"not_initialized": True},
             )
 
         await self.page.reload()
@@ -588,7 +588,7 @@ class AsyncBrowserManager:
             raise BrowserError(
                 "Browser not initialized",
                 operation="get_page_content",
-                context={"not_initialized": True}
+                context={"not_initialized": True},
             )
 
         return await self.page.content()
@@ -611,7 +611,7 @@ class AsyncBrowserManager:
             raise BrowserError(
                 "Browser not initialized",
                 operation="get_by_label",
-                context={"not_initialized": True}
+                context={"not_initialized": True},
             )
 
         return self.page.get_by_label(text, exact=exact)
@@ -634,7 +634,7 @@ class AsyncBrowserManager:
             raise BrowserError(
                 "Browser not initialized",
                 operation="get_by_text",
-                context={"not_initialized": True}
+                context={"not_initialized": True},
             )
 
         return self.page.get_by_text(text, exact=exact)
@@ -654,7 +654,7 @@ class AsyncBrowserManager:
             raise BrowserError(
                 "Browser not initialized",
                 operation="get_cookies",
-                context={"not_initialized": True}
+                context={"not_initialized": True},
             )
 
         return await self.context.cookies()
@@ -677,7 +677,7 @@ class AsyncBrowserManager:
             raise BrowserError(
                 "Browser not initialized",
                 operation="get_state",
-                context={"not_initialized": True}
+                context={"not_initialized": True},
             )
 
         return await self.context.storage_state()
@@ -697,7 +697,7 @@ class AsyncBrowserManager:
             raise BrowserError(
                 "Browser not initialized",
                 operation="get_url",
-                context={"not_initialized": True}
+                context={"not_initialized": True},
             )
 
         return self.page.url

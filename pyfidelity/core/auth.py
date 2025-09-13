@@ -198,7 +198,7 @@ class AsyncAuthModule:
                 raise AuthenticationError(
                     "Invalid username or password",
                     operation="login",
-                    context={"invalid_credentials": True}
+                    context={"invalid_credentials": True},
                 )
 
             # Check we're not ratelimited by checking for header text: "Sorry, we can't complete this action right now."
@@ -206,7 +206,7 @@ class AsyncAuthModule:
                 raise AuthenticationError(
                     "Login rate limit exceeded. Please try again later.",
                     operation="login",
-                    context={"rate_limited": True}
+                    context={"rate_limited": True},
                 )
 
             # Set session data with username
@@ -262,24 +262,22 @@ class AsyncAuthModule:
         ) and await self.browser.is_visible(config.SELECTORS["totp_code_prompt"]):
             raise TOTPCodeRequired(
                 "TOTP code required. Please call submit_2fa() with the code.",
-                operation="handle_2fa"
+                operation="handle_2fa",
             )
 
         # If push notification is required, handle that flow
-        if await self.browser.is_visible(
-            config.SELECTORS["send_notification_button"]
-        ):
+        if await self.browser.is_visible(config.SELECTORS["send_notification_button"]):
             await self.browser.click(config.SELECTORS["send_notification_button"])
             raise AppNotificationRequired(
                 "App notification sent. Please approve it on your device and then call confirm_2fa().",
-                operation="handle_2fa"
+                operation="handle_2fa",
             )
 
         # This should never get reached. Raise error.
         raise TwoFactorRequired(
             f"Unknown 2FA screen encountered: {self.browser.url}",
             operation="handle_2fa",
-            context={"url": self.browser.url}
+            context={"url": self.browser.url},
         )
 
     @auth_operation("confirm_2fa")
@@ -309,7 +307,7 @@ class AsyncAuthModule:
             await self.browser.click(config.SELECTORS["text_me_button"])
             raise SMSCodeRequired(
                 "SMS code required. Please call submit_2fa() with the received code.",
-                operation="confirm_2fa"
+                operation="confirm_2fa",
             )
 
         # Validate session
@@ -418,7 +416,7 @@ class AsyncAuthModule:
             raise AuthenticationError(
                 "Cannot create session data: not authenticated",
                 operation="get_session_data",
-                context={"session_state_error": True}
+                context={"session_state_error": True},
             )
 
         # Get browser state from browser manager
@@ -454,7 +452,10 @@ class AsyncAuthModule:
                 raise AuthenticationError(
                     "Session is not valid: redirected to login",
                     operation="validate_session",
-                    context={"session_validation_error": True, "reason": "redirected_to_login"}
+                    context={
+                        "session_validation_error": True,
+                        "reason": "redirected_to_login",
+                    },
                 )
 
             # Get all cookies
@@ -467,7 +468,10 @@ class AsyncAuthModule:
                 raise AuthenticationError(
                     "Session is not valid: missing or invalid connect.sid cookie",
                     operation="validate_session",
-                    context={"session_validation_error": True, "reason": "invalid_cookie"}
+                    context={
+                        "session_validation_error": True,
+                        "reason": "invalid_cookie",
+                    },
                 )
 
             # Extract expiration from cookie if available
@@ -490,7 +494,7 @@ class AsyncAuthModule:
                     raise AuthenticationError(
                         "Session is not valid: expired",
                         operation="validate_session",
-                        context={"session_validation_error": True, "reason": "expired"}
+                        context={"session_validation_error": True, "reason": "expired"},
                     )
             else:
                 # If no expiration, set it as None

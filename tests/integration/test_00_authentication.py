@@ -52,7 +52,9 @@ async def test_establish_async_authentication_session(request):
                 return
     except AuthenticationError as e:
         # Session validation or state errors are now part of AuthenticationError
-        if e.context.get("session_validation_error") or e.context.get("session_state_error"):
+        if e.context.get("session_validation_error") or e.context.get(
+            "session_state_error"
+        ):
             pass  # Expected - proceed to login
         else:
             raise  # Unexpected auth error

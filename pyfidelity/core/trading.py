@@ -102,7 +102,7 @@ class AsyncTradingModule:
                 raise TradingError(
                     "Order type cannot be MARKET for penny stocks. Set push_penny to True to automatically convert to LIMIT order.",
                     operation="place_order",
-                    context={"symbol": order.symbol, "last_price": str(last_price)}
+                    context={"symbol": order.symbol, "last_price": str(last_price)},
                 )
             order.order_type = OrderType.LIMIT
 
@@ -201,7 +201,7 @@ class AsyncTradingModule:
                 raise TradingError(
                     "Invalid order: limit_price must be set for limit orders",
                     operation="validate_order_request",
-                    context={"invalid_order": True, "reason": "missing_limit_price"}
+                    context={"invalid_order": True, "reason": "missing_limit_price"},
                 )
             order.limit_price = validate_price(order.limit_price)
 
@@ -351,7 +351,7 @@ class AsyncTradingModule:
             raise TradingError(
                 f"Unknown order type: {order_type}",
                 operation="set_order_type_and_price",
-                context={"invalid_order": True, "order_type": str(order_type)}
+                context={"invalid_order": True, "order_type": str(order_type)},
             )
 
     async def _preview_order(self) -> None:
@@ -383,28 +383,41 @@ class AsyncTradingModule:
             raise TradingError(
                 f"Order preview validation failed: account {order.account_number} is restricted",
                 operation="validate_order_preview",
-                context={"account_restricted": True, "account_number": order.account_number}
+                context={
+                    "account_restricted": True,
+                    "account_number": order.account_number,
+                },
             )
 
         if await self.browser.is_visible(config.SELECTORS["insufficient_funds_error"]):
             raise TradingError(
                 f"Order preview validation failed: account {order.account_number} has insufficient funds",
                 operation="validate_order_preview",
-                context={"insufficient_funds": True, "account_number": order.account_number}
+                context={
+                    "insufficient_funds": True,
+                    "account_number": order.account_number,
+                },
             )
 
         if await self.browser.is_visible(config.SELECTORS["position_not_owned_error"]):
             raise TradingError(
                 f"Order preview validation failed: account {order.account_number} does not own position",
                 operation="validate_order_preview",
-                context={"position_not_owned": True, "account_number": order.account_number, "symbol": order.symbol}
+                context={
+                    "position_not_owned": True,
+                    "account_number": order.account_number,
+                    "symbol": order.symbol,
+                },
             )
 
         if await self.browser.is_visible(config.SELECTORS["conflicting_order_error"]):
             raise TradingError(
                 f"Order preview validation failed: account {order.account_number} has a conflicting order",
                 operation="validate_order_preview",
-                context={"conflicting_order": True, "account_number": order.account_number}
+                context={
+                    "conflicting_order": True,
+                    "account_number": order.account_number,
+                },
             )
 
         # Check for place order button (indicates successful preview)
@@ -418,7 +431,7 @@ class AsyncTradingModule:
             raise TradingError(
                 "Order preview failed - no place order button found",
                 operation="validate_order_preview",
-                context={"order_execution_error": True}
+                context={"order_execution_error": True},
             )
 
         # Validate preview content TODO make this more rigid
@@ -432,7 +445,11 @@ class AsyncTradingModule:
             raise TradingError(
                 "Order preview does not match request",
                 operation="validate_order_preview",
-                context={"order_execution_error": True, "account_number": order.account_number, "symbol": order.symbol}
+                context={
+                    "order_execution_error": True,
+                    "account_number": order.account_number,
+                    "symbol": order.symbol,
+                },
             )
 
     async def _check_for_order_errors(self) -> None:
@@ -452,7 +469,7 @@ class AsyncTradingModule:
             raise TradingError(
                 f"Order error: {error_text}",
                 operation="check_for_order_errors",
-                context={"invalid_order": True, "error_text": error_text}
+                context={"invalid_order": True, "error_text": error_text},
             )
 
     async def _execute_order(self, order: Order) -> None:

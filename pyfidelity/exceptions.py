@@ -12,17 +12,17 @@ from typing import Any, Dict, List, Optional
 class FidelityAPIError(Exception):
     """
     Enhanced base exception that automatically captures context.
-    
+
     IMPORTANT: Never manually set __cause__ - always use 'raise ... from' syntax
     to properly chain exceptions. Python handles __cause__ and __context__ automatically.
     """
-    
+
     def __init__(
         self,
         message: str,
         *,  # Force keyword args for clarity
         operation: Optional[str] = None,
-        context: Optional[Dict[str, Any]] = None
+        context: Optional[Dict[str, Any]] = None,
     ):
         # Don't include wrapped exception in message - Python displays it automatically
         super().__init__(message)
@@ -30,28 +30,30 @@ class FidelityAPIError(Exception):
         self.operation = operation
         self.context = context or {}
         self.timestamp = datetime.now(timezone.utc)
-        
+
     def add_context(self, key: str, value: Any) -> None:
         """Add context after exception creation."""
         self.context[key] = value
-        
+
     @property
     def original_exception(self) -> Optional[Exception]:
         """Get the original wrapped exception if any.
-        
+
         Returns __cause__ (explicit chaining via 'from') or __context__ (implicit chaining).
         """
         return self.__cause__ or self.__context__
-        
+
     def get_exception_chain(self) -> List[Exception]:
         """Get all exceptions in the chain."""
         chain = []
         current = self
         while current is not None:
             chain.append(current)
-            current = getattr(current, '__cause__', None) or getattr(current, '__context__', None)
+            current = getattr(current, "__cause__", None) or getattr(
+                current, "__context__", None
+            )
         return chain
-    
+
     def __str__(self) -> str:
         """Format exception with context."""
         return self.message
@@ -59,17 +61,17 @@ class FidelityAPIError(Exception):
 
 class AuthenticationError(FidelityAPIError):
     """All authentication failures."""
-    
+
     @property
     def requires_2fa(self) -> bool:
         """Check if 2FA is needed."""
         return self.context.get("2fa_required", False)
-    
+
     @property
     def twofa_type(self) -> Optional[str]:
         """Get 2FA type if required."""
         return self.context.get("2fa_type")
-    
+
     def __str__(self) -> str:
         """Format authentication errors with helpful context."""
         msg = self.message
@@ -82,18 +84,18 @@ class AuthenticationError(FidelityAPIError):
 
 class TwoFactorRequired(AuthenticationError):
     """Base for all 2FA exceptions."""
-    
+
     def __init__(
         self,
         message: str,
         *,
         operation: Optional[str] = None,
-        context: Optional[Dict[str, Any]] = None
+        context: Optional[Dict[str, Any]] = None,
     ):
         super().__init__(message, operation=operation, context=context)
         # Ensure 2FA flag is set
         self.context["2fa_required"] = True
-    
+
     @property
     def requires_2fa(self) -> bool:
         """Always returns True for 2FA exceptions."""
@@ -102,13 +104,13 @@ class TwoFactorRequired(AuthenticationError):
 
 class SMSCodeRequired(TwoFactorRequired):
     """SMS 2FA required."""
-    
+
     def __init__(
         self,
         message: str = "SMS verification code required",
         *,
         operation: Optional[str] = None,
-        context: Optional[Dict[str, Any]] = None
+        context: Optional[Dict[str, Any]] = None,
     ):
         super().__init__(message, operation=operation, context=context)
         self.context["2fa_type"] = "sms"
@@ -116,13 +118,13 @@ class SMSCodeRequired(TwoFactorRequired):
 
 class TOTPCodeRequired(TwoFactorRequired):
     """TOTP 2FA required."""
-    
+
     def __init__(
         self,
         message: str = "TOTP verification code required",
         *,
         operation: Optional[str] = None,
-        context: Optional[Dict[str, Any]] = None
+        context: Optional[Dict[str, Any]] = None,
     ):
         super().__init__(message, operation=operation, context=context)
         self.context["2fa_type"] = "totp"
@@ -130,13 +132,13 @@ class TOTPCodeRequired(TwoFactorRequired):
 
 class AppNotificationRequired(TwoFactorRequired):
     """App notification 2FA required."""
-    
+
     def __init__(
         self,
         message: str = "App notification approval required",
         *,
         operation: Optional[str] = None,
-        context: Optional[Dict[str, Any]] = None
+        context: Optional[Dict[str, Any]] = None,
     ):
         super().__init__(message, operation=operation, context=context)
         self.context["2fa_type"] = "app_notification"
@@ -144,7 +146,7 @@ class AppNotificationRequired(TwoFactorRequired):
 
 class TradingError(FidelityAPIError):
     """All trading failures."""
-    
+
     def __str__(self) -> str:
         """Format trading errors with helpful context."""
         msg = self.message
@@ -163,7 +165,7 @@ class TradingError(FidelityAPIError):
 
 class AccountError(FidelityAPIError):
     """All account operations failures."""
-    
+
     def __str__(self) -> str:
         """Format account errors with helpful context."""
         msg = self.message
@@ -181,11 +183,9 @@ class AccountError(FidelityAPIError):
         return msg
 
 
-
-
 class BrowserError(FidelityAPIError):
     """All browser automation failures."""
-    
+
     def __str__(self) -> str:
         """Format browser errors with helpful context."""
         msg = self.message
@@ -200,7 +200,7 @@ class BrowserError(FidelityAPIError):
 
 class NetworkError(FidelityAPIError):
     """All network/connection failures."""
-    
+
     def __str__(self) -> str:
         """Format network errors with helpful context."""
         msg = self.message
@@ -213,7 +213,7 @@ class NetworkError(FidelityAPIError):
 
 class ValidationError(FidelityAPIError):
     """All input validation failures."""
-    
+
     def __str__(self) -> str:
         """Format validation errors with helpful context."""
         msg = self.message
@@ -228,4 +228,5 @@ class ValidationError(FidelityAPIError):
 
 class ConfigurationError(FidelityAPIError):
     """Raised when configuration is invalid or missing."""
+
     pass

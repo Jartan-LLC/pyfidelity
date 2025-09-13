@@ -443,9 +443,11 @@ async def test_limit_order_requires_price(
             # limit_price=None,  # Missing limit price
             dry=True,
         )
-    
+
     # Verify it's specifically an invalid order error
-    assert exc_info.value.context.get("invalid_order"), "Should be an invalid order error"
+    assert exc_info.value.context.get(
+        "invalid_order"
+    ), "Should be an invalid order error"
 
     # Test limit order with price should work - use current price - small increment for buy
     limit_price = test_ticker_price - Decimal("0.01")

@@ -281,10 +281,7 @@ class AsyncAccountModule:
 
         # Check if fieldnames exist
         if not csv_reader.fieldnames:
-            raise AccountError(
-                "CSV has no fieldnames",
-                operation="parse_positions_csv"
-            )
+            raise AccountError("CSV has no fieldnames", operation="parse_positions_csv")
 
         # Check for missing fields
         missing_fields = [
@@ -294,7 +291,7 @@ class AsyncAccountModule:
             raise AccountError(
                 f"CSV missing required fields: {', '.join(missing_fields)}",
                 operation="parse_positions_csv",
-                context={"missing_fields": missing_fields}
+                context={"missing_fields": missing_fields},
             )
 
         # Gather row data
