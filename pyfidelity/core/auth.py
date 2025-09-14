@@ -4,11 +4,9 @@ Authentication module for Fidelity API.
 Handles login, 2FA, session management, and authentication state.
 """
 
-import asyncio
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional, Tuple
+from typing import Optional, Tuple
 
-import pyotp
 
 from ..config import config
 from ..exceptions import (
