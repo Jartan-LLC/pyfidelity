@@ -7,7 +7,6 @@ Handles login, 2FA, session management, and authentication state.
 from datetime import datetime, timezone
 from typing import Optional, Tuple
 
-
 from ..config import config
 from ..exceptions import (
     AppNotificationRequired,
