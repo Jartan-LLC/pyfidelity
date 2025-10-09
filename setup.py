@@ -1,5 +1,6 @@
-from setuptools import setup, find_packages
 from pathlib import Path
+
+from setuptools import find_packages, setup
 
 # Read README for long description
 readme_path = Path(__file__).parent / "README.md"
@@ -9,6 +10,7 @@ if readme_path.exists():
 else:
     long_description = "Modern async library for Fidelity trading automation"
 
+
 # Read requirements from files
 def read_requirements(filename):
     """Read requirements from a file, ignoring comments and empty lines."""
@@ -16,11 +18,12 @@ def read_requirements(filename):
     if req_path.exists():
         with open(req_path, "r", encoding="utf-8") as f:
             return [
-                line.strip() 
-                for line in f 
+                line.strip()
+                for line in f
                 if line.strip() and not line.strip().startswith("#")
             ]
     return []
+
 
 # Get install and dev requirements
 install_requires = read_requirements("requirements.txt")
@@ -28,7 +31,7 @@ dev_requires = read_requirements("requirements-dev.txt")
 
 setup(
     name="pyfidelity",
-    version="2.1.1",
+    version="2.1.2",
     author="Jartan",
     author_email="jartanftw@gmail.com",
     description="Modern async library for Fidelity trading automation",
