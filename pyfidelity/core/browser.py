@@ -201,7 +201,7 @@ class AsyncBrowserManager:
         timeout = timeout or config.timeouts.page_load
 
         await self.page.goto(url, timeout=timeout, wait_until="domcontentloaded")
-        await self.wait_for_loading()
+        await self.wait_for_loading(state="domcontentloaded")
 
     async def _wait_for_fidelity_loading(self, timeout: Optional[int] = None) -> None:
         """
