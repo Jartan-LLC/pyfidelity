@@ -238,6 +238,7 @@ class AsyncAuthModule:
 
         Raises:
             AppNotificationRequired: If app notification approval is required for 2FA.
+            SMSCodeRequired: If SMS code is required for 2FA.
             TOTPCodeRequired: If TOTP code input is required for 2FA.
             TwoFactorRequired: For other 2FA-related errors or unknown 2FA states.
         """
@@ -267,6 +268,14 @@ class AsyncAuthModule:
             await self.browser.click(config.SELECTORS["send_notification_button"])
             raise AppNotificationRequired(
                 "App notification sent. Please approve it on your device and then call confirm_2fa().",
+                operation="handle_2fa",
+            )
+
+        # If SMS code is required, handle that flow
+        if await self.browser.is_visible(config.SELECTORS["text_me_button"]):
+            await self.browser.click(config.SELECTORS["text_me_button"])
+            raise SMSCodeRequired(
+                "SMS code required. Please call submit_2fa() with the received code.",
                 operation="handle_2fa",
             )
 
