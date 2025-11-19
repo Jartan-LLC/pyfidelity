@@ -197,10 +197,12 @@ class AsyncAccountModule:
         # Navigate to positions page
         await self.browser.goto(config.POSITIONS_URL)
         await self.browser.wait_for_loading()
-
+        
+        await self.browser.wait_for_selector(config.SELECTORS["available_actions_button"])
         await self.browser.click(config.SELECTORS["available_actions_button"])
 
         async def download_callback():
+            await self.browser.wait_for_selector(config.SELECTORS["download_menuitem"])
             await self.browser.click(config.SELECTORS["download_menuitem"])
 
         download = await self.browser.expect_download(download_callback)
