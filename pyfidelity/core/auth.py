@@ -11,6 +11,7 @@ from ..config import config
 from ..exceptions import (
     AppNotificationRequired,
     AuthenticationError,
+    BrowserError,
     SMSCodeRequired,
     TOTPCodeRequired,
     TwoFactorRequired,
@@ -450,8 +451,7 @@ class AsyncAuthModule:
         """
         try:
             # Navigate to the summary page FIRST to prompt any cookie refreshes
-            await self.browser.goto(config.SUMMARY_URL)
-            await self.browser.wait_for_loading()
+            await self.browser.goto(config.SUMMARY_URL, wait_until="domcontentloaded")
 
             # Check that we aren't on the login page
             if "login" in self.browser.url:

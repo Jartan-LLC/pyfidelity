@@ -177,7 +177,9 @@ class AsyncBrowserManager:
         self._stealth_context = None
 
     @browser_operation("goto")
-    async def goto(self, url: str, timeout: Optional[int] = None) -> None:
+    async def goto(
+        self, url: str, timeout: Optional[int] = None, wait_until: str = "load"
+    ) -> None:
         """
         Navigate to a URL with loading state management.
 
@@ -200,7 +202,7 @@ class AsyncBrowserManager:
 
         timeout = timeout or config.timeouts.page_load
 
-        await self.page.goto(url, timeout=timeout, wait_until="load")
+        await self.page.goto(url, timeout=timeout, wait_until=wait_until)
         await self.wait_for_loading()
 
     async def _wait_for_fidelity_loading(self, timeout: Optional[int] = None) -> None:
