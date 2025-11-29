@@ -178,7 +178,7 @@ class AsyncAuthModule:
             await self.browser.wait_for_loading()
 
             # Navigate to login page
-            await self.browser.goto(config.LOGIN_URL)
+            await self.browser.goto(config.LOGIN_URL, wait_until="domcontentloaded")
             await self.browser.wait_for_loading()
 
             # Fill login form
