@@ -391,32 +391,6 @@ class AsyncAuthModule:
             # if not checkbox_checked:
             #     logger.warning("Failed to check 'Don't ask me again' checkbox")
 
-    async def _dump_cookies_to_file(self, cookies: list) -> None:
-        """
-        Dump all cookies to a JSON file for debugging purposes.
-
-        TEMPORARY: This method is for diagnosing the missing connect.sid cookie issue.
-        It writes all browser cookies to cookie_dump.json in the current working directory.
-
-        Args:
-            cookies: List of cookie dictionaries from browser.get_cookies()
-        """
-        try:
-            dump_data = {
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "url": self.browser.url,
-                "cookie_count": len(cookies),
-                "cookies": cookies,
-            }
-
-            dump_path = Path("cookie_dump.json")
-            with open(dump_path, "w") as f:
-                json.dump(dump_data, f, indent=2)
-
-            logger.info(f"Dumped {len(cookies)} cookies to {dump_path.absolute()}")
-        except Exception as e:
-            logger.warning(f"Failed to dump cookies to file: {e}")
-
     @auth_operation("logout")
     async def logout(self) -> None:
         """
