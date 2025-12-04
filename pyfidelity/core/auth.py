@@ -4,7 +4,9 @@ Authentication module for Fidelity API.
 Handles login, 2FA, session management, and authentication state.
 """
 
+import json
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Optional, Tuple
 
 from ..config import config
@@ -389,6 +391,32 @@ class AsyncAuthModule:
             # if not checkbox_checked:
             #     logger.warning("Failed to check 'Don't ask me again' checkbox")
 
+    async def _dump_cookies_to_file(self, cookies: list) -> None:
+        """
+        Dump all cookies to a JSON file for debugging purposes.
+
+        TEMPORARY: This method is for diagnosing the missing connect.sid cookie issue.
+        It writes all browser cookies to cookie_dump.json in the current working directory.
+
+        Args:
+            cookies: List of cookie dictionaries from browser.get_cookies()
+        """
+        try:
+            dump_data = {
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "url": self.browser.url,
+                "cookie_count": len(cookies),
+                "cookies": cookies,
+            }
+
+            dump_path = Path("cookie_dump.json")
+            with open(dump_path, "w") as f:
+                json.dump(dump_data, f, indent=2)
+
+            logger.info(f"Dumped {len(cookies)} cookies to {dump_path.absolute()}")
+        except Exception as e:
+            logger.warning(f"Failed to dump cookies to file: {e}")
+
     @auth_operation("logout")
     async def logout(self) -> None:
         """
@@ -466,12 +494,12 @@ class AsyncAuthModule:
             # Get all cookies
             cookies = await self.browser.get_cookies()
 
-            # Look for the connect.sid session cookie
-            connect_sid = next((c for c in cookies if c["name"] == "connect.sid"), None)
+            # Look for the FC session cookie (replaced connect.sid which is no longer present)
+            fc_cookie = next((c for c in cookies if c["name"] == "FC"), None)
 
-            if not connect_sid or not connect_sid.get("value", "").startswith("s%3A"):
+            if not fc_cookie or not fc_cookie.get("value"):
                 raise AuthenticationError(
-                    "Session is not valid: missing or invalid connect.sid cookie",
+                    "Session is not valid: missing or invalid FC cookie",
                     operation="validate_session",
                     context={
                         "session_validation_error": True,
@@ -479,31 +507,8 @@ class AsyncAuthModule:
                     },
                 )
 
-            # Extract expiration from cookie if available
-            if (
-                "expires" in connect_sid
-                and connect_sid["expires"]
-                and connect_sid["expires"] != -1
-            ):
-                # Parse cookie expiration (format: "2025-09-01T23:15:37.873Z" or Unix timestamp)
-                expires_value = connect_sid["expires"]
-                expires_dt = datetime.fromtimestamp(expires_value)
-                expires_dt = expires_dt.replace(tzinfo=timezone.utc)
-
-                # Update session data with expiration
-                self._session_data.expires_at = expires_dt
-
-                # Check if cookie is expired (compare UTC to UTC)
-                now_utc = datetime.now(timezone.utc)
-                if now_utc >= expires_dt:
-                    raise AuthenticationError(
-                        "Session is not valid: expired",
-                        operation="validate_session",
-                        context={"session_validation_error": True, "reason": "expired"},
-                    )
-            else:
-                # If no expiration, set it as None
-                self._session_data.expires_at = None
+            # FC cookie is a session cookie (expires: -1), so no expiration to track
+            self._session_data.expires_at = None
 
             # Cookie exists and is valid - update session data
             self._session_data.is_authenticated = True
