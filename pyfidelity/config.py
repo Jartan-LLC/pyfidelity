@@ -8,6 +8,8 @@ import os
 from dataclasses import dataclass
 from typing import Any, Dict
 
+from fake_useragent import UserAgent
+
 
 @dataclass
 class BrowserConfig:
@@ -145,7 +147,10 @@ class FidelityConfig:
             os.getenv("FIDELITY_HEADLESS", "true").lower() == "true"
         )
         config.browser.timeout = int(os.getenv("FIDELITY_TIMEOUT", "30000"))
-        config.browser.useragent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:109.0) Gecko/20100101 Firefox/118.0"
+
+        # Generate a random Firefox user agent to avoid rate limiting
+        ua = UserAgent(browsers=["firefox"], os=["windows", "macos", "linux"])
+        config.browser.useragent = ua.random
 
         return config
 
