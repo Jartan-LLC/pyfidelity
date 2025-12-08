@@ -188,7 +188,7 @@ class AsyncAuthModule:
             await self.browser.click(config.SELECTORS["login_button"])
 
             # Wait for page to load
-            await self.browser.wait_for_loading()
+            await self.browser.wait_for_loading(state="domcontentloaded")
 
             # Check that credentials were valid
             if await self.browser.select(
