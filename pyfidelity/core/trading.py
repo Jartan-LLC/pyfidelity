@@ -326,7 +326,9 @@ class AsyncTradingModule:
             # Set limit price
             formatted_price = f"{price:.2f}" if price > 0.1 else f"{price:.4f}"
             await self.browser.click(config.SELECTORS["limit_price_container"])
-            await self.browser.fill(config.SELECTORS["limit_price_input"], formatted_price)
+            await self.browser.fill(
+                config.SELECTORS["limit_price_input"], formatted_price
+            )
 
         elif order_type == OrderType.MARKET:
             # Set market order

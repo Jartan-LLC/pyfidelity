@@ -119,7 +119,6 @@ class FidelityConfig:
         """Get selector for specific account option in trading dropdown."""
         return f'[role="option"]:has-text("{account_number.upper()}")'
 
-
     # XPath selectors for complex elements
     XPATH_SELECTORS = {
         "account_balance": "//tr[@class='pvd-table__row'][2]/td[2]",
