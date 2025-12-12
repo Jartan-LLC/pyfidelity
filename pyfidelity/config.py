@@ -85,22 +85,19 @@ class FidelityConfig:
         "cash_available_withdraw": "tr:has(th:text('Cash available to withdraw')) td.pvd-table__data-cell--right",
         # Trading page
         "symbol_input": "#eq-ticket-dest-symbol",
-        "quantity_input": "#eqt-mts-stock-quatity",
+        "quantity_container": ".eqt-quantity__container",
+        "quantity_input": "#eqt-shared-quantity",
         "action_buy": 'label[for="buy-segment"]',
         "action_sell": 'label[for="sell-segment"]',
-        "order_type_dropdown": "#dest-dropdownlist-button-ordertype",
-        "limit_price_input": "#eqt-mts-limit-price",
+        "order_type_market": 'label[for="market-yes-segment"]',
+        "order_type_limit": 'label[for="market-no-segment"]',
+        "limit_price_container": "#limit-price",
+        "limit_price_input": "#eqt-ordsel-limit-price-field",
         "preview_button": 'button:has-text("Preview order")',
         "place_order_button": 'button:has-text("Place order")',
         # Trading - Extended hours
         "extended_hours_trading": 'text="Extended hours trading"',
         "extended_hours_off": 'text="Extended hours trading: OffUntil 8:00 PM ET"',
-        # Trading - Order types and actions
-        "limit_order_option": '[role="option"]:has-text("Limit")',
-        "market_order_option": '[role="option"]:has-text("Market")',
-        "limit_price_text": "Limit price",
-        "limit_price_label": "Limit price",
-        "quantity_text": 'text="Quantity"',
         # Trading - Error messages
         "account_restricted_error": ':has-text("The account specified in this order is restricted.")',
         "insufficient_funds_error": ':has-text("The Estimated Order Value for this order exceeds your")',

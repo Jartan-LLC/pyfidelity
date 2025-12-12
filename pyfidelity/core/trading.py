@@ -294,19 +294,14 @@ class AsyncTradingModule:
         """
         Set the order quantity in the trading interface.
 
-        Clicks quantity field and enters the specified number of shares.
+        Clicks quantity container to focus, then fills the input field.
 
         Args:
             quantity: Number of shares to trade.
         """
-        # Click quantity field
-        await self.browser.click(config.SELECTORS["quantity_input"])
-
-        # Fill quantity
-        quantity_str = (
-            str(int(quantity)) if quantity % 1 == 0 else str(quantity)
-        )  # might be pointless distinction
-        await self.browser.fill(config.SELECTORS["quantity_text"], quantity_str)
+        quantity_str = str(int(quantity)) if quantity % 1 == 0 else str(quantity)
+        await self.browser.click(config.SELECTORS["quantity_container"])
+        await self.browser.fill(config.SELECTORS["quantity_input"], quantity_str)
 
     async def _set_order_type_and_price(
         self, order_type: OrderType, price: Optional[Decimal]
@@ -326,25 +321,16 @@ class AsyncTradingModule:
         """
         if order_type == OrderType.LIMIT and price is not None:
             # Set limit order
-            await self.browser.click(config.SELECTORS["order_type_dropdown"])
-            await self.browser.click(config.SELECTORS["limit_order_option"])
+            await self.browser.click(config.SELECTORS["order_type_limit"])
 
             # Set limit price
-            limit_price_box = self.browser.get_by_text(
-                config.SELECTORS["limit_price_text"]
-            )
-            await limit_price_box.click()
-
             formatted_price = f"{price:.2f}" if price > 0.1 else f"{price:.4f}"
-
-            await self.browser.fill(
-                config.SELECTORS["limit_price_input"], formatted_price
-            )
+            await self.browser.click(config.SELECTORS["limit_price_container"])
+            await self.browser.fill(config.SELECTORS["limit_price_input"], formatted_price)
 
         elif order_type == OrderType.MARKET:
             # Set market order
-            await self.browser.click(config.SELECTORS["order_type_dropdown"])
-            await self.browser.click(config.SELECTORS["market_order_option"])
+            await self.browser.click(config.SELECTORS["order_type_market"])
 
         else:
             # Unknown order type
