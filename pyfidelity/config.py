@@ -86,7 +86,8 @@ class FidelityConfig:
         # Trading page
         "symbol_input": "#eq-ticket-dest-symbol",
         "quantity_input": "#eqt-mts-stock-quatity",
-        "action_dropdown": ".eq-ticket-action-label",
+        "action_buy": 'label[for="buy-segment"]',
+        "action_sell": 'label[for="sell-segment"]',
         "order_type_dropdown": "#dest-dropdownlist-button-ordertype",
         "limit_price_input": "#eqt-mts-limit-price",
         "preview_button": 'button:has-text("Preview order")',
@@ -121,10 +122,6 @@ class FidelityConfig:
         """Get selector for specific account option in trading dropdown."""
         return f'[role="option"]:has-text("{account_number.upper()}")'
 
-    @staticmethod
-    def get_action_option_selector(action_value: str) -> str:
-        """Get selector for specific action option in trading dropdown."""
-        return f'[role="option"]:has-text("{action_value.title()}")'
 
     # XPath selectors for complex elements
     XPATH_SELECTORS = {

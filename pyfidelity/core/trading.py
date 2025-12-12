@@ -280,15 +280,15 @@ class AsyncTradingModule:
         """
         Set the order action (buy/sell) in the trading interface.
 
-        Clicks action dropdown and selects the specified buy or sell action.
+        Clicks the appropriate action segment (buy or sell radio button).
 
         Args:
             action: OrderAction enum value (BUY or SELL).
         """
-        await self.browser.click(config.SELECTORS["action_dropdown"])
-        action_option = config.get_action_option_selector(action.value)
-        await self.browser.wait_for_selector(action_option)
-        await self.browser.click(action_option)
+        if action == OrderAction.BUY:
+            await self.browser.click(config.SELECTORS["action_buy"])
+        else:
+            await self.browser.click(config.SELECTORS["action_sell"])
 
     async def _set_quantity(self, quantity: Decimal) -> None:
         """
