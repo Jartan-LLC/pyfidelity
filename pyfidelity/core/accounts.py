@@ -8,6 +8,7 @@ import asyncio
 import csv
 import os
 import re
+import tempfile
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional
@@ -209,8 +210,8 @@ class AsyncAccountModule:
 
         download = await self.browser.expect_download(download_callback)
 
-        # Save to temp file
-        current = os.getcwd()
+        # Save to temp file (use tempfile.gettempdir() for cross-platform compatibility)
+        current = tempfile.gettempdir()
         positions_csv = os.path.join(current, download.suggested_filename)
         await download.save_as(positions_csv)
 

@@ -5,6 +5,7 @@ Centralizes URLs, selectors, timeouts, and other configuration settings.
 """
 
 import os
+import platform
 from dataclasses import dataclass
 from typing import Any, Dict
 
@@ -112,6 +113,16 @@ class FidelityConfig:
         "error_dialog": 'div[role="dialog"]',
         "error_message": ".pvd-inline-alert__content",
         "success_message": 'text="Order received"',
+        # Backwards compatibility
+        "old_account_dropdown": ".eq-ticket-action-label",
+        "old_quantity_input": "#eqt-mts-stock-quatity",
+        "old_order_type_dropdown": "#dest-dropdownlist-button-ordertype",
+        "old_limit_price_input": "#eqt-mts-limit-price",
+        "old_limit_order_option": '[role="option"]:has-text("Limit")',
+        "old_market_order_option": '[role="option"]:has-text("Market")',
+        "old_limit_price_text": "Limit price",
+        "old_limit_price_label": "Limit price",
+        "old_quantity_text": 'text="Quantity"',
     }
 
     @staticmethod
@@ -125,6 +136,12 @@ class FidelityConfig:
         "last_price": "//span[@class='last-price']",
         "quote_panel": "#quote-panel",
     }
+
+    # Backwards compatibility
+    @staticmethod
+    def get_old_action_option_selector(action_value: str) -> str:
+        """Get selector for specific action option in trading dropdown."""
+        return f'[role="option"]:has-text("{action_value.title()}")'
 
     # Default configuration instances
     browser: BrowserConfig = BrowserConfig()
@@ -141,8 +158,17 @@ class FidelityConfig:
         )
         config.browser.timeout = int(os.getenv("FIDELITY_TIMEOUT", "30000"))
 
-        # Generate a random Firefox user agent to avoid rate limiting
-        ua = UserAgent(browsers=["firefox"], os=["windows", "macos", "linux"])
+        # Map current OS to fake_useragent OS names
+        system = platform.system()
+        os_mapping = {
+            "Windows": "Windows",
+            "Darwin": "Mac OS X",  # macOS
+            "Linux": "Linux",
+        }
+        current_os = os_mapping.get(system, "Windows")  # Default to Windows if unknown
+
+        # Generate a random Firefox user agent matching the current OS
+        ua = UserAgent(browsers=["Firefox"], os=[current_os])
         config.browser.useragent = ua.random
 
         return config
