@@ -10,6 +10,7 @@ from typing import Optional
 
 from ..config import config
 from ..exceptions import (
+    BrowserError,
     TradingError,
     ValidationError,
 )
@@ -129,17 +130,31 @@ class AsyncTradingModule:
                     order.limit_price = last_price - Decimal("0.0001")
             await self._enable_extended_hours()
 
-        # Set order action (buy/sell)
-        await self._set_order_action(order.action)
+        try:
+            # Set order action (buy/sell)
+            await self._set_order_action(order.action)
 
-        # Set quantity
-        await self._set_quantity(order.quantity)
+            # Set quantity
+            await self._set_quantity(order.quantity)
 
-        # Set order type and price
-        await self._set_order_type_and_price(
-            order.order_type,
-            order.limit_price if order.order_type == OrderType.LIMIT else None,
-        )
+            # Set order type and price
+            await self._set_order_type_and_price(
+                order.order_type,
+                order.limit_price if order.order_type == OrderType.LIMIT else None,
+            )
+        except BrowserError as e:
+            # Only use fallback for timeout errors (new UI elements not found)
+            if e.context.get("playwright_error") == "TimeoutError":
+                # Try old UI fallback selectors
+                await self._old_set_order_action(order.action)
+                await self._old_set_quantity(order.quantity)
+                await self._old_set_order_type_and_price(
+                    order.order_type,
+                    order.limit_price if order.order_type == OrderType.LIMIT else None,
+                )
+            else:
+                # Re-raise non-timeout browser errors
+                raise
 
         # Preview the order
         await self._preview_order()
@@ -290,6 +305,17 @@ class AsyncTradingModule:
         else:
             await self.browser.click(config.SELECTORS["action_sell"])
 
+    async def _old_set_order_action(self, action: OrderAction) -> None:
+        """
+        Set the order action (buy/sell) in the trading interface.
+
+        Clicks action dropdown and selects the specified buy or sell action.
+        """
+        if action == OrderAction.BUY:
+            await self.browser.click(config.SELECTORS["old_action_buy"])
+        else:
+            await self.browser.click(config.SELECTORS["old_action_sell"])
+
     async def _set_quantity(self, quantity: Decimal) -> None:
         """
         Set the order quantity in the trading interface.
@@ -302,6 +328,25 @@ class AsyncTradingModule:
         quantity_str = str(int(quantity)) if quantity % 1 == 0 else str(quantity)
         await self.browser.click(config.SELECTORS["quantity_container"])
         await self.browser.fill(config.SELECTORS["quantity_input"], quantity_str)
+
+    # Backwards compatibility
+    async def _old_set_quantity(self, quantity: Decimal) -> None:
+        """
+        Set the order quantity in the trading interface.
+
+        Clicks quantity field and enters the specified number of shares.
+
+        Args:
+            quantity: Number of shares to trade.
+        """
+        # Click quantity field
+        await self.browser.click(config.SELECTORS["quantity_input"])
+
+        # Fill quantity
+        quantity_str = (
+            str(int(quantity)) if quantity % 1 == 0 else str(quantity)
+        )  # might be pointless distinction
+        await self.browser.fill(config.SELECTORS["quantity_text"], quantity_str)
 
     async def _set_order_type_and_price(
         self, order_type: OrderType, price: Optional[Decimal]
@@ -338,7 +383,55 @@ class AsyncTradingModule:
             # Unknown order type
             raise TradingError(
                 f"Unknown order type: {order_type}",
-                operation="set_order_type_and_price",
+                operation="_set_order_type_and_price",
+                context={"invalid_order": True, "order_type": str(order_type)},
+            )
+
+        # Backwards compatibility
+
+    async def _old_set_order_type_and_price(
+        self, order_type: OrderType, price: Optional[Decimal]
+    ) -> None:
+        """
+        Set the order type and limit price if applicable.
+
+        Configures order type (market or limit) and sets limit price
+        for limit orders with appropriate decimal formatting.
+
+        Args:
+            order_type: OrderType enum value (MARKET or LIMIT).
+            price: Limit price for limit orders, None for market orders.
+
+        Raises:
+            TradingError: If order type is unknown or configuration is invalid.
+        """
+        if order_type == OrderType.LIMIT and price is not None:
+            # Set limit order
+            await self.browser.click(config.SELECTORS["old_order_type_dropdown"])
+            await self.browser.click(config.SELECTORS["old_limit_order_option"])
+
+            # Set limit price
+            limit_price_box = self.browser.get_by_text(
+                config.SELECTORS["old_limit_price_text"]
+            )
+            await limit_price_box.click()
+
+            formatted_price = f"{price:.2f}" if price > 0.1 else f"{price:.4f}"
+
+            await self.browser.fill(
+                config.SELECTORS["old_limit_price_input"], formatted_price
+            )
+
+        elif order_type == OrderType.MARKET:
+            # Set market order
+            await self.browser.click(config.SELECTORS["old_order_type_dropdown"])
+            await self.browser.click(config.SELECTORS["old_market_order_option"])
+
+        else:
+            # Unknown order type
+            raise TradingError(
+                f"Unknown order type: {order_type}",
+                operation="_old_set_order_type_and_price",
                 context={"invalid_order": True, "order_type": str(order_type)},
             )
 
