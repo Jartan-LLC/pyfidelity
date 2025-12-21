@@ -112,6 +112,16 @@ class FidelityConfig:
         "error_dialog": 'div[role="dialog"]',
         "error_message": ".pvd-inline-alert__content",
         "success_message": 'text="Order received"',
+        # Backwards compatibility
+        "old_account_dropdown": ".eq-ticket-action-label",
+        "old_quantity_input": "#eqt-mts-stock-quatity",
+        "old_order_type_dropdown": "#dest-dropdownlist-button-ordertype",
+        "old_limit_price_input": "#eqt-mts-limit-price",
+        "old_limit_order_option": '[role="option"]:has-text("Limit")',
+        "old_market_order_option": '[role="option"]:has-text("Market")',
+        "old_limit_price_text": "Limit price",
+        "old_limit_price_label": "Limit price",
+        "old_quantity_text": 'text="Quantity"',
     }
 
     @staticmethod
@@ -125,6 +135,12 @@ class FidelityConfig:
         "last_price": "//span[@class='last-price']",
         "quote_panel": "#quote-panel",
     }
+
+    # Backwards compatibility
+    @staticmethod
+    def get_old_action_option_selector(action_value: str) -> str:
+        """Get selector for specific action option in trading dropdown."""
+        return f'[role="option"]:has-text("{action_value.title()}")'
 
     # Default configuration instances
     browser: BrowserConfig = BrowserConfig()
