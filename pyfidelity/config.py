@@ -5,6 +5,7 @@ Centralizes URLs, selectors, timeouts, and other configuration settings.
 """
 
 import os
+import platform
 from dataclasses import dataclass
 from typing import Any, Dict
 
@@ -157,8 +158,17 @@ class FidelityConfig:
         )
         config.browser.timeout = int(os.getenv("FIDELITY_TIMEOUT", "30000"))
 
-        # Generate a random Firefox user agent to avoid rate limiting
-        ua = UserAgent(browsers=["firefox"], os=["windows", "macos", "linux"])
+        # Map current OS to fake_useragent OS names
+        system = platform.system()
+        os_mapping = {
+            "Windows": "Windows",
+            "Darwin": "Mac OS X",  # macOS
+            "Linux": "Linux",
+        }
+        current_os = os_mapping.get(system, "Windows")  # Default to Windows if unknown
+
+        # Generate a random Firefox user agent matching the current OS
+        ua = UserAgent(browsers=["Firefox"], os=[current_os])
         config.browser.useragent = ua.random
 
         return config
