@@ -304,7 +304,7 @@ class AsyncTradingModule:
             await self.browser.click(config.SELECTORS["action_buy"])
         else:
             await self.browser.click(config.SELECTORS["action_sell"])
-    
+
     async def _old_set_order_action(self, action: OrderAction) -> None:
         """
         Set the order action (buy/sell) in the trading interface.
@@ -328,7 +328,7 @@ class AsyncTradingModule:
         quantity_str = str(int(quantity)) if quantity % 1 == 0 else str(quantity)
         await self.browser.click(config.SELECTORS["quantity_container"])
         await self.browser.fill(config.SELECTORS["quantity_input"], quantity_str)
-    
+
     # Backwards compatibility
     async def _old_set_quantity(self, quantity: Decimal) -> None:
         """
@@ -386,8 +386,9 @@ class AsyncTradingModule:
                 operation="_set_order_type_and_price",
                 context={"invalid_order": True, "order_type": str(order_type)},
             )
-        
+
         # Backwards compatibility
+
     async def _old_set_order_type_and_price(
         self, order_type: OrderType, price: Optional[Decimal]
     ) -> None:
@@ -408,8 +409,8 @@ class AsyncTradingModule:
             # Set limit order
             await self.browser.click(config.SELECTORS["old_order_type_dropdown"])
             await self.browser.click(config.SELECTORS["old_limit_order_option"])
-        
-        # Set limit price
+
+            # Set limit price
             limit_price_box = self.browser.get_by_text(
                 config.SELECTORS["old_limit_price_text"]
             )
@@ -420,12 +421,12 @@ class AsyncTradingModule:
             await self.browser.fill(
                 config.SELECTORS["old_limit_price_input"], formatted_price
             )
-        
+
         elif order_type == OrderType.MARKET:
             # Set market order
             await self.browser.click(config.SELECTORS["old_order_type_dropdown"])
             await self.browser.click(config.SELECTORS["old_market_order_option"])
-        
+
         else:
             # Unknown order type
             raise TradingError(
