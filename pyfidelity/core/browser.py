@@ -289,7 +289,9 @@ class AsyncBrowserManager:
         await self.page.wait_for_selector(selector, timeout=timeout, state=state)
 
     @browser_operation("click")
-    async def click(self, selector: str, timeout: Optional[int] = None) -> None:
+    async def click(
+        self, selector: str, timeout: Optional[int] = None, force: bool = False
+    ) -> None:
         """
         Click an element identified by selector.
 
@@ -309,7 +311,7 @@ class AsyncBrowserManager:
 
         timeout = timeout or config.timeouts.element_wait
 
-        await self.page.click(selector, timeout=timeout)
+        await self.page.click(selector, timeout=timeout, force=force)
 
     @browser_operation("fill")
     async def fill(

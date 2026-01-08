@@ -14,7 +14,7 @@ from decimal import Decimal
 from typing import Dict, List, Optional
 
 from ..config import config
-from ..exceptions import AccountError
+from ..exceptions import AccountError, BrowserError
 from ..models.account import Account, AccountType
 from ..models.position import Position, PositionType
 from ..utils.exception_handlers import account_operation
@@ -202,7 +202,20 @@ class AsyncAccountModule:
         await self.browser.wait_for_selector(
             config.SELECTORS["available_actions_button"]
         )
-        await self.browser.click(config.SELECTORS["available_actions_button"])
+
+        # Try normal click, fallback to force click on timeout
+        try:
+            await self.browser.click(config.SELECTORS["available_actions_button"])
+        except BrowserError as e:
+            # Only retry with force click for timeout errors
+            if e.context.get("playwright_error") == "TimeoutError":
+                # Force click bypasses actionability checks
+                await self.browser.click(
+                    config.SELECTORS["available_actions_button"], force=True
+                )
+            else:
+                # Re-raise non-timeout browser errors
+                raise
 
         async def download_callback():
             await self.browser.wait_for_selector(config.SELECTORS["download_menuitem"])
@@ -308,7 +321,12 @@ class AsyncAccountModule:
             # Skip disclaimer rows
             if any(
                 phrase in row["Account Number"]
-                for phrase in ("The data", "Brokerage services", "Date downloaded")
+                for phrase in (
+                    "The data",
+                    "Brokerage services",
+                    "Date downloaded",
+                    "Fidelity Crypto",
+                )
             ):
                 continue
 
