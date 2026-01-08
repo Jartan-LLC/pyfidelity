@@ -210,7 +210,7 @@ class AsyncAccountModule:
             # Only retry with force click for timeout errors
             if e.context.get("playwright_error") == "TimeoutError":
                 # Force click bypasses actionability checks
-                await self.browser.page.click(
+                await self.browser.click(
                     config.SELECTORS["available_actions_button"], force=True
                 )
             else:
