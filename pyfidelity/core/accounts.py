@@ -202,7 +202,7 @@ class AsyncAccountModule:
         await self.browser.wait_for_selector(
             config.SELECTORS["available_actions_button"]
         )
-        
+
         # Try normal click, fallback to force click on timeout
         try:
             await self.browser.click(config.SELECTORS["available_actions_button"])
@@ -321,7 +321,12 @@ class AsyncAccountModule:
             # Skip disclaimer rows
             if any(
                 phrase in row["Account Number"]
-                for phrase in ("The data", "Brokerage services", "Date downloaded")
+                for phrase in (
+                    "The data",
+                    "Brokerage services",
+                    "Date downloaded",
+                    "Fidelity Crypto",
+                )
             ):
                 continue
 
