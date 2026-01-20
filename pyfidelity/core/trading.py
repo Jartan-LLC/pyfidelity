@@ -85,11 +85,9 @@ class AsyncTradingModule:
 
         # Navigate to summary page
         await self.browser.goto(config.SUMMARY_URL)
-        await self.browser.wait_for_loading()
 
         # Navigate to trading page
         await self.browser.goto(config.TRADE_URL)
-        await self.browser.wait_for_loading()
 
         # Select account
         await self._select_account(order.account_number)
@@ -619,11 +617,9 @@ class AsyncTradingModule:
 
         # Navigate to summary page
         await self.browser.goto(config.SUMMARY_URL)
-        await self.browser.wait_for_loading()
 
         # Navigate to trading page
         await self.browser.goto(config.TRADE_URL)
-        await self.browser.wait_for_loading()
 
         # Select account
         await self._select_account(account_number)
