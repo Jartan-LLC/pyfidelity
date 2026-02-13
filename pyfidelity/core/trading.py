@@ -128,31 +128,33 @@ class AsyncTradingModule:
                     order.limit_price = last_price - Decimal("0.0001")
             await self._enable_extended_hours()
 
-        try:
-            # Set order action (buy/sell)
+        # Detect which UI version Fidelity is serving and use appropriate methods
+        if await self._is_new_ui():
             await self._set_order_action(order.action)
-
-            # Set quantity
             await self._set_quantity(order.quantity)
-
-            # Set order type and price
             await self._set_order_type_and_price(
                 order.order_type,
                 order.limit_price if order.order_type == OrderType.LIMIT else None,
             )
-        except BrowserError as e:
-            # Only use fallback for timeout errors (new UI elements not found)
-            if e.context.get("playwright_error") == "TimeoutError":
-                # Try old UI fallback selectors
-                await self._old_set_order_action(order.action)
-                await self._old_set_quantity(order.quantity)
-                await self._old_set_order_type_and_price(
-                    order.order_type,
-                    order.limit_price if order.order_type == OrderType.LIMIT else None,
-                )
-            else:
-                # Re-raise non-timeout browser errors
-                raise
+        else:
+            await self._old_set_order_action(order.action)
+            await self._old_set_quantity(order.quantity)
+            await self._old_set_order_type_and_price(
+                order.order_type,
+                order.limit_price if order.order_type == OrderType.LIMIT else None,
+            )
+
+        # Check for foreign settlement fee before previewing
+        if await self.browser.is_visible(config.SELECTORS["foreign_settlement_fee"]):
+            raise TradingError(
+                "Order aborted: foreign settlement fee detected",
+                operation="place_order",
+                context={
+                    "foreign_settlement_fee": True,
+                    "symbol": order.symbol,
+                    "account_number": order.account_number,
+                },
+            )
 
         # Preview the order
         await self._preview_order()
@@ -289,6 +291,19 @@ class AsyncTradingModule:
             if await self.browser.is_visible(config.SELECTORS["extended_hours_off"]):
                 await self.browser.click(config.SELECTORS["extended_hours_off"])
 
+    async def _is_new_ui(self) -> bool:
+        """
+        Detect whether Fidelity is serving the new segmented control UI or the old dropdown UI.
+
+        Checks for the presence of the new segmented buy button to determine
+        which UI version is active. Fidelity serves different UI versions to
+        different users.
+
+        Returns:
+            True if the new segmented control UI is detected, False for old dropdown UI.
+        """
+        return await self.browser.is_visible(config.SELECTORS["action_buy"])
+
     async def _set_order_action(self, action: OrderAction) -> None:
         """
         Set the order action (buy/sell) in the trading interface.
@@ -341,24 +356,18 @@ class AsyncTradingModule:
         await self.browser.click(config.SELECTORS["quantity_container"])
         await self.browser.fill(config.SELECTORS["quantity_input"], quantity_str)
 
-    # Backwards compatibility
     async def _old_set_quantity(self, quantity: Decimal) -> None:
         """
-        Set the order quantity in the trading interface.
+        Set the order quantity in the trading interface (old UI).
 
-        Clicks quantity field and enters the specified number of shares.
+        Clicks the quantity wrapper element to focus, then fills the input.
 
         Args:
             quantity: Number of shares to trade.
         """
-        # Click quantity field
-        await self.browser.click(config.SELECTORS["quantity_input"])
-
-        # Fill quantity
-        quantity_str = (
-            str(int(quantity)) if quantity % 1 == 0 else str(quantity)
-        )  # might be pointless distinction
-        await self.browser.fill(config.SELECTORS["quantity_text"], quantity_str)
+        quantity_str = str(int(quantity)) if quantity % 1 == 0 else str(quantity)
+        await self.browser.click(config.SELECTORS["old_quantity_container"])
+        await self.browser.fill(config.SELECTORS["quantity_input"], quantity_str)
 
     async def _set_order_type_and_price(
         self, order_type: OrderType, price: Optional[Decimal]
@@ -398,8 +407,6 @@ class AsyncTradingModule:
                 operation="_set_order_type_and_price",
                 context={"invalid_order": True, "order_type": str(order_type)},
             )
-
-        # Backwards compatibility
 
     async def _old_set_order_type_and_price(
         self, order_type: OrderType, price: Optional[Decimal]

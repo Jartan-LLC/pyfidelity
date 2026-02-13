@@ -99,6 +99,8 @@ class FidelityConfig:
         # Trading - Extended hours
         "extended_hours_trading": 'text="Extended hours trading"',
         "extended_hours_off": 'text="Extended hours trading: OffUntil 8:00 PM ET"',
+        # Trading - Fee detection
+        "foreign_settlement_fee": ':has-text("foreign settlement fee")',
         # Trading - Error messages
         "account_restricted_error": ':has-text("The account specified in this order is restricted.")',
         "insufficient_funds_error": ':has-text("The Estimated Order Value for this order exceeds your")',
@@ -117,14 +119,13 @@ class FidelityConfig:
         "old_action_dropdown": ".eq-ticket-action-label",
         "old_action_buy": '[role="option"]:has-text("Buy")',
         "old_action_sell": '[role="option"]:has-text("Sell")',
-        "old_quantity_input": "#eqt-mts-stock-quatity",
+        "old_quantity_container": "#eqt-mts-stock-quatity",
         "old_order_type_dropdown": "#dest-dropdownlist-button-ordertype",
         "old_limit_price_input": "#eqt-mts-limit-price",
         "old_limit_order_option": '[role="option"]:has-text("Limit")',
         "old_market_order_option": '[role="option"]:has-text("Market")',
         "old_limit_price_text": "Limit price",
         "old_limit_price_label": "Limit price",
-        "old_quantity_text": 'text="Quantity"',
     }
 
     @staticmethod
