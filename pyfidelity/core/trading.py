@@ -144,18 +144,6 @@ class AsyncTradingModule:
                 order.limit_price if order.order_type == OrderType.LIMIT else None,
             )
 
-        # Check for foreign settlement fee before previewing
-        if await self.browser.is_visible(config.SELECTORS["foreign_settlement_fee"]):
-            raise TradingError(
-                "Order aborted: foreign settlement fee detected",
-                operation="place_order",
-                context={
-                    "foreign_settlement_fee": True,
-                    "symbol": order.symbol,
-                    "account_number": order.account_number,
-                },
-            )
-
         # Preview the order
         await self._preview_order()
 
@@ -477,6 +465,18 @@ class AsyncTradingModule:
         Raises:
             TradingError: If account is restricted, has insufficient funds, preview validation fails, etc.
         """
+
+        # Check for foreign settlement fee
+        if await self.browser.is_visible(config.SELECTORS["foreign_settlement_fee"]):
+            raise TradingError(
+                "Order aborted: foreign settlement fee detected",
+                operation="place_order",
+                context={
+                    "foreign_settlement_fee": True,
+                    "symbol": order.symbol,
+                    "account_number": order.account_number,
+                },
+            )
 
         # Check for restricted account
         if await self.browser.is_visible(config.SELECTORS["account_restricted_error"]):
