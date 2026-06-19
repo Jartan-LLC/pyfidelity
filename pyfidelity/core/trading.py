@@ -250,7 +250,11 @@ class AsyncTradingModule:
         # Enter symbol
         await self.browser.click(config.SELECTORS["symbol_input"])
         await self.browser.fill(config.SELECTORS["symbol_input"], symbol)
-        await self.browser.press_key("Enter")
+
+        # Wait for autosuggest dropdown and click the exact symbol match
+        await self.browser.wait_for_selector(config.SELECTORS["symbol_autosuggest"])
+        exact_match_selector = f'.eq-ticket__type-ahead--result:has(.eq-ticket__type-ahead--symbol:text-is("{symbol.upper()}"))'
+        await self.browser.click(exact_match_selector)
 
         # Wait for quote panel
         await self.browser.wait_for_selector(

@@ -86,6 +86,7 @@ class FidelityConfig:
         "cash_available_withdraw": "tr:has(th:text('Cash available to withdraw')) td.pvd-table__data-cell--right",
         # Trading page
         "symbol_input": "#eq-ticket-dest-symbol",
+        "symbol_autosuggest": "#symbol-listbox-autosuggest",
         "quantity_container": ".eqt-quantity__container",
         "quantity_input": "#eqt-shared-quantity",
         "action_buy": 'label[for="buy-segment"]',
