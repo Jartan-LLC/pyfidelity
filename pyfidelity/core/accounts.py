@@ -200,13 +200,21 @@ class AsyncAccountModule:
         logger.debug("download_positions_csv: Navigating to positions page")
         await self.browser.goto(config.POSITIONS_URL)
         await self.browser.wait_for_loading()
-        logger.debug(f"download_positions_csv: Current URL after navigation: {self.browser.url}")
+        logger.debug(
+            f"download_positions_csv: Current URL after navigation: {self.browser.url}"
+        )
 
         # Check which UI elements are present (wrapped in try/except for safety)
         try:
-            has_available_actions = await self.browser.is_visible(config.SELECTORS["available_actions_button"])
-            has_kebab_download = await self.browser.is_visible("#kebabmenuitem-download")
-            has_kebab_trigger = await self.browser.is_visible("#posweb-grid_top-kebab_popover-button")
+            has_available_actions = await self.browser.is_visible(
+                config.SELECTORS["available_actions_button"]
+            )
+            has_kebab_download = await self.browser.is_visible(
+                "#kebabmenuitem-download"
+            )
+            has_kebab_trigger = await self.browser.is_visible(
+                "#posweb-grid_top-kebab_popover-button"
+            )
             logger.debug(
                 f"download_positions_csv: UI detection - "
                 f"available_actions_button={has_available_actions}, "
@@ -214,7 +222,9 @@ class AsyncAccountModule:
                 f"kebab_trigger={has_kebab_trigger}"
             )
         except Exception as e:
-            logger.debug(f"download_positions_csv: UI detection check failed (non-fatal): {e}")
+            logger.debug(
+                f"download_positions_csv: UI detection check failed (non-fatal): {e}"
+            )
 
         await self.browser.wait_for_selector(
             config.SELECTORS["available_actions_button"]
@@ -224,7 +234,9 @@ class AsyncAccountModule:
         # Try normal click, fallback to force click on timeout
         try:
             await self.browser.click(config.SELECTORS["available_actions_button"])
-            logger.debug("download_positions_csv: Normal click on available_actions_button succeeded")
+            logger.debug(
+                "download_positions_csv: Normal click on available_actions_button succeeded"
+            )
         except BrowserError as e:
             logger.debug(
                 f"download_positions_csv: Normal click failed - "
@@ -237,19 +249,29 @@ class AsyncAccountModule:
                 await self.browser.click(
                     config.SELECTORS["available_actions_button"], force=True
                 )
-                logger.debug("download_positions_csv: Force click on available_actions_button succeeded")
+                logger.debug(
+                    "download_positions_csv: Force click on available_actions_button succeeded"
+                )
             else:
                 # Re-raise non-timeout browser errors
                 raise
 
         # Check download_menuitem visibility after clicking actions button
-        download_visible = await self.browser.is_visible(config.SELECTORS["download_menuitem"])
-        logger.debug(f"download_positions_csv: download_menuitem visible after click = {download_visible}")
+        download_visible = await self.browser.is_visible(
+            config.SELECTORS["download_menuitem"]
+        )
+        logger.debug(
+            f"download_positions_csv: download_menuitem visible after click = {download_visible}"
+        )
 
         async def download_callback():
-            logger.debug("download_positions_csv: download_callback - waiting for download_menuitem selector")
+            logger.debug(
+                "download_positions_csv: download_callback - waiting for download_menuitem selector"
+            )
             await self.browser.wait_for_selector(config.SELECTORS["download_menuitem"])
-            logger.debug("download_positions_csv: download_callback - download_menuitem found, clicking")
+            logger.debug(
+                "download_positions_csv: download_callback - download_menuitem found, clicking"
+            )
             await self.browser.click(config.SELECTORS["download_menuitem"])
             logger.debug("download_positions_csv: download_callback - click completed")
 
@@ -270,7 +292,7 @@ class AsyncAccountModule:
             # Read CSV file content
             with open(positions_csv, "r", encoding="utf-8-sig") as f:
                 csv_content = f.read()
-            
+
             # Log CSV details for debugging
             csv_lines = csv_content.splitlines()
             logger.debug(
@@ -280,7 +302,9 @@ class AsyncAccountModule:
                 f"first_line={csv_lines[0][:200] if csv_lines else 'EMPTY'}"
             )
             if len(csv_lines) > 1:
-                logger.debug(f"download_positions_csv: CSV second line (first 200 chars): {csv_lines[1][:200]}")
+                logger.debug(
+                    f"download_positions_csv: CSV second line (first 200 chars): {csv_lines[1][:200]}"
+                )
         finally:
             # Clean up the downloaded file
             if os.path.exists(positions_csv):
@@ -352,7 +376,9 @@ class AsyncAccountModule:
             raise AccountError("CSV has no fieldnames", operation="parse_positions_csv")
 
         # Log actual fieldnames for debugging
-        logger.debug(f"_parse_positions_csv: CSV fieldnames found = {list(csv_reader.fieldnames)}")
+        logger.debug(
+            f"_parse_positions_csv: CSV fieldnames found = {list(csv_reader.fieldnames)}"
+        )
 
         # Build case-insensitive field name mapping (handles Fidelity changing casing)
         actual_fields_lower = {f.lower(): f for f in csv_reader.fieldnames}
@@ -363,7 +389,9 @@ class AsyncAccountModule:
                 field_map[required] = required
             elif required.lower() in actual_fields_lower:
                 field_map[required] = actual_fields_lower[required.lower()]
-                logger.debug(f"_parse_positions_csv: Mapped '{required}' -> '{field_map[required]}' (case mismatch)")
+                logger.debug(
+                    f"_parse_positions_csv: Mapped '{required}' -> '{field_map[required]}' (case mismatch)"
+                )
             else:
                 missing_fields.append(required)
 
@@ -432,9 +460,7 @@ class AsyncAccountModule:
                     f("Last Price Change")
                 )
             if f("Current Value"):
-                position.current_value = self._clean_currency_value(
-                    f("Current Value")
-                )
+                position.current_value = self._clean_currency_value(f("Current Value"))
             if f("Today's Gain/Loss Dollar"):
                 position.todays_gainloss_dollar = self._clean_currency_value(
                     f("Today's Gain/Loss Dollar")
