@@ -192,46 +192,95 @@ class AsyncAccountModule:
         """
 
         # Navigate to summary page
+        logger.debug("download_positions_csv: Navigating to summary page")
         await self.browser.goto(config.SUMMARY_URL)
         await self.browser.wait_for_loading()
 
         # Navigate to positions page
+        logger.debug("download_positions_csv: Navigating to positions page")
         await self.browser.goto(config.POSITIONS_URL)
         await self.browser.wait_for_loading()
+        logger.debug(f"download_positions_csv: Current URL after navigation: {self.browser.url}")
+
+        # Check which UI elements are present (wrapped in try/except for safety)
+        try:
+            has_available_actions = await self.browser.is_visible(config.SELECTORS["available_actions_button"])
+            has_kebab_download = await self.browser.is_visible("#kebabmenuitem-download")
+            has_kebab_trigger = await self.browser.is_visible("#posweb-grid_top-kebab_popover-button")
+            logger.debug(
+                f"download_positions_csv: UI detection - "
+                f"available_actions_button={has_available_actions}, "
+                f"kebab_download={has_kebab_download}, "
+                f"kebab_trigger={has_kebab_trigger}"
+            )
+        except Exception as e:
+            logger.debug(f"download_positions_csv: UI detection check failed (non-fatal): {e}")
 
         await self.browser.wait_for_selector(
             config.SELECTORS["available_actions_button"]
         )
+        logger.debug("download_positions_csv: available_actions_button selector found")
 
         # Try normal click, fallback to force click on timeout
         try:
             await self.browser.click(config.SELECTORS["available_actions_button"])
+            logger.debug("download_positions_csv: Normal click on available_actions_button succeeded")
         except BrowserError as e:
+            logger.debug(
+                f"download_positions_csv: Normal click failed - "
+                f"playwright_error={e.context.get('playwright_error')}, "
+                f"selector={e.context.get('selector')}"
+            )
             # Only retry with force click for timeout errors
             if e.context.get("playwright_error") == "TimeoutError":
                 # Force click bypasses actionability checks
                 await self.browser.click(
                     config.SELECTORS["available_actions_button"], force=True
                 )
+                logger.debug("download_positions_csv: Force click on available_actions_button succeeded")
             else:
                 # Re-raise non-timeout browser errors
                 raise
 
+        # Check download_menuitem visibility after clicking actions button
+        download_visible = await self.browser.is_visible(config.SELECTORS["download_menuitem"])
+        logger.debug(f"download_positions_csv: download_menuitem visible after click = {download_visible}")
+
         async def download_callback():
+            logger.debug("download_positions_csv: download_callback - waiting for download_menuitem selector")
             await self.browser.wait_for_selector(config.SELECTORS["download_menuitem"])
+            logger.debug("download_positions_csv: download_callback - download_menuitem found, clicking")
             await self.browser.click(config.SELECTORS["download_menuitem"])
+            logger.debug("download_positions_csv: download_callback - click completed")
 
         download = await self.browser.expect_download(download_callback)
+        logger.debug(
+            f"download_positions_csv: Download received - "
+            f"suggested_filename={download.suggested_filename}, "
+            f"url={download.url}"
+        )
 
         # Save to temp file (use tempfile.gettempdir() for cross-platform compatibility)
         current = tempfile.gettempdir()
         positions_csv = os.path.join(current, download.suggested_filename)
         await download.save_as(positions_csv)
+        logger.debug(f"download_positions_csv: File saved to {positions_csv}")
 
         try:
-            # Read cSV file content
+            # Read CSV file content
             with open(positions_csv, "r", encoding="utf-8-sig") as f:
                 csv_content = f.read()
+            
+            # Log CSV details for debugging
+            csv_lines = csv_content.splitlines()
+            logger.debug(
+                f"download_positions_csv: CSV content - "
+                f"total_length={len(csv_content)}, "
+                f"total_lines={len(csv_lines)}, "
+                f"first_line={csv_lines[0][:200] if csv_lines else 'EMPTY'}"
+            )
+            if len(csv_lines) > 1:
+                logger.debug(f"download_positions_csv: CSV second line (first 200 chars): {csv_lines[1][:200]}")
         finally:
             # Clean up the downloaded file
             if os.path.exists(positions_csv):
@@ -299,28 +348,46 @@ class AsyncAccountModule:
 
         # Check if fieldnames exist
         if not csv_reader.fieldnames:
+            logger.debug("_parse_positions_csv: CSV has no fieldnames at all")
             raise AccountError("CSV has no fieldnames", operation="parse_positions_csv")
 
-        # Check for missing fields
-        missing_fields = [
-            field for field in required_fields if field not in csv_reader.fieldnames
-        ]
+        # Log actual fieldnames for debugging
+        logger.debug(f"_parse_positions_csv: CSV fieldnames found = {list(csv_reader.fieldnames)}")
+
+        # Build case-insensitive field name mapping (handles Fidelity changing casing)
+        actual_fields_lower = {f.lower(): f for f in csv_reader.fieldnames}
+        field_map = {}
+        missing_fields = []
+        for required in required_fields:
+            if required in csv_reader.fieldnames:
+                field_map[required] = required
+            elif required.lower() in actual_fields_lower:
+                field_map[required] = actual_fields_lower[required.lower()]
+                logger.debug(f"_parse_positions_csv: Mapped '{required}' -> '{field_map[required]}' (case mismatch)")
+            else:
+                missing_fields.append(required)
+
         if missing_fields:
+            logger.debug(f"_parse_positions_csv: Missing fields = {missing_fields}")
             raise AccountError(
                 f"CSV missing required fields: {', '.join(missing_fields)}",
                 operation="parse_positions_csv",
                 context={"missing_fields": missing_fields},
             )
 
+        # Helper to access row fields using the case-insensitive mapping
+        def f(name):
+            return row[field_map[name]]
+
         # Gather row data
         for row in csv_reader:
             # Skip blank rows
-            if not row["Account Number"]:
+            if not f("Account Number"):
                 continue
 
             # Skip disclaimer rows
             if any(
-                phrase in row["Account Number"]
+                phrase in f("Account Number")
                 for phrase in (
                     "The data",
                     "Brokerage services",
@@ -331,70 +398,70 @@ class AsyncAccountModule:
                 continue
 
             # Skip pending activity rows
-            if row["Symbol"] == "Pending activity":
+            if f("Symbol") == "Pending activity":
                 continue
 
             # Skip managed accounts (start with "Y")
-            if row["Account Number"].startswith("Y"):
+            if f("Account Number").startswith("Y"):
                 continue
 
             # Setup position
             position = Position(
-                account_number=row["Account Number"].strip().upper(),
-                account_name=row["Account Name"].strip().upper(),
-                symbol=row["Symbol"].strip().upper(),
+                account_number=f("Account Number").strip().upper(),
+                account_name=f("Account Name").strip().upper(),
+                symbol=f("Symbol").strip().upper(),
                 type=(
                     PositionType.CASH
-                    if row["Symbol"].strip().upper() in CASH_SYMBOLS
+                    if f("Symbol").strip().upper() in CASH_SYMBOLS
                     else PositionType.LONG
                 ),
                 margin=(
-                    False if row["Type"].strip().upper() == "CASH" else True
-                ),  # TODO check if this actually works for magin positions
+                    False if f("Type").strip().upper() == "CASH" else True
+                ),  # TODO check if this actually works for margin positions
             )
 
             # Add remaining details as available
 
-            position.description = row["Description"].strip()
-            if row["Quantity"]:
-                position.quantity = self._clean_currency_value(row["Quantity"])
-            if row["Last Price"]:
-                position.last_price = self._clean_currency_value(row["Last Price"])
-            if row["Last Price Change"]:
+            position.description = f("Description").strip()
+            if f("Quantity"):
+                position.quantity = self._clean_currency_value(f("Quantity"))
+            if f("Last Price"):
+                position.last_price = self._clean_currency_value(f("Last Price"))
+            if f("Last Price Change"):
                 position.last_price_change = self._clean_currency_value(
-                    row["Last Price Change"]
+                    f("Last Price Change")
                 )
-            if row["Current Value"]:
+            if f("Current Value"):
                 position.current_value = self._clean_currency_value(
-                    row["Current Value"]
+                    f("Current Value")
                 )
-            if row["Today's Gain/Loss Dollar"]:
+            if f("Today's Gain/Loss Dollar"):
                 position.todays_gainloss_dollar = self._clean_currency_value(
-                    row["Today's Gain/Loss Dollar"]
+                    f("Today's Gain/Loss Dollar")
                 )
-            if row["Today's Gain/Loss Percent"]:
+            if f("Today's Gain/Loss Percent"):
                 position.todays_gainloss_percent = self._clean_percent_value(
-                    row["Today's Gain/Loss Percent"]
+                    f("Today's Gain/Loss Percent")
                 )
-            if row["Total Gain/Loss Dollar"]:
+            if f("Total Gain/Loss Dollar"):
                 position.total_gainloss_dollar = self._clean_currency_value(
-                    row["Total Gain/Loss Dollar"]
+                    f("Total Gain/Loss Dollar")
                 )
-            if row["Total Gain/Loss Percent"]:
+            if f("Total Gain/Loss Percent"):
                 position.total_gainloss_percent = self._clean_percent_value(
-                    row["Total Gain/Loss Percent"]
+                    f("Total Gain/Loss Percent")
                 )
-            if row["Percent Of Account"]:
+            if f("Percent Of Account"):
                 position.percent_of_account = self._clean_percent_value(
-                    row["Percent Of Account"]
+                    f("Percent Of Account")
                 )
-            if row["Cost Basis Total"]:
+            if f("Cost Basis Total"):
                 position.cost_basis_total = self._clean_currency_value(
-                    row["Cost Basis Total"]
+                    f("Cost Basis Total")
                 )
-            if row["Average Cost Basis"]:
+            if f("Average Cost Basis"):
                 position.average_cost_basis = self._clean_currency_value(
-                    row["Average Cost Basis"]
+                    f("Average Cost Basis")
                 )
 
             # Add timestamp
