@@ -229,7 +229,7 @@ The PyFidelity library is structured as an async-first client library for intera
 ```
 FidelityAsyncClient.login()
 ├── AsyncAuthModule.login()
-│   ├── AsyncBrowserManager.start()
+│   ├── AsyncBrowserManager.start(browser_state) [persistent cookies from session file, if any]
 │   ├── AsyncBrowserManager.goto(LOGIN_URL)
 │   ├── AsyncBrowserManager.fill() [username/password]
 │   ├── AsyncBrowserManager.click() [login button]
@@ -266,6 +266,10 @@ FidelityAsyncClient.load_session()
 └── AsyncAuthModule.restore_from_session()
     ├── AsyncBrowserManager.start(browser_state)
     └── AsyncAuthModule.validate_session()
+
+FidelityAsyncClient.close()
+├── FidelityAsyncClient.save_session() [if this client loaded or saved the session file and is authenticated]
+└── AsyncBrowserManager.close()
 ```
 
 ### Account Data Retrieval Flow

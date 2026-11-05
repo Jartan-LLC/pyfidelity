@@ -144,6 +144,7 @@ class AsyncAuthModule:
         username: str,
         password: str,
         save_device: bool = True,
+        browser_state: Optional[dict] = None,
     ) -> bool:
         """
         Login to Fidelity with comprehensive 2FA handling.
@@ -156,6 +157,8 @@ class AsyncAuthModule:
             username: Fidelity username.
             password: Fidelity password.
             save_device: Whether to save device for future logins to reduce 2FA prompts.
+            browser_state: Optional Playwright storage state to start the browser
+                with, so Fidelity recognizes a device it has seen before.
 
         Returns:
             True if login successful and session established.
@@ -173,7 +176,7 @@ class AsyncAuthModule:
             username, password = self._validate_login_params(username, password)
 
             # Start browser
-            await self.browser.start()
+            await self.browser.start(browser_state=browser_state)
 
             # Start with base Fidelity page
             await self.browser.goto(config.BASE_URL)
