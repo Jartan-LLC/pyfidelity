@@ -258,7 +258,7 @@ class TestExceptionWrapping:
                 await browser.goto("https://example.com")
 
             # Check that the exception was properly wrapped
-            assert exc_info.value.operation == "navigate"
+            assert exc_info.value.operation == "goto"
             assert exc_info.value.context["url"] == "https://example.com"
             assert isinstance(exc_info.value.__cause__, PlaywrightTimeoutError)
 
@@ -297,7 +297,7 @@ class TestExceptionWrapping:
             await browser.goto("https://example.com")
 
         assert exc_info.value.context["not_initialized"] is True
-        assert exc_info.value.operation == "navigate"
+        assert exc_info.value.operation == "goto"
 
     @pytest.mark.asyncio
     async def test_already_wrapped_exception_not_rewrapped(self):
