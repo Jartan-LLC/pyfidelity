@@ -6,6 +6,8 @@ into a single, easy-to-use client.
 """
 
 import json
+import os
+import tempfile
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -369,9 +371,24 @@ class FidelityAsyncClient:
         # Ensure directory exists
         self.session_file_path.parent.mkdir(parents=True, exist_ok=True)
 
-        # Save to JSON file
-        with open(self.session_file_path, "w") as f:
-            json.dump(session_dict, f, indent=2)
+        # Write a temporary file and swap it in, so a crash mid-write leaves the
+        # previous session intact instead of a truncated file that breaks
+        # load_session() on every later run.
+        fd, tmp_path = tempfile.mkstemp(
+            dir=self.session_file_path.parent,
+            prefix=f".{self.session_file_path.name}.",
+            suffix=".tmp",
+        )
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump(session_dict, f, indent=2)
+            os.replace(tmp_path, self.session_file_path)
+        except BaseException:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass  # Keep the original error, not a cleanup failure
+            raise
 
         self._session_file_in_use = True
         return True

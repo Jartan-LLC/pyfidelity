@@ -258,7 +258,7 @@ FidelityAsyncClient.save_session()
 │   ├── AsyncBrowserManager.get_state() [browser state]
 │   └── Return SessionData object
 ├── Convert SessionData to JSON dict
-└── Write to session file
+└── Write to a temporary file, then replace the session file (never left half-written)
 
 FidelityAsyncClient.load_session()
 ├── Read JSON from session file

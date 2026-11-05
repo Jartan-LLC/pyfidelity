@@ -147,6 +147,26 @@ async def test_close_saves_cookies_rotated_during_the_run(tmp_path):
 @pytest.mark.unit
 @pytest.mark.auth
 @pytest.mark.asyncio
+async def test_failed_save_keeps_previous_session_file(tmp_path):
+    """A write that fails partway leaves the last good session, not a fragment."""
+    session_file = tmp_path / "session.json"
+    good = {"cookies": [DEVICE_COOKIE], "origins": ORIGINS}
+    client = client_with_live_session(session_file, good)
+    await client.save_session()
+
+    # json.dump writes the leading fields before reaching this and failing.
+    unserializable = {"cookies": [object()], "origins": []}
+    client.auth.get_current_session_data.return_value = session_data(unserializable)
+    with pytest.raises(TypeError):
+        await client.save_session()
+
+    assert json.loads(session_file.read_text())["browser_state"] == good
+    assert [p.name for p in tmp_path.iterdir()] == ["session.json"]
+
+
+@pytest.mark.unit
+@pytest.mark.auth
+@pytest.mark.asyncio
 async def test_close_leaves_session_file_alone_unless_already_used(tmp_path):
     """login(save_session=False) stays an opt-out: close() writes nothing."""
     session_file = tmp_path / "session.json"
