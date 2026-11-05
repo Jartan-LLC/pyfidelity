@@ -144,3 +144,6 @@ tests/integration/.session/
 *.swp
 *.swo
 *~
+
+# Agent working files (plans, notes, local credentials)
+.claude/workspace/*
