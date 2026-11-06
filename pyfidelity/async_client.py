@@ -39,6 +39,7 @@ class FidelityAsyncClient:
     Args:
         headless: Whether to run browser in headless mode for automation.
         session_file_path: Optional path to save/load session data for persistence.
+            A str is converted to a Path; an empty string means no session file.
         timezone_id: IANA time zone the browser reports, such as "America/New_York".
 
     Attributes:
@@ -64,7 +65,7 @@ class FidelityAsyncClient:
     def __init__(
         self,
         headless: bool = True,
-        session_file_path: Optional[Path] = None,
+        session_file_path: Optional[Union[str, Path]] = None,
         timezone_id: Optional[str] = None,
     ):
         """
@@ -73,6 +74,8 @@ class FidelityAsyncClient:
         Args:
             headless: Whether to run browser in headless mode for automation.
             session_file_path: Optional path to save/load session data (JSON file).
+                A str is converted to a Path; an empty string means no session
+                file.
             timezone_id: IANA time zone the browser reports, such as
                 "America/New_York". None leaves the host's, which is UTC in
                 most containers. The session file does not keep it: pass the
@@ -118,7 +121,7 @@ class FidelityAsyncClient:
     async def open(
         cls,
         headless: bool = True,
-        session_file_path: Optional[Path] = None,
+        session_file_path: Optional[Union[str, Path]] = None,
         timezone_id: Optional[str] = None,
     ) -> "FidelityAsyncClient":
         """
@@ -130,6 +133,8 @@ class FidelityAsyncClient:
         Args:
             headless: Whether to run browser in headless mode.
             session_file_path: Optional path to save/load session data (JSON file).
+                A str is converted to a Path; an empty string means no session
+                file.
             timezone_id: IANA time zone the browser reports; see __init__.
 
         Returns:
