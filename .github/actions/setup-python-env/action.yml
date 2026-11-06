@@ -29,7 +29,7 @@ runs:
       run: |
         pip install -e .
 
-    - name: Install Playwright browsers
+    - name: Install Camoufox browser
       shell: bash
       run: |
-        playwright install firefox
+        python -m camoufox fetch

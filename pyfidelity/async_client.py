@@ -6,13 +6,15 @@ into a single, easy-to-use client.
 """
 
 import json
+import os
+import tempfile
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import Dict, List, Literal, Optional, Union
+from typing import Dict, List, Literal, Optional, Tuple, Union
 
 from .core.accounts import AsyncAccountModule
-from .core.auth import AsyncAuthModule
+from .core.auth import FINGERPRINT_METADATA_KEY, AsyncAuthModule
 from .core.browser import AsyncBrowserManager
 from .core.trading import AsyncTradingModule
 from .exceptions import AuthenticationError
@@ -72,6 +74,9 @@ class FidelityAsyncClient:
             # Convert to Path object
             session_file_path = Path(self.session_file_path)
         self.session_file_path = session_file_path
+        # Set once this client loads or saves the session file; close() then
+        # saves it again so cookies Fidelity rotated during the run are kept.
+        self._session_file_in_use = False
 
         # Initialize browser
         self.browser = AsyncBrowserManager(headless=headless)
@@ -126,7 +131,24 @@ class FidelityAsyncClient:
 
         Closes browser instances and cleans up all allocated resources.
         Safe to call multiple times.
+
+        If this client loaded or saved its session file and is still
+        authenticated, saves the session first. Fidelity rotates device and
+        bot-check cookies during a visit; a real browser keeps the new ones,
+        and reusing stale ones makes the next login look less familiar.
         """
+        if (
+            self._session_file_in_use
+            and self.browser.context is not None
+            and self.is_authenticated
+        ):
+            try:
+                await self.save_session()
+            except Exception as e:
+                # Saving is best-effort: it must not stop the browser closing
+                # or replace an exception the caller is already handling.
+                logger.warning(f"Could not save session on close: {e!r}")
+
         await self.browser.close()
 
     # Authentication methods
@@ -163,7 +185,19 @@ class FidelityAsyncClient:
             ValidationError: If username or password validation fails.
             BrowserError: If browser operations fail.
         """
-        await self.auth.login(username, password, save_device)
+        if not self.session_file_path:
+            logger.warning(
+                "No session_file_path: this login presents a new device to "
+                "Fidelity, and the device cannot be remembered for later runs"
+            )
+        browser_state, fingerprint = self._saved_device()
+        await self.auth.login(
+            username,
+            password,
+            save_device,
+            browser_state=browser_state,
+            fingerprint=fingerprint,
+        )
 
         # Optionally save session after successful login
         if save_session:
@@ -268,6 +302,48 @@ class FidelityAsyncClient:
 
     # Session management methods
 
+    def _saved_device(self) -> Tuple[Optional[dict], Optional[dict]]:
+        """
+        Get the device a fresh login should present: its cookies and fingerprint.
+
+        A real browser keeps its persistent cookies after a session ends, so
+        Fidelity recognizes it as a returning device. Logging in from an empty
+        cookie jar, or with a new fingerprint, looks like a new device every
+        time, and Fidelity rate-limits those logins. Mirrors a browser restart:
+        keeps unexpired persistent cookies and local storage from the session
+        file, drops session cookies (expires == -1), including the stale login
+        itself, and reuses the saved Camoufox fingerprint.
+
+        Returns:
+            (Playwright storage state, Camoufox fingerprint); either is None when
+            the session file lacks it. Both are None if there is no usable
+            session file. An unreadable file is logged and ignored so it never
+            blocks a login.
+        """
+        if not self.session_file_path or not self.session_file_path.exists():
+            return None, None
+
+        try:
+            with open(self.session_file_path, "r") as f:
+                saved = json.load(f)
+            state = saved["browser_state"]
+            now = datetime.now(timezone.utc).timestamp()
+            browser_state = {
+                "cookies": [
+                    cookie
+                    for cookie in state.get("cookies", [])
+                    if (cookie.get("expires") or -1) > now
+                ],
+                "origins": state.get("origins", []),
+            }
+            fingerprint = (saved.get("metadata") or {}).get(FINGERPRINT_METADATA_KEY)
+            return browser_state, fingerprint
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            logger.warning(
+                f"Ignoring unreadable session file {self.session_file_path}: {e!r}"
+            )
+            return None, None
+
     async def save_session(self) -> bool:
         """
         Save current session data and browser state to configured file.
@@ -308,10 +384,26 @@ class FidelityAsyncClient:
         # Ensure directory exists
         self.session_file_path.parent.mkdir(parents=True, exist_ok=True)
 
-        # Save to JSON file
-        with open(self.session_file_path, "w") as f:
-            json.dump(session_dict, f, indent=2)
+        # Write a temporary file and swap it in, so a crash mid-write leaves the
+        # previous session intact instead of a truncated file that breaks
+        # load_session() on every later run.
+        fd, tmp_path = tempfile.mkstemp(
+            dir=self.session_file_path.parent,
+            prefix=f".{self.session_file_path.name}.",
+            suffix=".tmp",
+        )
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump(session_dict, f, indent=2)
+            os.replace(tmp_path, self.session_file_path)
+        except BaseException:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass  # Keep the original error, not a cleanup failure
+            raise
 
+        self._session_file_in_use = True
         return True
 
     async def load_session(self) -> bool:
@@ -362,7 +454,10 @@ class FidelityAsyncClient:
         session_data = SessionData(**session_kwargs)
 
         # Delegate restoration to auth module
-        return await self.auth.restore_from_session(session_data)
+        restored = await self.auth.restore_from_session(session_data)
+        if restored:
+            self._session_file_in_use = True
+        return restored
 
     async def clear_session(self) -> bool:
         """

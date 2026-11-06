@@ -90,7 +90,7 @@ The PyFidelity library is structured as an async-first client library for intera
 **File**: `pyfidelity/core/browser.py`
 
 **Primary Responsibilities**:
-- Playwright browser lifecycle management (Firefox with stealth)
+- Playwright browser lifecycle management (Camoufox, with the session's fingerprint)
 - Page navigation and interaction utilities
 - Cookie and session state extraction/restoration
 - Fidelity-specific loading detection and waiting
@@ -107,7 +107,7 @@ The PyFidelity library is structured as an async-first client library for intera
 
 **Dependencies**:
 - `playwright` - Browser automation framework
-- `playwright_stealth` - Stealth mode for detection avoidance
+- `camoufox` - Firefox build that hides automation inside the browser; its fingerprint is saved with the session
 - `config.FidelityConfig` - For browser settings and selectors
 - `exceptions` - For browser-specific errors
 
@@ -229,7 +229,7 @@ The PyFidelity library is structured as an async-first client library for intera
 ```
 FidelityAsyncClient.login()
 ├── AsyncAuthModule.login()
-│   ├── AsyncBrowserManager.start()
+│   ├── AsyncBrowserManager.start(browser_state) [persistent cookies from session file, if any]
 │   ├── AsyncBrowserManager.goto(LOGIN_URL)
 │   ├── AsyncBrowserManager.fill() [username/password]
 │   ├── AsyncBrowserManager.click() [login button]
@@ -258,7 +258,7 @@ FidelityAsyncClient.save_session()
 │   ├── AsyncBrowserManager.get_state() [browser state]
 │   └── Return SessionData object
 ├── Convert SessionData to JSON dict
-└── Write to session file
+└── Write to a temporary file, then replace the session file (never left half-written)
 
 FidelityAsyncClient.load_session()
 ├── Read JSON from session file
@@ -266,6 +266,10 @@ FidelityAsyncClient.load_session()
 └── AsyncAuthModule.restore_from_session()
     ├── AsyncBrowserManager.start(browser_state)
     └── AsyncAuthModule.validate_session()
+
+FidelityAsyncClient.close()
+├── FidelityAsyncClient.save_session() [if this client loaded or saved the session file and is authenticated]
+└── AsyncBrowserManager.close()
 ```
 
 ### Account Data Retrieval Flow

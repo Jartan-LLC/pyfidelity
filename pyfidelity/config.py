@@ -5,11 +5,8 @@ Centralizes URLs, selectors, timeouts, and other configuration settings.
 """
 
 import os
-import platform
 from dataclasses import dataclass
 from typing import Any, Dict
-
-from fake_useragent import UserAgent
 
 
 @dataclass
@@ -18,12 +15,6 @@ class BrowserConfig:
 
     headless: bool = True
     timeout: int = 15000  # milliseconds
-
-    # Stealth settings
-    stealth_enabled: bool = True
-    disable_webgl: bool = True
-    disable_software_rasterizer: bool = True
-    useragent: str = None
 
 
 @dataclass
@@ -57,7 +48,14 @@ class FidelityConfig:
         "totp_input": 'input[placeholder="XXXXXX"]',
         "continue_button": 'button:has-text("Continue")',
         "submit_button": 'button:has-text("Submit")',
-        "save_device_checkbox": 'label:has-text("Don\'t ask me again")',
+        # "Remember this device" on the current 2FA page: a pvd checkbox whose
+        # native input sits in its shadow root under a separate label that
+        # receives clicks, so target the label (is_checked() reads its input).
+        # The second label is the older UI's.
+        "save_device_checkbox": (
+            'label[for="dom-trust-device-checkbox"], '
+            'label:has-text("Don\'t ask me again")'
+        ),
         # Authentication error messages
         "invalid_credentials": 'p:has-text("You\'ve entered an incorrect username or password")',
         "rate_limit_error": 'h1:has-text("Sorry, we can\'t complete this action right now.")',
@@ -157,19 +155,6 @@ class FidelityConfig:
             os.getenv("FIDELITY_HEADLESS", "true").lower() == "true"
         )
         config.browser.timeout = int(os.getenv("FIDELITY_TIMEOUT", "30000"))
-
-        # Map current OS to fake_useragent OS names
-        system = platform.system()
-        os_mapping = {
-            "Windows": "Windows",
-            "Darwin": "Mac OS X",  # macOS
-            "Linux": "Linux",
-        }
-        current_os = os_mapping.get(system, "Windows")  # Default to Windows if unknown
-
-        # Generate a random Firefox user agent matching the current OS
-        ua = UserAgent(browsers=["Firefox"], os=[current_os])
-        config.browser.useragent = ua.random
 
         return config
 

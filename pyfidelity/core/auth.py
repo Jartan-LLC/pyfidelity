@@ -26,6 +26,10 @@ from .browser import AsyncBrowserManager
 
 logger = get_logger(__name__)
 
+# SessionData.metadata key holding the Camoufox fingerprint, so the session
+# file keeps the device's identity along with its cookies.
+FINGERPRINT_METADATA_KEY = "camoufox_fingerprint"
+
 
 class AsyncAuthModule:
     """
@@ -144,6 +148,8 @@ class AsyncAuthModule:
         username: str,
         password: str,
         save_device: bool = True,
+        browser_state: Optional[dict] = None,
+        fingerprint: Optional[dict] = None,
     ) -> bool:
         """
         Login to Fidelity with comprehensive 2FA handling.
@@ -156,6 +162,10 @@ class AsyncAuthModule:
             username: Fidelity username.
             password: Fidelity password.
             save_device: Whether to save device for future logins to reduce 2FA prompts.
+            browser_state: Optional Playwright storage state to start the browser
+                with, so Fidelity recognizes a device it has seen before.
+            fingerprint: Optional Camoufox fingerprint of that device; a new one
+                is generated when None.
 
         Returns:
             True if login successful and session established.
@@ -173,7 +183,9 @@ class AsyncAuthModule:
             username, password = self._validate_login_params(username, password)
 
             # Start browser
-            await self.browser.start()
+            await self.browser.start(
+                browser_state=browser_state, fingerprint=fingerprint
+            )
 
             # Start with base Fidelity page
             await self.browser.goto(config.BASE_URL)
@@ -182,9 +194,9 @@ class AsyncAuthModule:
             # Navigate to login page
             await self.browser.goto(config.LOGIN_URL, wait_until="domcontentloaded")
 
-            # Fill login form
-            await self.browser.fill(config.SELECTORS["username_input"], username)
-            await self.browser.fill(config.SELECTORS["password_input"], password)
+            # Type the credentials key by key, as a person would
+            await self.browser.type_text(config.SELECTORS["username_input"], username)
+            await self.browser.type_text(config.SELECTORS["password_input"], password)
             await self.browser.click(config.SELECTORS["login_button"])
 
             # Wait for page to load
@@ -362,7 +374,7 @@ class AsyncAuthModule:
             code: Verification code to submit.
         """
         # Fill the code
-        await self.browser.fill(config.SELECTORS["sms_code_input"], code)
+        await self.browser.type_text(config.SELECTORS["sms_code_input"], code)
 
         # Submit the code
         if await self.browser.is_visible(config.SELECTORS["continue_button"]):
@@ -373,23 +385,28 @@ class AsyncAuthModule:
         # Wait for navigation
         await self.browser.wait_for_loading()
 
-    async def _save_device(self) -> None:  # TODO refactor
+    async def _save_device(self) -> None:
         """
-        Check the save device checkbox if available.
+        Tick the 2FA page's remember-this-device checkbox, if it is shown.
 
-        Attempts to check the "Don't ask me again" or similar checkbox
-        to save the device for future logins and reduce 2FA prompts.
+        A remembered device skips 2FA on later logins and is one Fidelity
+        trusts. Safe to call more than once: the SMS path calls it from both
+        _handle_2fa() and submit_2fa(), and clicking an already-ticked box
+        would untick it.
         """
-        save_device_selector = config.SELECTORS["save_device_checkbox"]
-        if await self.browser.is_visible(save_device_selector):
-            await self.browser.click(save_device_selector)
+        selector = config.SELECTORS["save_device_checkbox"]
+        if not await self.browser.is_visible(selector):
+            logger.debug("_save_device: no remember-device checkbox on this page")
+            return
+        if await self.browser.is_checked(selector):
+            return
 
-            # # Verify it was checked
-            # checkbox_checked = await self.browser.is_checked(
-            #     f"{save_device_selector} input"
-            # )
-            # if not checkbox_checked:
-            #     logger.warning("Failed to check 'Don't ask me again' checkbox")
+        await self.browser.click(selector)
+        if not await self.browser.is_checked(selector):
+            logger.warning(
+                "_save_device: remember-device checkbox did not stay checked; "
+                "this login will not be remembered"
+            )
 
     @auth_operation("logout")
     async def logout(self) -> None:
@@ -432,6 +449,7 @@ class AsyncAuthModule:
 
         # Update browser state in session data
         self._session_data.browser_state = browser_state
+        self._session_data.metadata[FINGERPRINT_METADATA_KEY] = self.browser.fingerprint
 
         return self._session_data
 
@@ -517,8 +535,11 @@ class AsyncAuthModule:
             # Store session data as our single source of truth
             self._session_data = session_data
 
-            # Start browser with restored state
-            await self.browser.start(browser_state=session_data.browser_state)
+            # Start browser with restored state, as the same device
+            await self.browser.start(
+                browser_state=session_data.browser_state,
+                fingerprint=(session_data.metadata or {}).get(FINGERPRINT_METADATA_KEY),
+            )
 
             # Validate the restored session
             return await self.validate_session()

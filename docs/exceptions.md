@@ -265,15 +265,26 @@ async def login_with_2fa(client, username, password):
 
 ### Rate Limiting
 
+Fidelity blocks logins from devices it does not recognize, and the block
+typically lasts a day or more. A browser Fidelity already knows can still log in
+from the same network meanwhile. Every attempt while blocked can extend it, so
+do not retry automatically.
+
+Keep the session file between runs and log in as rarely as possible: restore the
+saved session first, and log in only when that fails. A new login starts from
+the device cookies and browser fingerprint in the session file, and `close()`
+saves the cookies Fidelity rotated during the run, so the client stays a device
+Fidelity has seen before.
+
 ```python
-try:
-    await client.login(username, password)
-except AuthenticationError as e:
-    if e.context.get("rate_limited"):
-        # Wait before retrying
-        wait_time = e.context.get("retry_after", 300)
-        print(f"Rate limited. Waiting {wait_time} seconds...")
-        await asyncio.sleep(wait_time)
+client = await FidelityAsyncClient.open(session_file_path=session_file)
+if not await client.load_session():
+    try:
+        await client.login(username, password, save_session=True)
+    except AuthenticationError as e:
+        if e.context.get("rate_limited"):
+            # Stop here; retry manually after the block lifts, not in a loop.
+            raise
 ```
 
 ### Session Expiration

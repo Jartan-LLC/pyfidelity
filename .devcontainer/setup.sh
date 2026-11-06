@@ -54,9 +54,9 @@ run_command pip install -r requirements-dev.txt
 echo "Installing pyfidelity in development mode..."
 run_command pip install -e .
 
-# Install Playwright browsers and dependencies
-echo "Installing Playwright and Firefox..."
-run_command python -m playwright install firefox
+# Install the Camoufox browser, plus the system libraries Firefox builds need
+echo "Installing Camoufox..."
+run_command python -m camoufox fetch
 run_command python -m playwright install-deps firefox
 
 # Verify installation
