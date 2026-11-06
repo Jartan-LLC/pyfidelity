@@ -15,9 +15,9 @@ else:
 def read_requirements(filename):
     """Read requirements from a file, ignoring comments and empty lines.
 
-    A missing file raises instead of returning no requirements: the wheel is
-    built from the sdist, and an empty list there publishes a package that
-    declares no dependencies. MANIFEST.in puts the files in the sdist.
+    Raises FileNotFoundError if the file is missing, so the build fails rather
+    than producing a package that declares no dependencies. The wheel is built
+    from the sdist, so MANIFEST.in must put these files in it.
     """
     req_path = Path(__file__).parent / filename
     with open(req_path, "r", encoding="utf-8") as f:
