@@ -281,7 +281,7 @@ FidelityAsyncClient.get_accounts()
 │   │   ├── Parse account dropdown options
 │   │   ├── Extract account numbers and names
 │   │   ├── Determine account types from names
-│   │   └── Get balances for each account
+│   │   └── Get balances for each account [AccountError if one is unreadable]
 │   ├── AsyncAccountModule.get_positions()
 │   │   ├── AsyncAccountModule.download_positions_csv()
 │   │   │   ├── AsyncBrowserManager.goto(POSITIONS_URL)

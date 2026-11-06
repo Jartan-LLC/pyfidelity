@@ -93,6 +93,9 @@ except AccountError as e:
     # Context provides additional details
     if e.context.get("csv_parsing_error"):
         print("Failed to parse account data")
+    elif e.context.get("field") in ("total_value", "available_cash"):
+        # A balance on the transfer page was empty or not an amount, e.g. "--"
+        print(f"Unreadable {e.context['field']}: {e.context['text']!r}")
 ```
 
 ### Browser Exceptions
@@ -336,7 +339,7 @@ except TradingError as e:
 | **TOTPCodeRequired** | TOTP app code needed | `2fa_type: "totp"` |
 | **AppNotificationRequired** | App approval needed | `2fa_type: "app_notification"` |
 | **TradingError** | Order/trading failures | `insufficient_funds`, `position_not_owned`, `account_restricted`, `invalid_order` |
-| **AccountError** | Account data retrieval issues | `account_number`, `not_found`, `access_denied` |
+| **AccountError** | Account data retrieval issues, unreadable balances | `account_number`, `not_found`, `access_denied`, `field`, `text` |
 | **BrowserError** | Browser automation failures | `url`, `selector`, `timeout`, `not_initialized` |
 | **ValidationError** | Input validation failures | `field`, `value`, `requirement` |
 | **NetworkError** | Network/connection issues | `status_code`, `url` |
