@@ -105,6 +105,23 @@ async def test_type_text_types_each_key_after_clearing_the_field():
 
 @pytest.mark.unit
 @pytest.mark.asyncio
+async def test_launch_keeps_the_cursor_direct():
+    """Camoufox's humanized cursor stays off: its curved paths hover Fidelity's
+    top navigation, whose submenu then covers the trade ticket's controls."""
+    context = Mock(new_page=AsyncMock())
+    launch = AsyncMock(return_value=Mock(new_context=AsyncMock(return_value=context)))
+    playwright = Mock(start=AsyncMock())
+
+    with patch("pyfidelity.core.browser.AsyncNewBrowser", launch), patch(
+        "pyfidelity.core.browser.async_playwright", return_value=playwright
+    ):
+        await AsyncBrowserManager(headless=True).start(fingerprint={"saved": True})
+
+    assert launch.await_args.kwargs["humanize"] is False
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
 async def test_type_text_requires_started_browser():
     manager = AsyncBrowserManager(headless=True)
 

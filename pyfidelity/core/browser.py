@@ -136,12 +136,14 @@ class AsyncBrowserManager:
         self.playwright = await async_playwright().start()
         # Camoufox's own launcher, not playwright.firefox.launch(): it also sets
         # the context defaults its fingerprint relies on (no fixed viewport).
+        # humanize stays off: its curved cursor paths hover Fidelity's top
+        # navigation, whose submenu then covers the trade ticket's controls.
         self.browser = await AsyncNewBrowser(
             self.playwright,
             headless=self.headless,
             fingerprint=self.fingerprint,
             os=host_os(),
-            humanize=True,
+            humanize=False,
             locale="en-US",
         )
         self.context = await self.browser.new_context(storage_state=browser_state)
