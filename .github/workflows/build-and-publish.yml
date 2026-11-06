@@ -128,10 +128,12 @@ jobs:
 
     # pip-audit resolves requirements.txt in a venv of its own, so the runner's
     # packages and the scanners' own dependencies stay out of the audit.
+    # setup.py reads install_requires from requirements.txt; if the runtime
+    # dependencies move out of it, change -r.
     - name: Audit dependencies with pip-audit
+      if: ${{ !cancelled() }}
       run: |
-        pip-audit -r requirements.txt --desc on -f json -o pip-audit-report.json || true
-        pip-audit -r requirements.txt --desc on
+        pip-audit -r requirements.txt --desc on -f json -o pip-audit-report.json
 
     - name: Upload security reports
       uses: actions/upload-artifact@v4
