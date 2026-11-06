@@ -154,10 +154,10 @@ class AsyncBrowserManager:
             humanize=False,
             locale="en-US",
         )
-        # The time zone goes on the context, as Camoufox's own new-context helper
-        # sets it: its launch config property for it raises a leak warning that
-        # only i_know_what_im_doing silences, along with all its other warnings.
-        # Playwright omits None, leaving the host's zone.
+        # The time zone goes on the context, where Camoufox's own new-context
+        # helper sets it. Camoufox's launch config property for it raises a leak
+        # warning meant to steer callers to geoip=, which looks the zone up from
+        # the public IP. Playwright omits None, leaving the host's zone.
         self.context = await self.browser.new_context(
             storage_state=browser_state, timezone_id=self.timezone_id
         )
