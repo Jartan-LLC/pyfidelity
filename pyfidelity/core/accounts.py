@@ -623,7 +623,7 @@ class AsyncAccountModule:
         raise not_found()
 
     async def _read_balance(
-        self, selector: str, field: str, account_number: str, operation: str
+        self, selector: str, *, field: str, account_number: str, operation: str
     ) -> Optional[Decimal]:
         """
         Read one balance of the selected account from the transfer page.
@@ -656,7 +656,8 @@ class AsyncAccountModule:
             if value is not None and value.is_finite():
                 return value
 
-        # The last read decides. Empty text or a non-finite amount raises below.
+        # The last read decides; BALANCE_READ_ATTEMPTS >= 1, so the loop bound
+        # text and value. Empty text or a non-finite amount raises below.
         shows_placeholder = value is None and bool(text.strip())
         if shows_placeholder:
             logger.warning(
@@ -810,7 +811,8 @@ class AsyncAccountModule:
             List of Account objects with basic account information and balances.
             A balance is None when Fidelity shows no amount for it (e.g. "--");
             the account is still listed. A balance that shows no amount is
-            re-read for about 2 s first.
+            re-read first, up to BALANCE_READ_ATTEMPTS times,
+            BALANCE_READ_INTERVAL seconds apart.
 
         Raises:
             AccountError: If account data cannot be retrieved or parsed,
@@ -842,10 +844,16 @@ class AsyncAccountModule:
             total_selector, cash_selector = balance_selectors
 
             total_value = await self._read_balance(
-                total_selector, "total_value", account_number, "get_simple_accounts"
+                total_selector,
+                field="total_value",
+                account_number=account_number,
+                operation="get_simple_accounts",
             )
             available_cash = await self._read_balance(
-                cash_selector, "available_cash", account_number, "get_simple_accounts"
+                cash_selector,
+                field="available_cash",
+                account_number=account_number,
+                operation="get_simple_accounts",
             )
 
             # Construct Account object

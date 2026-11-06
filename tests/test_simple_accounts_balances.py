@@ -136,7 +136,7 @@ async def test_a_balance_fidelity_does_not_show_is_none(text, caplog):
     assert module.browser.get_text.await_count == (
         accounts_module.BALANCE_READ_ATTEMPTS + 1
     )
-    (record,) = caplog.records
+    (record,) = [r for r in caplog.records if r.name == accounts_module.__name__]
     assert record.levelno == logging.WARNING
     assert "total_value" in record.getMessage()
     assert repr(text) in record.getMessage()
