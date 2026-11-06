@@ -376,23 +376,28 @@ class AsyncAuthModule:
         # Wait for navigation
         await self.browser.wait_for_loading()
 
-    async def _save_device(self) -> None:  # TODO refactor
+    async def _save_device(self) -> None:
         """
-        Check the save device checkbox if available.
+        Tick the 2FA page's remember-this-device checkbox, if it is shown.
 
-        Attempts to check the "Don't ask me again" or similar checkbox
-        to save the device for future logins and reduce 2FA prompts.
+        A remembered device skips 2FA on later logins and is one Fidelity
+        trusts. Safe to call more than once: the SMS path calls it from both
+        _handle_2fa() and submit_2fa(), and clicking an already-ticked box
+        would untick it.
         """
-        save_device_selector = config.SELECTORS["save_device_checkbox"]
-        if await self.browser.is_visible(save_device_selector):
-            await self.browser.click(save_device_selector)
+        selector = config.SELECTORS["save_device_checkbox"]
+        if not await self.browser.is_visible(selector):
+            logger.debug("_save_device: no remember-device checkbox on this page")
+            return
+        if await self.browser.is_checked(selector):
+            return
 
-            # # Verify it was checked
-            # checkbox_checked = await self.browser.is_checked(
-            #     f"{save_device_selector} input"
-            # )
-            # if not checkbox_checked:
-            #     logger.warning("Failed to check 'Don't ask me again' checkbox")
+        await self.browser.click(selector)
+        if not await self.browser.is_checked(selector):
+            logger.warning(
+                "_save_device: remember-device checkbox did not stay checked; "
+                "this login will not be remembered"
+            )
 
     @auth_operation("logout")
     async def logout(self) -> None:

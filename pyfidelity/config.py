@@ -57,7 +57,14 @@ class FidelityConfig:
         "totp_input": 'input[placeholder="XXXXXX"]',
         "continue_button": 'button:has-text("Continue")',
         "submit_button": 'button:has-text("Submit")',
-        "save_device_checkbox": 'label:has-text("Don\'t ask me again")',
+        # "Remember this device" on the current 2FA page: a pvd checkbox whose
+        # native input sits in its shadow root under a separate label that
+        # receives clicks, so target the label (is_checked() reads its input).
+        # The second label is the older UI's.
+        "save_device_checkbox": (
+            'label[for="dom-trust-device-checkbox"], '
+            'label:has-text("Don\'t ask me again")'
+        ),
         # Authentication error messages
         "invalid_credentials": 'p:has-text("You\'ve entered an incorrect username or password")',
         "rate_limit_error": 'h1:has-text("Sorry, we can\'t complete this action right now.")',
