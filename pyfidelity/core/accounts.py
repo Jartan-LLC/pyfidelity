@@ -398,7 +398,9 @@ class AsyncAccountModule:
             "Type",
         ]
 
-        CASH_SYMBOLS = ["FCASH**", "SPAXX", "FDRXX", "FDVXX"]
+        # Base symbols: the CSV marks a core position with a trailing "**"
+        # (FCASH**, SPAXX**), which is stripped before comparing.
+        CASH_SYMBOLS = ["FCASH", "SPAXX", "FDRXX", "FDVXX"]
 
         # Check if fieldnames exist
         if not csv_reader.fieldnames:
@@ -464,13 +466,14 @@ class AsyncAccountModule:
                 continue
 
             # Setup position
+            symbol = f("Symbol").strip().upper()
             position = Position(
                 account_number=f("Account Number").strip().upper(),
                 account_name=f("Account Name").strip().upper(),
-                symbol=f("Symbol").strip().upper(),
+                symbol=symbol,
                 type=(
                     PositionType.CASH
-                    if f("Symbol").strip().upper() in CASH_SYMBOLS
+                    if symbol.removesuffix("**") in CASH_SYMBOLS
                     else PositionType.LONG
                 ),
                 margin=(
