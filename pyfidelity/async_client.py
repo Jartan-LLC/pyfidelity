@@ -630,7 +630,9 @@ class FidelityAsyncClient:
             AuthenticationError: If not authenticated.
             TradingError: If unable to get quote for symbol.
             ValidationError: If symbol or account number is invalid.
-            AccountError: If no accounts available and account_number not specified.
+            AccountError: If account_number is not specified and no account can
+                be listed. No balance is read, so an unreadable one does not
+                raise.
             BrowserError: If browser operations fail.
         """
         if not self.is_authenticated:
@@ -638,7 +640,6 @@ class FidelityAsyncClient:
 
         # Get account number
         if not account_number:
-            accounts = await self.get_simple_accounts()
-            account_number = accounts[0].account_number
+            account_number = (await self.accounts.get_account_numbers())[0]
 
         return await self.trading.get_current_price(symbol, account_number)

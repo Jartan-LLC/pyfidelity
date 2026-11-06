@@ -11,7 +11,9 @@ import re
 import tempfile
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
+
+from playwright.async_api import Locator
 
 from ..config import config
 from ..exceptions import AccountError, BrowserError
@@ -640,6 +642,127 @@ class AsyncAccountModule:
             )
         return value
 
+    async def _list_transfer_accounts(
+        self, operation: str
+    ) -> Tuple[Locator, List[Tuple[str, str, str]]]:
+        """
+        List the accounts in the transfer page's "From" dropdown.
+
+        Navigates to the transfer page and reads the dropdown's options without
+        selecting any, so no balance is read.
+
+        Args:
+            operation: Name of the calling operation, for logs and errors.
+
+        Returns:
+            Tuple of (dropdown locator, [(account_number, account_name,
+            option_value)]), in dropdown order.
+
+        Raises:
+            AccountError: If the dropdown has no options, or none of them is
+                an account.
+        """
+
+        # Navigate to summary page
+        await self.browser.goto(config.SUMMARY_URL)
+        await self.browser.wait_for_loading()
+
+        # Navigate to internal transfers page
+        await self.browser.goto(config.TRANSFER_URL)
+        await self.browser.wait_for_loading()
+        logger.debug(
+            f"{operation}: Current URL after transfer page navigation: "
+            f"{self.browser.url}"
+        )
+
+        # Get account dropdown options
+        account_dropdown = self.browser.get_by_label("From")
+
+        # Get all options from the dropdown
+        options = account_dropdown.locator("option")
+        options = await options.all()
+        logger.debug(f"{operation}: Found {len(options)} options in 'From' dropdown")
+
+        # An empty dropdown means the transfer page changed shape (renamed label,
+        # replaced control, or a redirect). Fail loudly instead of returning [].
+        if not options:
+            raise AccountError(
+                "No options found in the transfer page 'From' dropdown",
+                operation=operation,
+                context={
+                    "url": self.browser.url,
+                    "expected_url": config.TRANSFER_URL,
+                    "label": "From",
+                },
+            )
+
+        listed = []
+        skipped = []  # (reason, option_text) for accounts we could not build
+        for option in options:
+            option_text = await option.inner_text()
+            logger.debug(f"{operation}: Option text: {option_text!r}")
+            parsed = self._parse_account_number_and_nickname(option_text)
+
+            if (
+                not parsed
+            ):  # Failed to parse account. Likely a placeholder/"More options"
+                skipped.append(("unparsed", " ".join(option_text.split())))
+                logger.debug(
+                    f"{operation}: Could not parse account from: {option_text!r}"
+                )
+                continue
+
+            account_number, account_name = parsed
+
+            option_value = await option.get_attribute("value")
+
+            if (
+                not option_value
+            ):  # If option has no value. Not 100% sure what this does.
+                skipped.append(("no-value", " ".join(option_text.split())))
+                logger.debug(
+                    f"{operation}: Option has no value attribute: {option_text!r}"
+                )
+                continue
+
+            listed.append((account_number, account_name, option_value))
+
+        # Every option was skipped: the option text format changed, not the page
+        # itself. Surface the samples that failed so the cause is visible.
+        if not listed:
+            raise AccountError(
+                f"Parsed 0 accounts from {len(options)} 'From' dropdown options",
+                operation=operation,
+                context={
+                    "url": self.browser.url,
+                    "option_count": len(options),
+                    "skipped_count": len(skipped),
+                    "skipped_samples": skipped[:10],
+                },
+            )
+
+        logger.debug(
+            f"{operation}: Listed {len(listed)} accounts, "
+            f"skipped {len(skipped)} options"
+        )
+        return account_dropdown, listed
+
+    @account_operation("get_account_numbers")
+    async def get_account_numbers(self) -> List[str]:
+        """
+        Get the number of every account, without reading any balance.
+
+        Returns:
+            Account numbers in the transfer page's dropdown order, the same
+            order get_simple_accounts() returns accounts in.
+
+        Raises:
+            AccountError: If the account list cannot be retrieved or parsed.
+            BrowserError: If browser operations fail.
+        """
+        _, listed = await self._list_transfer_accounts("get_account_numbers")
+        return [account_number for account_number, _, _ in listed]
+
     @account_operation("get_simple_accounts")
     async def get_simple_accounts(self) -> List[Account]:
         """
@@ -658,71 +781,14 @@ class AsyncAccountModule:
                 unreadable (context: account_number, field, text).
             BrowserError: If browser operations fail.
         """
-
-        # Navigate to summary page
-        await self.browser.goto(config.SUMMARY_URL)
-        await self.browser.wait_for_loading()
-
-        # Navigate to internal transfers page
-        await self.browser.goto(config.TRANSFER_URL)
-        await self.browser.wait_for_loading()
-        logger.debug(
-            f"get_simple_accounts: Current URL after transfer page navigation: {self.browser.url}"
+        account_dropdown, listed = await self._list_transfer_accounts(
+            "get_simple_accounts"
         )
-
-        # Get account dropdown options
-        account_dropdown = self.browser.get_by_label("From")
-
-        # Get all options from the dropdown
-        options = account_dropdown.locator("option")
-        options = await options.all()
-        logger.debug(
-            f"get_simple_accounts: Found {len(options)} options in 'From' dropdown"
-        )
-
-        # An empty dropdown means the transfer page changed shape (renamed label,
-        # replaced control, or a redirect). Fail loudly instead of returning [].
-        if not options:
-            raise AccountError(
-                "No options found in the transfer page 'From' dropdown",
-                operation="get_simple_accounts",
-                context={
-                    "url": self.browser.url,
-                    "expected_url": config.TRANSFER_URL,
-                    "label": "From",
-                },
-            )
 
         accounts = []
-        skipped = []  # (reason, option_text) for accounts we could not build
         balance_selectors = None  # resolved lazily, see _detect_balance_selectors
-        for option in options:
-            option_text = await option.inner_text()
-            logger.debug(f"get_simple_accounts: Option text: {option_text!r}")
-            parsed = self._parse_account_number_and_nickname(option_text)
-
-            if (
-                not parsed
-            ):  # Failed to parse account. Likely a placeholder/"More options"
-                skipped.append(("unparsed", " ".join(option_text.split())))
-                logger.debug(
-                    f"get_simple_accounts: Could not parse account from: {option_text!r}"
-                )
-                continue
-
-            account_number, account_name = parsed
+        for account_number, account_name, option_value in listed:
             account_type = self._determine_account_type(account_name)
-
-            option_value = await option.get_attribute("value")
-
-            if (
-                not option_value
-            ):  # If option has no value. Not 100% sure what this does.
-                skipped.append(("no-value", " ".join(option_text.split())))
-                logger.debug(
-                    f"get_simple_accounts: Option has no value attribute: {option_text!r}"
-                )
-                continue
 
             await account_dropdown.select_option(option_value)
             # await self.browser.select_option(from_selector, option_value)
@@ -755,25 +821,6 @@ class AsyncAccountModule:
 
             # Add to accounts list
             accounts.append(account)
-
-        # Every option was skipped: the option text format changed, not the page
-        # itself. Surface the samples that failed so the cause is visible.
-        if not accounts:
-            raise AccountError(
-                f"Parsed 0 accounts from {len(options)} 'From' dropdown options",
-                operation="get_simple_accounts",
-                context={
-                    "url": self.browser.url,
-                    "option_count": len(options),
-                    "skipped_count": len(skipped),
-                    "skipped_samples": skipped[:10],
-                },
-            )
-
-        logger.debug(
-            f"get_simple_accounts: Built {len(accounts)} accounts, "
-            f"skipped {len(skipped)} options"
-        )
 
         # Return accounts
         return accounts

@@ -125,17 +125,28 @@ async def test_get_accounts_raises_on_an_unreadable_balance():
 @pytest.mark.unit
 @pytest.mark.accounts
 @pytest.mark.asyncio
-async def test_get_current_price_without_an_account_raises_on_an_unreadable_balance():
-    """Finding the first account reads the balances, so the quote is never asked."""
+async def test_get_account_numbers_reads_no_balance():
+    """Account numbers come from the dropdown alone."""
+    module = module_reading("", "")
+
+    assert await module.get_account_numbers() == ["Z12345678"]
+    module.browser.get_text.assert_not_awaited()
+    module.browser.get_by_label.return_value.select_option.assert_not_awaited()
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+async def test_get_current_price_without_an_account_ignores_unreadable_balances():
+    """The quote uses the first listed account, whatever its balances show."""
     client = FidelityAsyncClient()
     client.auth = Mock(is_authenticated=True)
-    client.accounts = module_reading("$1,234.56", "--")
-    client.trading = Mock(get_current_price=AsyncMock())
+    client.accounts = module_reading("", "$NaN")
+    client.trading = Mock(get_current_price=AsyncMock(return_value=Decimal("1.23")))
 
-    with pytest.raises(AccountError):
-        await client.get_current_price("AAPL")
+    assert await client.get_current_price("AAPL") == Decimal("1.23")
 
-    client.trading.get_current_price.assert_not_awaited()
+    client.trading.get_current_price.assert_awaited_once_with("AAPL", "Z12345678")
 
 
 @pytest.mark.unit
