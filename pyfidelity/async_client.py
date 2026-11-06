@@ -494,6 +494,7 @@ class FidelityAsyncClient:
         Returns:
             List of Account objects with complete account and position information.
             A balance is None when Fidelity shows no amount for it (e.g. "--").
+            A balance that shows no amount is re-read for about 2 s first.
 
         Raises:
             AuthenticationError: If not authenticated.
@@ -517,6 +518,7 @@ class FidelityAsyncClient:
         Returns:
             List of Account objects with basic account information and balances.
             A balance is None when Fidelity shows no amount for it (e.g. "--").
+            A balance that shows no amount is re-read for about 2 s first.
 
         Raises:
             AuthenticationError: If not authenticated.

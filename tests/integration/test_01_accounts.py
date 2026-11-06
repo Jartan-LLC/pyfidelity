@@ -32,10 +32,6 @@ def validate_account_data(account: Account) -> List[str]:
         errors.append("account_name is missing or empty")
     if account.account_type is None:
         errors.append("account_type is missing")
-    if account.total_value is None:
-        errors.append("total_value is missing")
-    if account.available_cash is None:
-        errors.append("available_cash is missing")
 
     # Check field types
     if not isinstance(account.account_number, str):
@@ -44,10 +40,11 @@ def validate_account_data(account: Account) -> List[str]:
         errors.append("account_name should be string")
     if not isinstance(account.account_type, AccountType):
         errors.append("account_type should be AccountType enum")
-    if not isinstance(account.total_value, Decimal):
-        errors.append("total_value should be Decimal")
-    if not isinstance(account.available_cash, Decimal):
-        errors.append("available_cash should be Decimal")
+    # A balance is None when Fidelity shows no amount for it (e.g. "--").
+    if not isinstance(account.total_value, (Decimal, type(None))):
+        errors.append("total_value should be Decimal or None")
+    if not isinstance(account.available_cash, (Decimal, type(None))):
+        errors.append("available_cash should be Decimal or None")
 
     # Check that positions is a list
     if not isinstance(account.positions, list):
@@ -160,12 +157,12 @@ async def test_account_data_structure(client: FidelityAsyncClient):
             "-", ""
         ).isalnum(), f"Invalid account number format: {account.account_number}"
 
-        # Test that total_value and available_cash are non-negative
+        # Test that total_value and available_cash, where shown, are non-negative
         assert (
-            account.total_value >= 0
+            account.total_value is None or account.total_value >= 0
         ), f"Total value should be non-negative: {account.total_value}"
         assert (
-            account.available_cash >= 0
+            account.available_cash is None or account.available_cash >= 0
         ), f"Available cash should be non-negative: {account.available_cash}"
 
         # Test that account_type is a valid enum value

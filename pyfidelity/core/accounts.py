@@ -11,7 +11,7 @@ import re
 import tempfile
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from playwright.async_api import Locator
 
@@ -29,6 +29,14 @@ logger = get_logger(__name__)
 # cell that does not show an amount yet: about 2 s in all.
 BALANCE_READ_ATTEMPTS = 10
 BALANCE_READ_INTERVAL = 0.2
+
+
+class _ListedAccount(NamedTuple):
+    """An account as the transfer page's "From" dropdown lists it."""
+
+    number: str
+    name: str
+    option_value: str  # the option's value attribute, which selects it
 
 
 class AsyncAccountModule:
@@ -615,7 +623,7 @@ class AsyncAccountModule:
         raise not_found()
 
     async def _read_balance(
-        self, selector: str, field: str, account_number: str
+        self, selector: str, field: str, account_number: str, operation: str
     ) -> Optional[Decimal]:
         """
         Read one balance of the selected account from the transfer page.
@@ -628,6 +636,7 @@ class AsyncAccountModule:
             field: Name of the balance, for the error ("total_value" or
                 "available_cash").
             account_number: Account the balance belongs to, for the error.
+            operation: Name of the calling operation, for logs and errors.
 
         Returns:
             The balance as a finite Decimal, or None if the cell keeps showing
@@ -647,16 +656,18 @@ class AsyncAccountModule:
             if value is not None and value.is_finite():
                 return value
 
-        if value is None and text.strip():
+        # The last read decides. Empty text or a non-finite amount raises below.
+        shows_placeholder = value is None and bool(text.strip())
+        if shows_placeholder:
             logger.warning(
-                f"get_simple_accounts: Fidelity shows no {field} for an account "
+                f"{operation}: Fidelity shows no {field} for an account "
                 f"({text!r}); reporting it as None"
             )
             return None
 
         raise AccountError(
             f"Could not read {field} from the transfer page: {text!r}",
-            operation="get_simple_accounts",
+            operation=operation,
             context={
                 "account_number": account_number,
                 "field": field,
@@ -668,7 +679,7 @@ class AsyncAccountModule:
 
     async def _list_transfer_accounts(
         self, operation: str
-    ) -> Tuple[Locator, List[Tuple[str, str, str]]]:
+    ) -> Tuple[Locator, List[_ListedAccount]]:
         """
         List the accounts in the transfer page's "From" dropdown.
 
@@ -679,8 +690,7 @@ class AsyncAccountModule:
             operation: Name of the calling operation, for logs and errors.
 
         Returns:
-            Tuple of (dropdown locator, [(account_number, account_name,
-            option_value)]), in dropdown order.
+            Tuple of (dropdown locator, listed accounts in dropdown order).
 
         Raises:
             AccountError: If the dropdown has no options, or none of them is
@@ -721,7 +731,7 @@ class AsyncAccountModule:
             )
 
         listed = []
-        skipped = []  # (reason, option_text) for accounts we could not build
+        skipped = []  # (reason, option_text) for options we could not list
         for option in options:
             option_text = await option.inner_text()
             logger.debug(f"{operation}: Option text: {option_text!r}")
@@ -749,7 +759,7 @@ class AsyncAccountModule:
                 )
                 continue
 
-            listed.append((account_number, account_name, option_value))
+            listed.append(_ListedAccount(account_number, account_name, option_value))
 
         # Every option was skipped: the option text format changed, not the page
         # itself. Surface the samples that failed so the cause is visible.
@@ -785,7 +795,7 @@ class AsyncAccountModule:
             BrowserError: If browser operations fail.
         """
         _, listed = await self._list_transfer_accounts("get_account_numbers")
-        return [account_number for account_number, _, _ in listed]
+        return [account.number for account in listed]
 
     @account_operation("get_simple_accounts")
     async def get_simple_accounts(self) -> List[Account]:
@@ -799,7 +809,8 @@ class AsyncAccountModule:
         Returns:
             List of Account objects with basic account information and balances.
             A balance is None when Fidelity shows no amount for it (e.g. "--");
-            the account is still listed.
+            the account is still listed. A balance that shows no amount is
+            re-read for about 2 s first.
 
         Raises:
             AccountError: If account data cannot be retrieved or parsed,
@@ -814,10 +825,11 @@ class AsyncAccountModule:
 
         accounts = []
         balance_selectors = None  # resolved lazily, see _detect_balance_selectors
-        for account_number, account_name, option_value in listed:
-            account_type = self._determine_account_type(account_name)
+        for listed_account in listed:
+            account_number = listed_account.number
+            account_type = self._determine_account_type(listed_account.name)
 
-            await account_dropdown.select_option(option_value)
+            await account_dropdown.select_option(listed_account.option_value)
             # await self.browser.select_option(from_selector, option_value)
             await asyncio.sleep(0.1)  # Wait for balance to update
 
@@ -830,16 +842,16 @@ class AsyncAccountModule:
             total_selector, cash_selector = balance_selectors
 
             total_value = await self._read_balance(
-                total_selector, "total_value", account_number
+                total_selector, "total_value", account_number, "get_simple_accounts"
             )
             available_cash = await self._read_balance(
-                cash_selector, "available_cash", account_number
+                cash_selector, "available_cash", account_number, "get_simple_accounts"
             )
 
             # Construct Account object
             account = Account(
                 account_number,
-                account_name,
+                listed_account.name,
                 account_type,
                 total_value,
                 available_cash,

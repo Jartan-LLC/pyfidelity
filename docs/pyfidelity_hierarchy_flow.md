@@ -151,7 +151,7 @@ The PyFidelity library is structured as an async-first client library for intera
 **Key Components**:
 - `AccountType` enum - Account type classifications
 - `Account` dataclass - Account data structure with positions list
-- Required fields: account_number, account_name, account_type, total_value, available_cash
+- Required fields: account_number, account_name, account_type, total_value, available_cash (total_value and available_cash may be None)
 
 #### Position Model
 **File**: `pyfidelity/models/position.py`

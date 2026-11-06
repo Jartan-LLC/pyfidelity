@@ -7,6 +7,7 @@ shows a non-finite amount fails the call.
 These tests run offline - no real browser, no credentials.
 """
 
+import logging
 from decimal import Decimal
 from unittest.mock import AsyncMock, Mock
 
@@ -23,7 +24,7 @@ CASH = config.SELECTORS["cash_available_withdraw"]
 URL = "https://example.test/transfer"
 
 PLACEHOLDERS = ["--", "n/a"]
-UNREADABLE = ["", "   ", "$NaN"]
+UNREADABLE = ["", "   ", "$NaN", "Infinity", "-Inf"]
 
 
 @pytest.fixture(autouse=True)
@@ -123,17 +124,51 @@ async def test_a_balance_that_fills_in_late_is_read():
 @pytest.mark.accounts
 @pytest.mark.asyncio
 @pytest.mark.parametrize("text", PLACEHOLDERS)
-async def test_a_balance_fidelity_does_not_show_is_none(text):
-    """A cell that keeps showing a placeholder is None, not $0."""
+async def test_a_balance_fidelity_does_not_show_is_none(text, caplog):
+    """A cell that keeps showing a placeholder is None, not $0, and is logged."""
     module = one_account(text, "$500.00")
 
-    (account,) = await module.get_simple_accounts()
+    with caplog.at_level(logging.WARNING, logger=accounts_module.__name__):
+        (account,) = await module.get_simple_accounts()
 
     assert account.total_value is None
     assert account.available_cash == Decimal("500.00")
     assert module.browser.get_text.await_count == (
         accounts_module.BALANCE_READ_ATTEMPTS + 1
     )
+    (record,) = caplog.records
+    assert record.levelno == logging.WARNING
+    assert "total_value" in record.getMessage()
+    assert repr(text) in record.getMessage()
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+async def test_cash_that_fills_in_late_is_read():
+    """A cash cell that is empty at first gives the amount it then shows."""
+    module = transfer_page(
+        ("Z12345678", {TOTAL: ["$1,234.56"], CASH: ["", "", "$500.00"]})
+    )
+
+    (account,) = await module.get_simple_accounts()
+
+    assert account.total_value == Decimal("1234.56")
+    assert account.available_cash == Decimal("500.00")
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+async def test_a_placeholder_that_turns_empty_raises():
+    """The last read decides: a cell that goes from "--" to empty raises."""
+    module = transfer_page(("Z12345678", {TOTAL: ["--", ""], CASH: ["$500.00"]}))
+
+    with pytest.raises(AccountError) as excinfo:
+        await module.get_simple_accounts()
+
+    assert excinfo.value.context["field"] == "total_value"
+    assert excinfo.value.context["text"] == ""
 
 
 @pytest.mark.unit
@@ -206,6 +241,22 @@ async def test_get_accounts_raises_on_an_unreadable_balance():
         await module.get_accounts()
 
     module.get_positions.assert_not_awaited()
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+async def test_get_accounts_reports_a_balance_fidelity_does_not_show_as_none():
+    """get_accounts keeps the account, with its positions, and a None balance."""
+    module = one_account("--", "$500.00")
+    positions = [Mock()]
+    module.get_positions = AsyncMock(return_value={"Z12345678": positions})
+
+    (account,) = await module.get_accounts()
+
+    assert account.total_value is None
+    assert account.available_cash == Decimal("500.00")
+    assert account.positions == positions
 
 
 @pytest.mark.unit
