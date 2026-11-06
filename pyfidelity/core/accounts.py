@@ -10,7 +10,7 @@ import os
 import re
 import tempfile
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Dict, List, Optional
 
 from ..config import config
@@ -128,9 +128,9 @@ class AsyncAccountModule:
         else:
             return AccountType.OTHER
 
-    def _clean_currency_value(self, value: str) -> Decimal:  # TODO refactor
+    def _parse_currency_value(self, value: str) -> Optional[Decimal]:
         """
-        Clean and convert currency string to Decimal.
+        Convert a currency string to Decimal, or None if it cannot be read.
 
         Removes currency symbols, commas, and handles negative values
         in parentheses format. Converts to Decimal for precise calculations.
@@ -139,14 +139,13 @@ class AsyncAccountModule:
             value: Raw currency string (e.g., "$1,234.56", "($500.00)").
 
         Returns:
-            Decimal representation of the currency value, or Decimal("0") if invalid.
-
-        Raises:
-            decimal.InvalidOperation: If Decimal conversion fails (handled internally).
-            AttributeError: If string methods fail on invalid input (handled internally).
+            Decimal representation of the currency value, or None if the text
+            is empty or does not parse (e.g. "--", "n/a"). Text such as "NaN"
+            parses to a non-finite Decimal; callers that need a finite amount
+            check for it.
         """
         if not value:
-            return Decimal("0")
+            return None
 
         # Remove currency symbols, commas, and whitespace
         clean_value = value.replace("$", "").replace(",", "").replace(" ", "").strip()
@@ -157,8 +156,24 @@ class AsyncAccountModule:
 
         try:
             return Decimal(clean_value)
-        except Exception:
-            return Decimal("0")
+        except InvalidOperation:
+            return None
+
+    def _clean_currency_value(self, value: str) -> Decimal:  # TODO refactor
+        """
+        Convert a currency string to Decimal, reading unreadable text as 0.
+
+        Positions CSV parsing relies on this 0 for fields that do not parse.
+        Do not use it for balances, where 0 reads as a real amount.
+
+        Args:
+            value: Raw currency string (e.g., "$1,234.56", "($500.00)").
+
+        Returns:
+            Decimal representation of the currency value, or Decimal("0") if invalid.
+        """
+        parsed = self._parse_currency_value(value)
+        return Decimal("0") if parsed is None else parsed
 
     def _clean_percent_value(self, value: str) -> Decimal:  # TODO refactor
         """
@@ -589,6 +604,42 @@ class AsyncAccountModule:
         # Matched during the wait, then re-rendered away before the check.
         raise not_found()
 
+    async def _read_balance(
+        self, selector: str, field: str, account_number: str
+    ) -> Decimal:
+        """
+        Read one balance of the selected account from the transfer page.
+
+        Args:
+            selector: Selector of the balance cell.
+            field: Name of the balance, for the error ("total_value" or
+                "available_cash").
+            account_number: Account the balance belongs to, for the error.
+
+        Returns:
+            The balance as a finite Decimal.
+
+        Raises:
+            AccountError: If the cell is empty or its text is not an amount
+                (e.g. "--", "n/a", "$NaN"). Reporting 0 instead would be
+                indistinguishable from an empty account.
+        """
+        text = await self.browser.get_text(selector)
+        value = self._parse_currency_value(text)
+        if value is None or not value.is_finite():
+            raise AccountError(
+                f"Could not read {field} from the transfer page: {text!r}",
+                operation="get_simple_accounts",
+                context={
+                    "account_number": account_number,
+                    "field": field,
+                    "text": text,
+                    "selector": selector,
+                    "url": self.browser.url,
+                },
+            )
+        return value
+
     @account_operation("get_simple_accounts")
     async def get_simple_accounts(self) -> List[Account]:
         """
@@ -602,7 +653,9 @@ class AsyncAccountModule:
             List of Account objects with basic account information and balances.
 
         Raises:
-            AccountError: If account data cannot be retrieved or parsed.
+            AccountError: If account data cannot be retrieved or parsed,
+                including when any account's total value or available cash is
+                unreadable (context: account_number, field, text).
             BrowserError: If browser operations fail.
         """
 
@@ -683,13 +736,12 @@ class AsyncAccountModule:
                 balance_selectors = await self._detect_balance_selectors()
             total_selector, cash_selector = balance_selectors
 
-            # Get total_value
-            total_value = await self.browser.get_text(total_selector)
-            total_value = self._clean_currency_value(total_value)
-
-            # Get available_cash
-            available_cash = await self.browser.get_text(cash_selector)
-            available_cash = self._clean_currency_value(available_cash)
+            total_value = await self._read_balance(
+                total_selector, "total_value", account_number
+            )
+            available_cash = await self._read_balance(
+                cash_selector, "available_cash", account_number
+            )
 
             # Construct Account object
             account = Account(
