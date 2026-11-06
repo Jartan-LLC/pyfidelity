@@ -41,7 +41,7 @@ setup(
     long_description=long_description,
     long_description_content_type="text/markdown",
     url="https://github.com/the-Jamz/pyfidelity",
-    packages=find_packages(),
+    packages=find_packages(include=["pyfidelity", "pyfidelity.*"]),
     classifiers=[
         "Development Status :: 4 - Beta",
         "Intended Audience :: Developers",
