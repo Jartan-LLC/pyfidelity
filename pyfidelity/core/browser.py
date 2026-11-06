@@ -5,8 +5,13 @@ Provides async browser automation functionality used across all modules.
 """
 
 import asyncio
+import platform
+import warnings
 from typing import Any, Dict, List, Optional
 
+from camoufox import AsyncNewBrowser
+from camoufox._warnings import LeakWarning
+from camoufox.fingerprints import generate_fingerprint
 from playwright.async_api import (
     Browser,
     BrowserContext,
@@ -14,7 +19,6 @@ from playwright.async_api import (
     Page,
     async_playwright,
 )
-from playwright_stealth import Stealth
 
 from ..config import config
 from ..exceptions import BrowserError
@@ -23,22 +27,40 @@ from ..utils.logging import get_logger
 
 logger = get_logger(__name__)
 
+# Reusing the fingerprint saved with a session is how pyfidelity stays the same
+# device across runs; Camoufox warns on every launch that passes one. Its other
+# leak warnings stay on.
+warnings.filterwarnings(
+    "ignore", message="Passing your own fingerprint", category=LeakWarning
+)
+
+
+def host_os() -> str:
+    """Camoufox's name for this machine's OS.
+
+    The fingerprint claims the OS the browser really runs on, so its fonts and
+    rendering stay consistent with what it reports.
+    """
+    return {"Windows": "windows", "Darwin": "macos"}.get(platform.system(), "linux")
+
 
 class AsyncBrowserManager:
     """
-    Async browser manager for Playwright automation.
+    Async browser manager for Playwright automation of Camoufox.
 
-    Provides comprehensive browser automation capabilities using Playwright with optional
-    stealth mode. Manages browser lifecycle, page interactions, and element operations
-    for web scraping and automation tasks. Typically used as a shared resource across
-    multiple modules rather than directly by end users.
+    Camoufox is a Firefox build that hides automation inside the browser:
+    Fidelity flags Playwright's own Firefox, and script-level stealth patches are
+    detectable. Manages browser lifecycle, page interactions, and element
+    operations. Typically used as a shared resource across multiple modules
+    rather than directly by end users.
 
     Args:
         headless: Whether to run browser in headless mode. If None, uses config default.
 
     Attributes:
         headless: Browser headless mode setting
-        stealth: Stealth mode instance for anti-detection
+        fingerprint: Camoufox fingerprint of the running browser, kept in the
+            session file so later runs present the same device
         playwright: Playwright instance
         browser: Browser instance
         context: Browser context instance
@@ -68,27 +90,12 @@ class AsyncBrowserManager:
             headless: Whether to run browser in headless mode. If None, uses config default.
         """
         self.headless = headless if headless is not None else config.browser.headless
-        self.stealth = Stealth() if config.browser.stealth_enabled else None
+        self.fingerprint: Optional[dict] = None
 
         self.playwright = None
         self.browser: Optional[Browser] = None
         self.context: Optional[BrowserContext] = None
         self.page: Optional[Page] = None
-        self._stealth_context = None
-
-    def _get_browser_args(self) -> List[str]:
-        """
-        Get browser launch arguments based on configuration.
-
-        Returns:
-            List of browser launch arguments for performance and compatibility.
-        """
-        args = []
-        if config.browser.disable_webgl:
-            args.append("--disable-webgl")
-        if config.browser.disable_software_rasterizer:
-            args.append("--disable-software-rasterizer")
-        return args
 
     async def __aenter__(self):
         await self.start()
@@ -98,19 +105,23 @@ class AsyncBrowserManager:
         await self.close()
 
     @browser_operation("start")
-    async def start(self, browser_state: Optional[dict] = None) -> None:
+    async def start(
+        self, browser_state: Optional[dict] = None, fingerprint: Optional[dict] = None
+    ) -> None:
         """
-        Start the browser and create context with optional state restoration.
-
-        Initializes Playwright, launches Firefox browser, creates browser context,
-        and opens a new page. Optionally restores previous browser state including
-        cookies and local storage.
+        Start Camoufox and create a context with optional state restoration.
 
         Args:
-            browser_state: Optional browser state dict to restore session data.
+            browser_state: Optional Playwright storage state (cookies, local
+                storage) to start from.
+            fingerprint: Camoufox fingerprint to present. Pass the one saved with
+                the session so Fidelity sees the same device; when None a new one
+                is generated, which Fidelity sees as a new device.
 
         Raises:
-            BrowserError: If browser is already started or startup fails.
+            BrowserError: If browser is already started or startup fails, including
+                when the Camoufox browser was never fetched
+                (`python -m camoufox fetch`).
         """
         # If browser already started raise error
         if self.playwright is not None:
@@ -120,21 +131,19 @@ class AsyncBrowserManager:
                 context={"already_open": True},
             )
 
-        if self.stealth:
-            # Use stealth-enabled playwright
-            self._stealth_context = self.stealth.use_async(async_playwright())
-            self.playwright = await self._stealth_context.__aenter__()
-        else:
-            # Use regular playwright without stealth
-            self.playwright = await async_playwright().start()
-
-        self.browser = await self.playwright.firefox.launch(
-            headless=self.headless, args=self._get_browser_args()
+        self.fingerprint = fingerprint or generate_fingerprint(os=host_os())
+        self.playwright = await async_playwright().start()
+        # Camoufox's own launcher, not playwright.firefox.launch(): it also sets
+        # the context defaults its fingerprint relies on (no fixed viewport).
+        self.browser = await AsyncNewBrowser(
+            self.playwright,
+            headless=self.headless,
+            fingerprint=self.fingerprint,
+            os=host_os(),
+            humanize=True,
+            locale="en-US",
         )
-
-        self.context = await self.browser.new_context(
-            storage_state=browser_state, user_agent=config.browser.useragent
-        )
+        self.context = await self.browser.new_context(storage_state=browser_state)
         self.page = await self.context.new_page()
 
     @browser_operation("close")
@@ -165,16 +174,11 @@ class AsyncBrowserManager:
         if self.playwright:
             await self.playwright.stop()
 
-        # Close stealth context
-        if self._stealth_context:
-            await self._stealth_context.__aexit__(None, None, None)
-
         # Reset attributes
         self.page = None
         self.context = None
         self.browser = None
         self.playwright = None
-        self._stealth_context = None
 
     @browser_operation("goto")
     async def goto(

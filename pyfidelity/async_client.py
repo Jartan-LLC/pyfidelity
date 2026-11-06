@@ -11,10 +11,10 @@ import tempfile
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import Dict, List, Literal, Optional, Union
+from typing import Dict, List, Literal, Optional, Tuple, Union
 
 from .core.accounts import AsyncAccountModule
-from .core.auth import AsyncAuthModule
+from .core.auth import FINGERPRINT_METADATA_KEY, AsyncAuthModule
 from .core.browser import AsyncBrowserManager
 from .core.trading import AsyncTradingModule
 from .exceptions import AuthenticationError
@@ -185,11 +185,18 @@ class FidelityAsyncClient:
             ValidationError: If username or password validation fails.
             BrowserError: If browser operations fail.
         """
+        if not self.session_file_path:
+            logger.warning(
+                "No session_file_path: this login presents a new device to "
+                "Fidelity, and the device cannot be remembered for later runs"
+            )
+        browser_state, fingerprint = self._saved_device()
         await self.auth.login(
             username,
             password,
             save_device,
-            browser_state=self._saved_device_state(),
+            browser_state=browser_state,
+            fingerprint=fingerprint,
         )
 
         # Optionally save session after successful login
@@ -295,29 +302,33 @@ class FidelityAsyncClient:
 
     # Session management methods
 
-    def _saved_device_state(self) -> Optional[dict]:
+    def _saved_device(self) -> Tuple[Optional[dict], Optional[dict]]:
         """
-        Get the browser state a fresh login should start from.
+        Get the device a fresh login should present: its cookies and fingerprint.
 
         A real browser keeps its persistent cookies after a session ends, so
         Fidelity recognizes it as a returning device. Logging in from an empty
-        cookie jar looks like a new device every time, and Fidelity rate-limits
-        those logins. Mirrors a browser restart: keeps unexpired persistent
-        cookies and local storage from the session file, and drops session
-        cookies (expires == -1), including the stale login itself.
+        cookie jar, or with a new fingerprint, looks like a new device every
+        time, and Fidelity rate-limits those logins. Mirrors a browser restart:
+        keeps unexpired persistent cookies and local storage from the session
+        file, drops session cookies (expires == -1), including the stale login
+        itself, and reuses the saved Camoufox fingerprint.
 
         Returns:
-            Playwright storage state, or None if there is no usable session file.
-            An unreadable file is logged and ignored so it never blocks a login.
+            (Playwright storage state, Camoufox fingerprint); either is None when
+            the session file lacks it. Both are None if there is no usable
+            session file. An unreadable file is logged and ignored so it never
+            blocks a login.
         """
         if not self.session_file_path or not self.session_file_path.exists():
-            return None
+            return None, None
 
         try:
             with open(self.session_file_path, "r") as f:
-                state = json.load(f)["browser_state"]
+                saved = json.load(f)
+            state = saved["browser_state"]
             now = datetime.now(timezone.utc).timestamp()
-            return {
+            browser_state = {
                 "cookies": [
                     cookie
                     for cookie in state.get("cookies", [])
@@ -325,11 +336,13 @@ class FidelityAsyncClient:
                 ],
                 "origins": state.get("origins", []),
             }
+            fingerprint = (saved.get("metadata") or {}).get(FINGERPRINT_METADATA_KEY)
+            return browser_state, fingerprint
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
             logger.warning(
                 f"Ignoring unreadable session file {self.session_file_path}: {e!r}"
             )
-            return None
+            return None, None
 
     async def save_session(self) -> bool:
         """

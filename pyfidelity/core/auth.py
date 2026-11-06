@@ -26,6 +26,10 @@ from .browser import AsyncBrowserManager
 
 logger = get_logger(__name__)
 
+# SessionData.metadata key holding the Camoufox fingerprint, so the session
+# file keeps the device's identity along with its cookies.
+FINGERPRINT_METADATA_KEY = "camoufox_fingerprint"
+
 
 class AsyncAuthModule:
     """
@@ -145,6 +149,7 @@ class AsyncAuthModule:
         password: str,
         save_device: bool = True,
         browser_state: Optional[dict] = None,
+        fingerprint: Optional[dict] = None,
     ) -> bool:
         """
         Login to Fidelity with comprehensive 2FA handling.
@@ -159,6 +164,8 @@ class AsyncAuthModule:
             save_device: Whether to save device for future logins to reduce 2FA prompts.
             browser_state: Optional Playwright storage state to start the browser
                 with, so Fidelity recognizes a device it has seen before.
+            fingerprint: Optional Camoufox fingerprint of that device; a new one
+                is generated when None.
 
         Returns:
             True if login successful and session established.
@@ -176,7 +183,9 @@ class AsyncAuthModule:
             username, password = self._validate_login_params(username, password)
 
             # Start browser
-            await self.browser.start(browser_state=browser_state)
+            await self.browser.start(
+                browser_state=browser_state, fingerprint=fingerprint
+            )
 
             # Start with base Fidelity page
             await self.browser.goto(config.BASE_URL)
@@ -440,6 +449,7 @@ class AsyncAuthModule:
 
         # Update browser state in session data
         self._session_data.browser_state = browser_state
+        self._session_data.metadata[FINGERPRINT_METADATA_KEY] = self.browser.fingerprint
 
         return self._session_data
 
@@ -525,8 +535,11 @@ class AsyncAuthModule:
             # Store session data as our single source of truth
             self._session_data = session_data
 
-            # Start browser with restored state
-            await self.browser.start(browser_state=session_data.browser_state)
+            # Start browser with restored state, as the same device
+            await self.browser.start(
+                browser_state=session_data.browser_state,
+                fingerprint=(session_data.metadata or {}).get(FINGERPRINT_METADATA_KEY),
+            )
 
             # Validate the restored session
             return await self.validate_session()

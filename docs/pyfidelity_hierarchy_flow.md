@@ -90,7 +90,7 @@ The PyFidelity library is structured as an async-first client library for intera
 **File**: `pyfidelity/core/browser.py`
 
 **Primary Responsibilities**:
-- Playwright browser lifecycle management (Firefox with stealth)
+- Playwright browser lifecycle management (Camoufox, with the session's fingerprint)
 - Page navigation and interaction utilities
 - Cookie and session state extraction/restoration
 - Fidelity-specific loading detection and waiting
@@ -107,7 +107,7 @@ The PyFidelity library is structured as an async-first client library for intera
 
 **Dependencies**:
 - `playwright` - Browser automation framework
-- `playwright_stealth` - Stealth mode for detection avoidance
+- `camoufox` - Firefox build that hides automation inside the browser; its fingerprint is saved with the session
 - `config.FidelityConfig` - For browser settings and selectors
 - `exceptions` - For browser-specific errors
 

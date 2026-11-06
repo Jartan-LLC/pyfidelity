@@ -5,11 +5,8 @@ Centralizes URLs, selectors, timeouts, and other configuration settings.
 """
 
 import os
-import platform
 from dataclasses import dataclass
 from typing import Any, Dict
-
-from fake_useragent import UserAgent
 
 
 @dataclass
@@ -18,12 +15,6 @@ class BrowserConfig:
 
     headless: bool = True
     timeout: int = 15000  # milliseconds
-
-    # Stealth settings
-    stealth_enabled: bool = True
-    disable_webgl: bool = True
-    disable_software_rasterizer: bool = True
-    useragent: str = None
 
 
 @dataclass
@@ -164,19 +155,6 @@ class FidelityConfig:
             os.getenv("FIDELITY_HEADLESS", "true").lower() == "true"
         )
         config.browser.timeout = int(os.getenv("FIDELITY_TIMEOUT", "30000"))
-
-        # Map current OS to fake_useragent OS names
-        system = platform.system()
-        os_mapping = {
-            "Windows": "Windows",
-            "Darwin": "Mac OS X",  # macOS
-            "Linux": "Linux",
-        }
-        current_os = os_mapping.get(system, "Windows")  # Default to Windows if unknown
-
-        # Generate a random Firefox user agent matching the current OS
-        ua = UserAgent(browsers=["Firefox"], os=[current_os])
-        config.browser.useragent = ua.random
 
         return config
 

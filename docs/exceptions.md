@@ -272,8 +272,9 @@ do not retry automatically.
 
 Keep the session file between runs and log in as rarely as possible: restore the
 saved session first, and log in only when that fails. A new login starts from
-the device cookies in the session file, and `close()` saves the cookies Fidelity
-rotated during the run, so the client stays a device Fidelity has seen before.
+the device cookies and browser fingerprint in the session file, and `close()`
+saves the cookies Fidelity rotated during the run, so the client stays a device
+Fidelity has seen before.
 
 ```python
 client = await FidelityAsyncClient.open(session_file_path=session_file)

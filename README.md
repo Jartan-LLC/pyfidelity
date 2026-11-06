@@ -16,9 +16,18 @@ Modern async Python library for Fidelity trading automation - Automate your Fide
 ```bash
 pip install pyfidelity
 
-# Install browser (one-time setup)
-playwright install firefox
+# Install the Camoufox browser (one-time setup, about 1.3 GB)
+python -m camoufox fetch
 ```
+
+pyfidelity drives [Camoufox](https://github.com/daijro/camoufox), a Firefox build
+that hides automation inside the browser; Fidelity blocks logins from Playwright's
+own Firefox. Pass a `session_file_path` to the
+client: the session file keeps the browser's device identity between runs, so
+Fidelity sees a returning device instead of a new one each time.
+
+The browser reports the host's time zone. In a container, which usually runs on
+UTC, set `TZ` to your own zone (for example `TZ=America/New_York`).
 
 ## Usage
 
