@@ -71,8 +71,8 @@ class FidelityAsyncClient:
 
         # Store session file path for centralized session management
         if isinstance(session_file_path, str):
-            # Convert to Path object
-            session_file_path = Path(self.session_file_path)
+            # Path("") is the working directory, so "" means no session file.
+            session_file_path = Path(session_file_path) if session_file_path else None
         self.session_file_path = session_file_path
         # Set once this client loads or saves the session file; close() then
         # saves it again so cookies Fidelity rotated during the run are kept.
