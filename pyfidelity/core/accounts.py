@@ -25,6 +25,11 @@ from .browser import AsyncBrowserManager
 
 logger = get_logger(__name__)
 
+# How often, and how long apart in seconds, _read_balance re-reads a balance
+# cell that does not show an amount yet: about 2 s in all.
+BALANCE_READ_ATTEMPTS = 10
+BALANCE_READ_INTERVAL = 0.2
+
 
 class AsyncAccountModule:
     """
@@ -608,9 +613,12 @@ class AsyncAccountModule:
 
     async def _read_balance(
         self, selector: str, field: str, account_number: str
-    ) -> Decimal:
+    ) -> Optional[Decimal]:
         """
         Read one balance of the selected account from the transfer page.
+
+        Re-reads the cell for up to BALANCE_READ_ATTEMPTS tries until it shows
+        an amount, since it may still be filling in after the selection.
 
         Args:
             selector: Selector of the balance cell.
@@ -619,28 +627,41 @@ class AsyncAccountModule:
             account_number: Account the balance belongs to, for the error.
 
         Returns:
-            The balance as a finite Decimal.
+            The balance as a finite Decimal, or None if the cell keeps showing
+            text that is not an amount (e.g. "--", "n/a"): Fidelity shows no
+            amount for this account. Reporting 0 instead would be
+            indistinguishable from an empty account.
 
         Raises:
-            AccountError: If the cell is empty or its text is not an amount
-                (e.g. "--", "n/a", "$NaN"). Reporting 0 instead would be
-                indistinguishable from an empty account.
+            AccountError: If the cell stays empty (it never loaded) or shows a
+                non-finite amount (e.g. "$NaN", a rendering fault).
         """
-        text = await self.browser.get_text(selector)
-        value = self._parse_currency_value(text)
-        if value is None or not value.is_finite():
-            raise AccountError(
-                f"Could not read {field} from the transfer page: {text!r}",
-                operation="get_simple_accounts",
-                context={
-                    "account_number": account_number,
-                    "field": field,
-                    "text": text,
-                    "selector": selector,
-                    "url": self.browser.url,
-                },
+        for attempt in range(BALANCE_READ_ATTEMPTS):
+            if attempt:
+                await asyncio.sleep(BALANCE_READ_INTERVAL)
+            text = await self.browser.get_text(selector)
+            value = self._parse_currency_value(text)
+            if value is not None and value.is_finite():
+                return value
+
+        if value is None and text.strip():
+            logger.warning(
+                f"get_simple_accounts: Fidelity shows no {field} for an account "
+                f"({text!r}); reporting it as None"
             )
-        return value
+            return None
+
+        raise AccountError(
+            f"Could not read {field} from the transfer page: {text!r}",
+            operation="get_simple_accounts",
+            context={
+                "account_number": account_number,
+                "field": field,
+                "text": text,
+                "selector": selector,
+                "url": self.browser.url,
+            },
+        )
 
     async def _list_transfer_accounts(
         self, operation: str
@@ -774,11 +795,14 @@ class AsyncAccountModule:
 
         Returns:
             List of Account objects with basic account information and balances.
+            A balance is None when Fidelity shows no amount for it (e.g. "--");
+            the account is still listed.
 
         Raises:
             AccountError: If account data cannot be retrieved or parsed,
-                including when any account's total value or available cash is
-                unreadable (context: account_number, field, text).
+                including when any account's total value or available cash
+                stays empty or is not a finite amount (context: account_number,
+                field, text).
             BrowserError: If browser operations fail.
         """
         account_dropdown, listed = await self._list_transfer_accounts(
@@ -836,9 +860,11 @@ class AsyncAccountModule:
 
         Returns:
             List of Account objects with complete account and position information.
+            Balances are as get_simple_accounts() reports them.
 
         Raises:
-            AccountError: If account or position data cannot be retrieved or parsed.
+            AccountError: If account or position data cannot be retrieved or
+                parsed, as get_simple_accounts() and get_positions() raise it.
             BrowserError: If browser operations fail.
         """
 

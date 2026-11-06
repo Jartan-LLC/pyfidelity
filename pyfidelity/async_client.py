@@ -493,10 +493,14 @@ class FidelityAsyncClient:
 
         Returns:
             List of Account objects with complete account and position information.
+            A balance is None when Fidelity shows no amount for it (e.g. "--").
 
         Raises:
             AuthenticationError: If not authenticated.
-            AccountError: If account or position data cannot be retrieved or parsed.
+            AccountError: If account or position data cannot be retrieved or parsed,
+                including when an account's total value or available cash stays
+                empty or is not a finite amount (context: account_number, field,
+                text).
             BrowserError: If browser operations fail.
         """
         if not self.is_authenticated:
@@ -512,10 +516,14 @@ class FidelityAsyncClient:
 
         Returns:
             List of Account objects with basic account information and balances.
+            A balance is None when Fidelity shows no amount for it (e.g. "--").
 
         Raises:
             AuthenticationError: If not authenticated.
-            AccountError: If account data cannot be retrieved or parsed.
+            AccountError: If account data cannot be retrieved or parsed,
+                including when an account's total value or available cash stays
+                empty or is not a finite amount (context: account_number, field,
+                text).
             BrowserError: If browser operations fail.
         """
         if not self.is_authenticated:

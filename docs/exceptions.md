@@ -94,7 +94,8 @@ except AccountError as e:
     if e.context.get("csv_parsing_error"):
         print("Failed to parse account data")
     elif e.context.get("field") in ("total_value", "available_cash"):
-        # A balance on the transfer page was empty or not an amount, e.g. "--"
+        # A balance cell stayed empty or showed a non-finite amount ("$NaN").
+        # A balance Fidelity shows as "--" does not raise: it is None.
         print(f"Unreadable {e.context['field']}: {e.context['text']!r}")
 ```
 
