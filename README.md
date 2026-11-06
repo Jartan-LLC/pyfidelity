@@ -26,8 +26,10 @@ own Firefox. Pass a `session_file_path` to the
 client: the session file keeps the browser's device identity between runs, so
 Fidelity sees a returning device instead of a new one each time.
 
-The browser reports the host's time zone. In a container, which usually runs on
-UTC, set `TZ` to your own zone (for example `TZ=America/New_York`).
+The browser reports the host's time zone unless you pass `timezone_id`. A
+container usually runs on UTC, so pass your own zone there, for example
+`FidelityAsyncClient(timezone_id="America/New_York", ...)`. The session file does
+not keep it: pass the same zone on every run.
 
 ## Usage
 

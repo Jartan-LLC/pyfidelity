@@ -57,9 +57,11 @@ class AsyncBrowserManager:
 
     Args:
         headless: Whether to run browser in headless mode. If None, uses config default.
+        timezone_id: IANA time zone pages see, such as "America/New_York".
 
     Attributes:
         headless: Browser headless mode setting
+        timezone_id: IANA time zone pages see; None leaves the host's
         fingerprint: Camoufox fingerprint of the running browser, kept in the
             session file so later runs present the same device
         playwright: Playwright instance
@@ -83,14 +85,19 @@ class AsyncBrowserManager:
             await browser.close()
     """
 
-    def __init__(self, headless: Optional[bool] = None):
+    def __init__(
+        self, headless: Optional[bool] = None, timezone_id: Optional[str] = None
+    ):
         """
         Initialize the async browser manager.
 
         Args:
             headless: Whether to run browser in headless mode. If None, uses config default.
+            timezone_id: IANA time zone pages see, such as "America/New_York".
+                None leaves the host's, which is UTC in most containers.
         """
         self.headless = headless if headless is not None else config.browser.headless
+        self.timezone_id = timezone_id
         self.fingerprint: Optional[dict] = None
 
         self.playwright = None
@@ -122,7 +129,8 @@ class AsyncBrowserManager:
         Raises:
             BrowserError: If browser is already started or startup fails, including
                 when the Camoufox browser was never fetched
-                (`python -m camoufox fetch`).
+                (`python -m camoufox fetch`) and when Firefox does not know
+                `timezone_id`.
         """
         # If browser already started raise error
         if self.playwright is not None:
@@ -146,7 +154,11 @@ class AsyncBrowserManager:
             humanize=False,
             locale="en-US",
         )
-        self.context = await self.browser.new_context(storage_state=browser_state)
+        # Set on the context, not in AsyncNewBrowser's config, where a timezone
+        # raises Camoufox's geolocation LeakWarning.
+        self.context = await self.browser.new_context(
+            storage_state=browser_state, timezone_id=self.timezone_id
+        )
         self.page = await self.context.new_page()
 
     @browser_operation("close")

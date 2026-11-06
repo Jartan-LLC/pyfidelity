@@ -39,6 +39,8 @@ class FidelityAsyncClient:
     Args:
         headless: Whether to run browser in headless mode for automation.
         session_file_path: Optional path to save/load session data for persistence.
+            A str is converted to a Path; an empty string means no session file.
+        timezone_id: IANA time zone the browser reports, such as "America/New_York".
 
     Attributes:
         browser: AsyncBrowserManager instance for browser operations
@@ -60,13 +62,24 @@ class FidelityAsyncClient:
             await client.login("username", "password", save_session=True)
     """
 
-    def __init__(self, headless: bool = True, session_file_path: Optional[Path] = None):
+    def __init__(
+        self,
+        headless: bool = True,
+        session_file_path: Optional[Union[str, Path]] = None,
+        timezone_id: Optional[str] = None,
+    ):
         """
         Initialize the async client with browser and module configuration.
 
         Args:
             headless: Whether to run browser in headless mode for automation.
             session_file_path: Optional path to save/load session data (JSON file).
+                A str is converted to a Path; an empty string means no session
+                file.
+            timezone_id: IANA time zone the browser reports, such as
+                "America/New_York". None leaves the host's, which is UTC in
+                most containers. The session file does not keep it: pass the
+                same zone on every run so the device does not appear to move.
         """
 
         # Store session file path for centralized session management
@@ -79,7 +92,7 @@ class FidelityAsyncClient:
         self._session_file_in_use = False
 
         # Initialize browser
-        self.browser = AsyncBrowserManager(headless=headless)
+        self.browser = AsyncBrowserManager(headless=headless, timezone_id=timezone_id)
         self.auth = AsyncAuthModule(self.browser)
         self.accounts = AsyncAccountModule(self.browser)
         self.trading = AsyncTradingModule(self.browser)
@@ -106,7 +119,10 @@ class FidelityAsyncClient:
 
     @classmethod
     async def open(
-        cls, headless: bool = True, session_file_path: Optional[Path] = None
+        cls,
+        headless: bool = True,
+        session_file_path: Optional[Union[str, Path]] = None,
+        timezone_id: Optional[str] = None,
     ) -> "FidelityAsyncClient":
         """
         Async factory method to create and initialize the client.
@@ -117,11 +133,18 @@ class FidelityAsyncClient:
         Args:
             headless: Whether to run browser in headless mode.
             session_file_path: Optional path to save/load session data (JSON file).
+                A str is converted to a Path; an empty string means no session
+                file.
+            timezone_id: IANA time zone the browser reports; see __init__.
 
         Returns:
             Initialized FidelityAsyncClient ready for login or session restoration.
         """
-        client = cls(headless=headless, session_file_path=session_file_path)
+        client = cls(
+            headless=headless,
+            session_file_path=session_file_path,
+            timezone_id=timezone_id,
+        )
         await client.__aenter__()
         return client
 
