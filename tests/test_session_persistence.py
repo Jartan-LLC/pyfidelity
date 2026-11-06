@@ -18,6 +18,7 @@ import pytest
 
 from pyfidelity import FidelityAsyncClient
 from pyfidelity.core.auth import FINGERPRINT_METADATA_KEY, AsyncAuthModule
+from pyfidelity.exceptions import AuthenticationError
 from pyfidelity.models.session import SessionData
 
 NOW = time.time()
@@ -88,6 +89,18 @@ async def test_str_session_path_works_like_path(tmp_path, make_client):
 
     assert client.session_file_path == session_file
     assert login_browser_state(client)["cookies"] == [DEVICE_COOKIE]
+
+
+@pytest.mark.unit
+@pytest.mark.auth
+@pytest.mark.asyncio
+@pytest.mark.parametrize("make_client", [construct_client, open_client])
+async def test_empty_str_session_path_means_no_session_file(make_client):
+    """An empty session_file_path, as from an unset variable, is no file at all."""
+    client = await make_client("")
+
+    with pytest.raises(AuthenticationError, match="session_file_path not configured"):
+        await client.save_session()
 
 
 @pytest.mark.unit
