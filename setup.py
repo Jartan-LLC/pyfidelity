@@ -13,16 +13,19 @@ else:
 
 # Read requirements from files
 def read_requirements(filename):
-    """Read requirements from a file, ignoring comments and empty lines."""
+    """Read requirements from a file, ignoring comments and empty lines.
+
+    A missing file raises instead of returning no requirements: the wheel is
+    built from the sdist, and an empty list there publishes a package that
+    declares no dependencies. MANIFEST.in puts the files in the sdist.
+    """
     req_path = Path(__file__).parent / filename
-    if req_path.exists():
-        with open(req_path, "r", encoding="utf-8") as f:
-            return [
-                line.strip()
-                for line in f
-                if line.strip() and not line.strip().startswith("#")
-            ]
-    return []
+    with open(req_path, "r", encoding="utf-8") as f:
+        return [
+            line.strip()
+            for line in f
+            if line.strip() and not line.strip().startswith("#")
+        ]
 
 
 # Get install and dev requirements
