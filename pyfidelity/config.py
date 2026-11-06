@@ -82,8 +82,10 @@ class FidelityConfig:
         "account_option": "option",
         "available_actions_button": 'button:has-text("Available Actions")',
         "download_menuitem": '[role="menuitem"]:has-text("Download")',
-        "total_account_value": "tr:has(th:text('Total account value')) td.pvd-table__data-cell--right",
-        "cash_available_withdraw": "tr:has(th:text('Cash available to withdraw')) td.pvd-table__data-cell--right",
+        "total_account_value": "div.pvd-description-list__item:has(dt:text-is('Total account value')) dd.pvd-description-list__description",
+        "cash_available_withdraw": "div.pvd-description-list__item:has(dt:text-is('Cash available to withdraw')) dd.pvd-description-list__description",
+        "total_account_value_legacy": "tr:has(th:text('Total account value')) td.pvd-table__data-cell--right",
+        "cash_available_withdraw_legacy": "tr:has(th:text('Cash available to withdraw')) td.pvd-table__data-cell--right",
         # Trading page
         "symbol_input": "#eq-ticket-dest-symbol",
         "symbol_autosuggest": "#symbol-listbox-autosuggest",

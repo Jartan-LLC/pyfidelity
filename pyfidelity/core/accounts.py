@@ -72,6 +72,14 @@ class AsyncAccountModule:
             re.error: If regex pattern compilation or matching fails.
             AttributeError: If string methods fail on invalid input.
         """
+        if not text:
+            return None
+
+        # Collapse the newlines and indentation the pvd-select shadow DOM emits
+        # around option text. The nickname regex is anchored with ^ and '.' does
+        # not match newlines, so leading whitespace would make every option fail.
+        text = " ".join(text.split())
+
         # Regex to match account number in parentheses
         account_match = re.search(r"(?<=\()(Z|\d)\d{6,}(?=\))", text)
         # Regex to match nickname before parentheses
@@ -528,6 +536,59 @@ class AsyncAccountModule:
         # Parse positions from CSV data
         return self._parse_positions_csv(positions_data)
 
+    async def _detect_balance_selectors(self) -> tuple:
+        """
+        Determine which transfer-page balance markup the current UI renders.
+
+        Must be called with an account already selected in the "From" dropdown,
+        since the balances only render after a selection. The current "Move
+        money" UI uses a pvd description list inside the tc-source shadow DOM;
+        the legacy UI used a pvd table.
+
+        Waits once on a selector list covering every variant, then checks which
+        one rendered. A sequential wait per variant would make each non-current
+        layout an expected timeout, logged as an error by @browser_operation.
+
+        Returns:
+            Tuple of (total_value_selector, available_cash_selector).
+
+        Raises:
+            AccountError: If neither markup variant appears.
+        """
+        variants = (
+            ("description-list", "total_account_value", "cash_available_withdraw"),
+            (
+                "table",
+                "total_account_value_legacy",
+                "cash_available_withdraw_legacy",
+            ),
+        )
+        total_selectors = [config.SELECTORS[total_key] for _, total_key, _ in variants]
+
+        def not_found() -> AccountError:
+            return AccountError(
+                "Could not find account balances on the transfer page in any known "
+                "layout. Fidelity likely changed the balance markup.",
+                operation="get_simple_accounts",
+                context={
+                    "url": self.browser.url,
+                    "tried_selectors": total_selectors,
+                },
+            )
+
+        try:
+            await self.browser.wait_for_selector(", ".join(total_selectors))
+        except BrowserError as e:
+            raise not_found() from e
+
+        for variant, total_key, cash_key in variants:
+            if await self.browser.is_visible(config.SELECTORS[total_key]):
+                logger.debug(f"_detect_balance_selectors: using {variant} markup")
+                return config.SELECTORS[total_key], config.SELECTORS[cash_key]
+
+        # Matched during the wait, then re-rendered away before the check.
+        raise not_found()
+
     @account_operation("get_simple_accounts")
     async def get_simple_accounts(self) -> List[Account]:
         """
@@ -552,6 +613,9 @@ class AsyncAccountModule:
         # Navigate to internal transfers page
         await self.browser.goto(config.TRANSFER_URL)
         await self.browser.wait_for_loading()
+        logger.debug(
+            f"get_simple_accounts: Current URL after transfer page navigation: {self.browser.url}"
+        )
 
         # Get account dropdown options
         account_dropdown = self.browser.get_by_label("From")
@@ -559,15 +623,38 @@ class AsyncAccountModule:
         # Get all options from the dropdown
         options = account_dropdown.locator("option")
         options = await options.all()
+        logger.debug(
+            f"get_simple_accounts: Found {len(options)} options in 'From' dropdown"
+        )
+
+        # An empty dropdown means the transfer page changed shape (renamed label,
+        # replaced control, or a redirect). Fail loudly instead of returning [].
+        if not options:
+            raise AccountError(
+                "No options found in the transfer page 'From' dropdown",
+                operation="get_simple_accounts",
+                context={
+                    "url": self.browser.url,
+                    "expected_url": config.TRANSFER_URL,
+                    "label": "From",
+                },
+            )
 
         accounts = []
+        skipped = []  # (reason, option_text) for accounts we could not build
+        balance_selectors = None  # resolved lazily, see _detect_balance_selectors
         for option in options:
             option_text = await option.inner_text()
+            logger.debug(f"get_simple_accounts: Option text: {option_text!r}")
             parsed = self._parse_account_number_and_nickname(option_text)
 
             if (
                 not parsed
             ):  # Failed to parse account. Likely a placeholder/"More options"
+                skipped.append(("unparsed", " ".join(option_text.split())))
+                logger.debug(
+                    f"get_simple_accounts: Could not parse account from: {option_text!r}"
+                )
                 continue
 
             account_number, account_name = parsed
@@ -578,22 +665,30 @@ class AsyncAccountModule:
             if (
                 not option_value
             ):  # If option has no value. Not 100% sure what this does.
+                skipped.append(("no-value", " ".join(option_text.split())))
+                logger.debug(
+                    f"get_simple_accounts: Option has no value attribute: {option_text!r}"
+                )
                 continue
 
             await account_dropdown.select_option(option_value)
             # await self.browser.select_option(from_selector, option_value)
             await asyncio.sleep(0.1)  # Wait for balance to update
 
+            # Detect the balance markup once, on the first selected account. The
+            # balances only render after a selection, so this cannot be done
+            # before the loop, and probing every option would cost one timeout
+            # per account.
+            if balance_selectors is None:
+                balance_selectors = await self._detect_balance_selectors()
+            total_selector, cash_selector = balance_selectors
+
             # Get total_value
-            total_value = await self.browser.get_text(
-                config.SELECTORS["total_account_value"]
-            )
+            total_value = await self.browser.get_text(total_selector)
             total_value = self._clean_currency_value(total_value)
 
             # Get available_cash
-            available_cash = await self.browser.get_text(
-                config.SELECTORS["cash_available_withdraw"]
-            )
+            available_cash = await self.browser.get_text(cash_selector)
             available_cash = self._clean_currency_value(available_cash)
 
             # Construct Account object
@@ -608,6 +703,25 @@ class AsyncAccountModule:
 
             # Add to accounts list
             accounts.append(account)
+
+        # Every option was skipped: the option text format changed, not the page
+        # itself. Surface the samples that failed so the cause is visible.
+        if not accounts:
+            raise AccountError(
+                f"Parsed 0 accounts from {len(options)} 'From' dropdown options",
+                operation="get_simple_accounts",
+                context={
+                    "url": self.browser.url,
+                    "option_count": len(options),
+                    "skipped_count": len(skipped),
+                    "skipped_samples": skipped[:10],
+                },
+            )
+
+        logger.debug(
+            f"get_simple_accounts: Built {len(accounts)} accounts, "
+            f"skipped {len(skipped)} options"
+        )
 
         # Return accounts
         return accounts
