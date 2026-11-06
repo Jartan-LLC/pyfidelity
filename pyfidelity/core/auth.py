@@ -194,9 +194,9 @@ class AsyncAuthModule:
             # Navigate to login page
             await self.browser.goto(config.LOGIN_URL, wait_until="domcontentloaded")
 
-            # Fill login form
-            await self.browser.fill(config.SELECTORS["username_input"], username)
-            await self.browser.fill(config.SELECTORS["password_input"], password)
+            # Type the credentials key by key, as a person would
+            await self.browser.type_text(config.SELECTORS["username_input"], username)
+            await self.browser.type_text(config.SELECTORS["password_input"], password)
             await self.browser.click(config.SELECTORS["login_button"])
 
             # Wait for page to load
@@ -374,7 +374,7 @@ class AsyncAuthModule:
             code: Verification code to submit.
         """
         # Fill the code
-        await self.browser.fill(config.SELECTORS["sms_code_input"], code)
+        await self.browser.type_text(config.SELECTORS["sms_code_input"], code)
 
         # Submit the code
         if await self.browser.is_visible(config.SELECTORS["continue_button"]):

@@ -2,16 +2,20 @@
 
 Fidelity rate-limits logins it scores as automated or as coming from an unknown
 device. These tests check that a saved fingerprint makes a later launch present
-the same device and that the browser looks like a consistent Firefox.
+the same device, that the browser looks like a consistent Firefox, and that
+login fields are typed key by key.
 
 The launch tests start the locally fetched Camoufox browser against a data: URL
 - no network, no credentials - and skip when it was never fetched
 (`python -m camoufox fetch`).
 """
 
+from unittest.mock import AsyncMock, Mock, patch
+
 import pytest
 from camoufox.fingerprints import generate_fingerprint
 
+from pyfidelity.config import config
 from pyfidelity.core.browser import AsyncBrowserManager, host_os
 from pyfidelity.exceptions import BrowserError
 
@@ -79,3 +83,32 @@ async def test_presents_consistent_firefox():
     assert device["vendor"] == ""
     assert f"Firefox/{major}." in device["userAgent"]
     assert device["oscpu"] in device["userAgent"]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_type_text_types_each_key_after_clearing_the_field():
+    page = Mock(click=AsyncMock(), fill=AsyncMock(), keyboard=Mock(type=AsyncMock()))
+    manager = AsyncBrowserManager(headless=True)
+    manager.page = page
+
+    with patch("pyfidelity.core.browser.asyncio.sleep", AsyncMock()) as sleep:
+        await manager.type_text("#field", "abc")
+
+    timeout = config.timeouts.element_wait
+    page.click.assert_awaited_once_with("#field", timeout=timeout)
+    page.fill.assert_awaited_once_with("#field", "", timeout=timeout)
+    assert [c.args[0] for c in page.keyboard.type.await_args_list] == ["a", "b", "c"]
+    delays = [c.args[0] for c in sleep.await_args_list]
+    assert len(delays) == 3 and all(0.06 <= d <= 0.22 for d in delays)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_type_text_requires_started_browser():
+    manager = AsyncBrowserManager(headless=True)
+
+    with pytest.raises(BrowserError) as excinfo:
+        await manager.type_text("#field", "abc")
+
+    assert excinfo.value.context["not_initialized"] is True

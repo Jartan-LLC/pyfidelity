@@ -6,6 +6,7 @@ Provides async browser automation functionality used across all modules.
 
 import asyncio
 import platform
+import random
 import warnings
 from typing import Any, Dict, List, Optional
 
@@ -344,6 +345,44 @@ class AsyncBrowserManager:
         timeout = timeout or config.timeouts.element_wait
 
         await self.page.fill(selector, value, timeout=timeout)
+
+    @browser_operation("type_text")
+    async def type_text(
+        self, selector: str, text: str, timeout: Optional[int] = None
+    ) -> None:
+        """
+        Type into an input field one key at a time, with human-like gaps.
+
+        Unlike fill(), which inserts the whole value at once, this sends a key
+        event per character. Bot detection on the login page records keystroke
+        timing, and a field that fills without key presses scores as automation.
+        Clears the field first, since the page may pre-fill it (a remembered
+        username).
+
+        Args:
+            selector: CSS selector or XPath for the input element.
+            text: Text to type. Never logged.
+            timeout: Wait timeout for the field in milliseconds. Uses config
+                default if None.
+
+        Raises:
+            BrowserError: If browser is not initialized, element not found, or
+                timeout occurs.
+        """
+        if not self.page:
+            raise BrowserError(
+                "Browser not initialized",
+                operation="type_text",
+                context={"not_initialized": True},
+            )
+
+        timeout = timeout or config.timeouts.element_wait
+
+        await self.page.click(selector, timeout=timeout)
+        await self.page.fill(selector, "", timeout=timeout)
+        for char in text:
+            await self.page.keyboard.type(char)
+            await asyncio.sleep(random.uniform(0.06, 0.22))
 
     @browser_operation("get_text")
     async def get_text(self, selector: str, timeout: Optional[int] = None) -> str:
