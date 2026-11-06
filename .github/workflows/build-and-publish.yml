@@ -126,10 +126,7 @@ jobs:
         bandit -r pyfidelity/ -f json -o bandit-report.json || true
         bandit -r pyfidelity/ --severity-level medium
 
-    # pip-audit resolves requirements.txt in a venv of its own, so the runner's
-    # packages and the scanners' own dependencies stay out of the audit.
-    # setup.py reads install_requires from requirements.txt; if the runtime
-    # dependencies move out of it, change -r.
+    # Audits requirements.txt in its own venv, so the runner's packages stay out.
     - name: Audit dependencies with pip-audit
       if: ${{ !cancelled() }}
       run: |
