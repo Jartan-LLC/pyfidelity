@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from pyfidelity.async_client import FidelityAsyncClient
 from pyfidelity.config import config
 from pyfidelity.core.accounts import AsyncAccountModule
 from pyfidelity.exceptions import AccountError
@@ -84,6 +85,8 @@ async def test_unreadable_total_raises(text):
     assert context["field"] == "total_value"
     assert context["text"] == text
     assert context["account_number"] == "Z12345678"
+    assert context["selector"] == TOTAL
+    assert context["url"] == "https://example.test/transfer"
 
 
 @pytest.mark.unit
@@ -101,6 +104,8 @@ async def test_unreadable_cash_raises(text):
     assert context["field"] == "available_cash"
     assert context["text"] == text
     assert context["account_number"] == "Z12345678"
+    assert context["selector"] == CASH
+    assert context["url"] == "https://example.test/transfer"
 
 
 @pytest.mark.unit
@@ -115,6 +120,22 @@ async def test_get_accounts_raises_on_an_unreadable_balance():
         await module.get_accounts()
 
     module.get_positions.assert_not_awaited()
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+async def test_get_current_price_without_an_account_raises_on_an_unreadable_balance():
+    """Finding the first account reads the balances, so the quote is never asked."""
+    client = FidelityAsyncClient()
+    client.auth = Mock(is_authenticated=True)
+    client.accounts = module_reading("$1,234.56", "--")
+    client.trading = Mock(get_current_price=AsyncMock())
+
+    with pytest.raises(AccountError):
+        await client.get_current_price("AAPL")
+
+    client.trading.get_current_price.assert_not_awaited()
 
 
 @pytest.mark.unit

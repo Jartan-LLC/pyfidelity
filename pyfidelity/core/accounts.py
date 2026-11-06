@@ -128,7 +128,7 @@ class AsyncAccountModule:
         else:
             return AccountType.OTHER
 
-    def _parse_currency_value(self, value: str) -> Optional[Decimal]:
+    def _parse_currency_value(self, value: str) -> Optional[Decimal]:  # TODO refactor
         """
         Convert a currency string to Decimal, or None if it cannot be read.
 
@@ -159,7 +159,7 @@ class AsyncAccountModule:
         except InvalidOperation:
             return None
 
-    def _clean_currency_value(self, value: str) -> Decimal:  # TODO refactor
+    def _clean_currency_value(self, value: str) -> Decimal:
         """
         Convert a currency string to Decimal, reading unreadable text as 0.
 
