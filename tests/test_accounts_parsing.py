@@ -219,6 +219,19 @@ def test_security_position_is_long():
 
 @pytest.mark.unit
 @pytest.mark.accounts
+def test_unlisted_symbol_with_core_marker_is_long():
+    """A trailing "**" alone does not make a position cash.
+
+    No download shows that "**" marks only cash cores, so a core fund missing
+    from CASH_SYMBOLS stays long until it is added there.
+    """
+    (position,) = parse_positions(core_row("XXXXX**"))
+
+    assert position.type is PositionType.LONG
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
 def test_core_position_blank_quantity_and_price_stay_unset():
     """A core row's blank Quantity and Last Price stay None; its value is kept."""
     (position,) = parse_positions(core_row("SPAXX**", value='"$1,234.56"'))
