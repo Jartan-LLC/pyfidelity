@@ -656,8 +656,8 @@ class AsyncAccountModule:
             if value is not None and value.is_finite():
                 return value
 
-        # The last read decides; BALANCE_READ_ATTEMPTS >= 1, so the loop bound
-        # text and value. Empty text or a non-finite amount raises below.
+        # The last read decides. BALANCE_READ_ATTEMPTS >= 1, so the loop always
+        # binds text and value; empty text or a non-finite amount raises below.
         shows_placeholder = value is None and bool(text.strip())
         if shows_placeholder:
             logger.warning(
