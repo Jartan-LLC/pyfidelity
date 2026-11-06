@@ -2,8 +2,8 @@
 
 Fidelity rate-limits logins it scores as automated or as coming from an unknown
 device. These tests check that a saved fingerprint makes a later launch present
-the same device, that the browser looks like a consistent Firefox, and that
-login fields are typed key by key.
+the same device, that the browser looks like a consistent Firefox, that it
+reports the time zone it is given, and that login fields are typed key by key.
 
 The launch tests start the locally fetched Camoufox browser against a data: URL
 - no network, no credentials - and skip when it was never fetched
@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 from camoufox.fingerprints import generate_fingerprint
 
+from pyfidelity import FidelityAsyncClient
 from pyfidelity.config import config
 from pyfidelity.core.browser import AsyncBrowserManager, host_os
 from pyfidelity.exceptions import BrowserError
@@ -33,12 +34,14 @@ DEVICE_JS = """() => ({
     window: [outerWidth, outerHeight],
     hasWindowChrome: typeof window.chrome !== "undefined",
     webdriver: navigator.webdriver,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    januaryOffset: new Date(Date.UTC(2026, 0, 15)).getTimezoneOffset(),
 })"""
 
 
-async def read_device(fingerprint):
+async def read_device(fingerprint, timezone_id=None):
     """Launch Camoufox as pyfidelity does and return what page scripts see."""
-    manager = AsyncBrowserManager(headless=True)
+    manager = AsyncBrowserManager(headless=True, timezone_id=timezone_id)
     try:
         await manager.start(fingerprint=fingerprint)
     except BrowserError as e:
@@ -83,6 +86,54 @@ async def test_presents_consistent_firefox():
     assert device["vendor"] == ""
     assert f"Firefox/{major}." in device["userAgent"]
     assert device["oscpu"] in device["userAgent"]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_pages_report_the_given_time_zone():
+    """Dates and Intl in the page follow timezone_id, not the host's zone.
+
+    Kathmandu's UTC+5:45 is an unlikely zone for the machine running the tests,
+    so a launch that ignored the setting would report another.
+    """
+    device = await read_device(
+        generate_fingerprint(os=host_os()), timezone_id="Asia/Kathmandu"
+    )
+
+    assert device["timeZone"] == "Asia/Kathmandu"
+    assert device["januaryOffset"] == -345
+
+
+async def start_with_mocked_launch(manager):
+    """Start `manager` without a browser; return the mocked new_context."""
+    new_context = AsyncMock(return_value=Mock(new_page=AsyncMock()))
+    launch = AsyncMock(return_value=Mock(new_context=new_context))
+    playwright = Mock(start=AsyncMock())
+
+    with patch("pyfidelity.core.browser.AsyncNewBrowser", launch), patch(
+        "pyfidelity.core.browser.async_playwright", return_value=playwright
+    ):
+        await manager.start(fingerprint={"saved": True})
+    return new_context
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_unset_time_zone_leaves_the_hosts():
+    """Without timezone_id the context gets none, so pages see the host's zone."""
+    new_context = await start_with_mocked_launch(AsyncBrowserManager(headless=True))
+
+    assert new_context.await_args.kwargs["timezone_id"] is None
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_client_time_zone_reaches_the_browser_context():
+    client = await FidelityAsyncClient.open(timezone_id="America/Chicago")
+
+    new_context = await start_with_mocked_launch(client.browser)
+
+    assert new_context.await_args.kwargs["timezone_id"] == "America/Chicago"
 
 
 @pytest.mark.unit
