@@ -799,7 +799,9 @@ class AsyncAccountModule:
         return [account.number for account in listed]
 
     @account_operation("get_simple_accounts")
-    async def get_simple_accounts(self) -> List[Account]:
+    async def get_simple_accounts(
+        self, *, allow_unreadable_balances: bool = False
+    ) -> List[Account]:
         """
         Get list of all accounts with basic information only.
 
@@ -807,18 +809,24 @@ class AsyncAccountModule:
         and available cash, but without detailed position information. More
         efficient than get_accounts() when position data is not needed.
 
+        Args:
+            allow_unreadable_balances: If True, a balance that stays empty or is
+                not a finite amount does not raise: it is None, and the
+                account's balance_errors maps its field name to the AccountError
+                that would have been raised. Every account is returned.
+
         Returns:
             List of Account objects with basic account information and balances.
             A balance is None when Fidelity shows no amount for it (e.g. "--");
-            the account is still listed. A balance that shows no amount is
-            re-read first, up to BALANCE_READ_ATTEMPTS times,
-            BALANCE_READ_INTERVAL seconds apart.
+            the account is still listed and its balance_errors does not name
+            the field. A balance that shows no amount is re-read first, up to
+            BALANCE_READ_ATTEMPTS times, BALANCE_READ_INTERVAL seconds apart.
 
         Raises:
             AccountError: If account data cannot be retrieved or parsed,
-                including when any account's total value or available cash
-                stays empty or is not a finite amount (context: account_number,
-                field, text).
+                including, unless allow_unreadable_balances is True, when any
+                account's total value or available cash stays empty or is not a
+                finite amount (context: account_number, field, text).
             BrowserError: If browser operations fail.
         """
         account_dropdown, listed = await self._list_transfer_accounts(
@@ -843,27 +851,38 @@ class AsyncAccountModule:
                 balance_selectors = await self._detect_balance_selectors()
             total_selector, cash_selector = balance_selectors
 
-            total_value = await self._read_balance(
-                total_selector,
-                field="total_value",
-                account_number=account_number,
-                operation="get_simple_accounts",
-            )
-            available_cash = await self._read_balance(
-                cash_selector,
-                field="available_cash",
-                account_number=account_number,
-                operation="get_simple_accounts",
-            )
+            balances = {}
+            balance_errors = {}
+            for field, selector in (
+                ("total_value", total_selector),
+                ("available_cash", cash_selector),
+            ):
+                try:
+                    balances[field] = await self._read_balance(
+                        selector,
+                        field=field,
+                        account_number=account_number,
+                        operation="get_simple_accounts",
+                    )
+                except AccountError as e:
+                    if not allow_unreadable_balances:
+                        raise
+                    logger.warning(
+                        f"get_simple_accounts: could not read {field} for an "
+                        f"account ({e.context['text']!r}); reporting it as None"
+                    )
+                    balances[field] = None
+                    balance_errors[field] = e
 
             # Construct Account object
             account = Account(
                 account_number,
                 listed_account.name,
                 account_type,
-                total_value,
-                available_cash,
+                balances["total_value"],
+                balances["available_cash"],
                 last_updated=datetime.now(timezone.utc),
+                balance_errors=balance_errors,
             )
 
             # Add to accounts list
@@ -873,13 +892,18 @@ class AsyncAccountModule:
         return accounts
 
     @account_operation("get_accounts")
-    async def get_accounts(self) -> List[Account]:
+    async def get_accounts(
+        self, *, allow_unreadable_balances: bool = False
+    ) -> List[Account]:
         """
         Get comprehensive list of all accounts with complete position data.
 
         Combines basic account information with detailed position data to
         provide complete account overview including holdings, balances,
         and position details for each account.
+
+        Args:
+            allow_unreadable_balances: As get_simple_accounts() takes it.
 
         Returns:
             List of Account objects with complete account and position information.
@@ -892,7 +916,9 @@ class AsyncAccountModule:
         """
 
         # Use get_simple_accounts to get initial account objects
-        accounts = await self.get_simple_accounts()
+        accounts = await self.get_simple_accounts(
+            allow_unreadable_balances=allow_unreadable_balances
+        )
 
         # Use get_positions to get positions objects
         positions = await self.get_positions()
