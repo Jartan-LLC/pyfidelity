@@ -14,9 +14,7 @@ from typing import Any, Dict, List, Optional, Union
 
 from camoufox import AsyncNewBrowser
 from camoufox._warnings import LeakWarning
-from camoufox.exceptions import CamoufoxNotInstalled, UnsupportedVersion
 from camoufox.fingerprints import generate_fingerprint
-from camoufox.pkgman import camoufox_path
 from playwright.async_api import (
     Browser,
     BrowserContext,
@@ -49,14 +47,28 @@ def host_os() -> str:
     return {"Windows": "windows", "Darwin": "macos"}.get(platform.system(), "linux")
 
 
-def require_fetched_browser() -> None:
-    """Raise BrowserError when Camoufox's cache folder has no browser to launch.
+def require_fetched_browser(executable_path: Optional[Union[str, Path]]) -> None:
+    """Raise BrowserError where launching would make Camoufox download a browser.
 
-    Camoufox's launch downloads the browser (about 1.3 GB) when this folder
-    lacks it. camoufox_path() is what that launch resolves the browser with;
-    asked not to download, it raises instead. It is not part of Camoufox's
-    documented interface, so a Camoufox upgrade can rename or change it.
+    Camoufox launches `executable_path`, or else the build a non-blank
+    CAMOUFOX_EXECUTABLE_PATH names, without looking in its cache folder. Only
+    without either does it resolve the browser from that folder, downloading
+    one (about 1.3 GB) when the folder lacks it. camoufox_path() is what that
+    launch resolves the browser with; asked not to download, it raises instead.
+
+    camoufox.pkgman and camoufox.exceptions are not part of Camoufox's
+    documented interface. They are imported here, not at the top of the module,
+    so that a Camoufox upgrade renaming them fails only a start() that needs
+    this check, not `import pyfidelity`.
     """
+    if executable_path is not None:
+        return
+    if os.environ.get("CAMOUFOX_EXECUTABLE_PATH", "").strip():
+        return
+
+    from camoufox.exceptions import CamoufoxNotInstalled, UnsupportedVersion
+    from camoufox.pkgman import camoufox_path
+
     try:
         camoufox_path(download_if_missing=False)
     except (CamoufoxNotInstalled, UnsupportedVersion) as e:
@@ -127,12 +139,17 @@ class AsyncBrowserManager:
                 None leaves the host's, which is UTC in most containers.
             executable_path: Camoufox executable to launch, for a build kept
                 outside Camoufox's cache folder, such as one an application
-                bundles. Files the build ships are read from beside it. None
-                launches the build CAMOUFOX_EXECUTABLE_PATH names when that is
-                set, else the one `python -m camoufox fetch` installed.
+                bundles. Files the build ships are read from beside it. None,
+                or a blank string, launches the build CAMOUFOX_EXECUTABLE_PATH
+                names when that is set, else the one `python -m camoufox fetch`
+                installed.
         """
         self.headless = headless if headless is not None else config.browser.headless
         self.timezone_id = timezone_id
+        # Camoufox would launch "" as the working directory, and skip
+        # CAMOUFOX_EXECUTABLE_PATH for it.
+        if isinstance(executable_path, str) and not executable_path.strip():
+            executable_path = None
         self.executable_path = executable_path
         self.fingerprint: Optional[dict] = None
 
@@ -176,12 +193,8 @@ class AsyncBrowserManager:
                 context={"already_open": True},
             )
 
-        # Camoufox launches the build CAMOUFOX_EXECUTABLE_PATH names, as it
-        # would executable_path, without looking in its cache folder. Checked
-        # before Playwright starts, so a failure leaves nothing to close.
-        env_build = os.environ.get("CAMOUFOX_EXECUTABLE_PATH", "").strip()
-        if self.executable_path is None and not env_build:
-            require_fetched_browser()
+        # Checked before Playwright starts, so a failure leaves nothing to close.
+        require_fetched_browser(self.executable_path)
 
         self.fingerprint = fingerprint or generate_fingerprint(os=host_os())
         self.playwright = await async_playwright().start()

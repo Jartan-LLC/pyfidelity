@@ -149,7 +149,7 @@ async def start_with_mocked_launch(manager, find_browser=None):
 
     with patch("pyfidelity.core.browser.AsyncNewBrowser", launch), patch(
         "pyfidelity.core.browser.async_playwright", return_value=playwright
-    ), patch("pyfidelity.core.browser.camoufox_path", find_browser or Mock()):
+    ), patch("camoufox.pkgman.camoufox_path", find_browser or Mock()):
         await manager.start(fingerprint={"saved": True})
     return launch
 
@@ -180,14 +180,19 @@ async def test_client_time_zone_reaches_the_browser_context():
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_unset_executable_path_launches_the_fetched_browser(monkeypatch):
+@pytest.mark.parametrize("executable_path", [None, "", "  "])
+async def test_unset_executable_path_launches_the_fetched_browser(
+    monkeypatch, executable_path
+):
     """Without executable_path Camoufox resolves the browser itself, once
-    pyfidelity has checked, without downloading, that one was fetched."""
+    pyfidelity has checked, without downloading, that one was fetched. A blank
+    string counts as unset."""
     monkeypatch.delenv("CAMOUFOX_EXECUTABLE_PATH", raising=False)
     find_browser = Mock()
 
     launch = await start_with_mocked_launch(
-        AsyncBrowserManager(headless=True), find_browser
+        AsyncBrowserManager(headless=True, executable_path=executable_path),
+        find_browser,
     )
 
     assert launch.await_args.kwargs["executable_path"] is None
@@ -244,9 +249,7 @@ async def test_missing_browser_fails_the_start_before_launching(monkeypatch, mis
 
     with patch("pyfidelity.core.browser.AsyncNewBrowser", launch), patch(
         "pyfidelity.core.browser.async_playwright"
-    ) as playwright, patch(
-        "pyfidelity.core.browser.camoufox_path", Mock(side_effect=missing)
-    ):
+    ) as playwright, patch("camoufox.pkgman.camoufox_path", Mock(side_effect=missing)):
         with pytest.raises(BrowserError) as excinfo:
             await manager.start()
 
@@ -328,6 +331,35 @@ def test_missing_browser_raises_instead_of_downloading(tmp_path):
     assert outcome["cause"] == "CamoufoxNotInstalled"
     assert "python -m camoufox fetch" in outcome["error"]
     assert not (tmp_path / "camoufox" / "browsers").exists()
+
+
+START_WITH_RENAMED_LOOKUP = """
+import asyncio, json
+del camoufox.pkgman.camoufox_path
+from pyfidelity.core.browser import AsyncBrowserManager
+from pyfidelity.exceptions import BrowserError
+
+async def main():
+    manager = AsyncBrowserManager(headless=True)
+    try:
+        await manager.start()
+    except BrowserError as e:
+        return {"cause": type(e.__cause__).__name__}
+    finally:
+        await manager.close()
+    return {"cause": None}
+
+print(json.dumps(asyncio.run(main())))
+"""
+
+
+@pytest.mark.unit
+def test_renamed_camoufox_lookup_fails_only_the_start(tmp_path):
+    """If a Camoufox upgrade renames camoufox_path, pyfidelity still imports,
+    and a start() that needs the lookup raises BrowserError."""
+    outcome = run_with_empty_camoufox_cache(tmp_path, START_WITH_RENAMED_LOOKUP)
+
+    assert outcome == {"cause": "ImportError"}
 
 
 START_FROM_EXECUTABLE = """
