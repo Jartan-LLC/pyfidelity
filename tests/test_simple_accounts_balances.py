@@ -403,6 +403,20 @@ async def test_client_passes_allow_unreadable_balances_on(method):
 @pytest.mark.unit
 @pytest.mark.accounts
 @pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["get_accounts", "get_simple_accounts"])
+async def test_client_raises_on_an_unreadable_balance_by_default(method):
+    """Without allow_unreadable_balances, the client's account methods raise."""
+    module = one_account("", "$500.00")
+    module.get_positions = AsyncMock(return_value={})
+    client = signed_in_client(module)
+
+    with pytest.raises(AccountError):
+        await getattr(client, method)()
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
 async def test_client_get_account_numbers_reads_no_balance():
     """The client lists account numbers in dropdown order, reading no balance."""
     module = transfer_page(

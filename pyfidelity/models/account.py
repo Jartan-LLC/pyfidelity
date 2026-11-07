@@ -51,7 +51,9 @@ class Account:
     last_updated: Optional[datetime] = None
     # Field name ("total_value", "available_cash") -> the error that left it
     # None. Filled only by get_accounts(allow_unreadable_balances=True) and
-    # get_simple_accounts(allow_unreadable_balances=True).
+    # get_simple_accounts(allow_unreadable_balances=True). An AccountError
+    # compares by identity, so Accounts from separate reads compare unequal
+    # while either holds one.
     balance_errors: Dict[str, AccountError] = field(default_factory=dict)
 
     # def __post_init__(self):
