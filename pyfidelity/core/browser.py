@@ -99,8 +99,7 @@ class AsyncBrowserManager:
     Attributes:
         headless: Browser headless mode setting
         timezone_id: IANA time zone pages see; None leaves the host's
-        executable_path: Camoufox executable to launch; None lets Camoufox
-            find its own
+        executable_path: Camoufox executable to launch, or None; see __init__
         fingerprint: Camoufox fingerprint of the running browser, kept in the
             session file so later runs present the same device
         playwright: Playwright instance
@@ -141,8 +140,10 @@ class AsyncBrowserManager:
                 outside Camoufox's cache folder, such as one an application
                 bundles. Files the build ships are read from beside it. None,
                 or a blank string, launches the build CAMOUFOX_EXECUTABLE_PATH
-                names when that is set, else the one `python -m camoufox fetch`
-                installed.
+                names when that is set and not blank, else the one
+                `python -m camoufox fetch` installed; when that one is missing
+                or outdated, start() raises BrowserError rather than letting
+                Camoufox download one.
         """
         self.headless = headless if headless is not None else config.browser.headless
         self.timezone_id = timezone_id
@@ -181,9 +182,11 @@ class AsyncBrowserManager:
 
         Raises:
             BrowserError: If browser is already started or startup fails, including
-                when no executable_path is given and the Camoufox browser was
-                never fetched (`python -m camoufox fetch`); Camoufox is not left
-                to download it. Also when Firefox does not know `timezone_id`.
+                when executable_path is unset and Camoufox has no usable browser
+                fetched, none or only an outdated one (see __init__); Camoufox
+                is not left to download it. Also when Firefox does not know
+                `timezone_id`. A failed start closes what it opened, so start()
+                can be called again.
         """
         # If browser already started raise error
         if self.playwright is not None:
@@ -198,25 +201,32 @@ class AsyncBrowserManager:
 
         self.fingerprint = fingerprint or generate_fingerprint(os=host_os())
         self.playwright = await async_playwright().start()
-        # Camoufox's own launcher, not playwright.firefox.launch(): it also sets
-        # the context defaults its fingerprint relies on (no fixed viewport).
-        # humanize stays off: its curved cursor paths hover Fidelity's top
-        # navigation, whose submenu then covers the trade ticket's controls.
-        self.browser = await AsyncNewBrowser(
-            self.playwright,
-            headless=self.headless,
-            fingerprint=self.fingerprint,
-            os=host_os(),
-            humanize=False,
-            locale="en-US",
-            executable_path=self.executable_path,
-        )
-        # Set on the context, not in AsyncNewBrowser's config, where a timezone
-        # raises Camoufox's geolocation LeakWarning.
-        self.context = await self.browser.new_context(
-            storage_state=browser_state, timezone_id=self.timezone_id
-        )
-        self.page = await self.context.new_page()
+        try:
+            # Camoufox's own launcher, not playwright.firefox.launch(): it also
+            # sets the context defaults its fingerprint relies on (no fixed
+            # viewport). humanize stays off: its curved cursor paths hover
+            # Fidelity's top navigation, whose submenu then covers the trade
+            # ticket's controls.
+            self.browser = await AsyncNewBrowser(
+                self.playwright,
+                headless=self.headless,
+                fingerprint=self.fingerprint,
+                os=host_os(),
+                humanize=False,
+                locale="en-US",
+                executable_path=self.executable_path,
+            )
+            # Set on the context, not in AsyncNewBrowser's config, where a
+            # timezone raises Camoufox's geolocation LeakWarning.
+            self.context = await self.browser.new_context(
+                storage_state=browser_state, timezone_id=self.timezone_id
+            )
+            self.page = await self.context.new_page()
+        except Exception:
+            # Left set, self.playwright makes every later start() fail as
+            # already open until the caller calls close().
+            await self.close()
+            raise
 
     @browser_operation("close")
     async def close(self) -> None:

@@ -36,7 +36,8 @@ installs into, such as one your application bundles, pass its executable:
 `FidelityAsyncClient(executable_path="/opt/myapp/camoufox/camoufox-bin", ...)`.
 Keep the build's other files beside it. Without `executable_path` or Camoufox's
 `CAMOUFOX_EXECUTABLE_PATH` variable, starting the browser raises `BrowserError`
-when no browser was fetched, instead of letting Camoufox download one.
+when no usable browser was fetched (none, or an outdated one), instead of letting
+Camoufox download one.
 
 ## Usage
 

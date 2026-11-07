@@ -262,6 +262,28 @@ async def test_missing_browser_fails_the_start_before_launching(monkeypatch, mis
     await manager.close()
 
 
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_failed_launch_leaves_the_manager_startable():
+    """A launch that fails after Playwright started, as one from an
+    executable_path that does not exist does, stops Playwright again, so
+    start() can be called again without close()."""
+    manager = AsyncBrowserManager(headless=True, executable_path="/missing/camoufox")
+    playwright = Mock(stop=AsyncMock())
+    failed_launch = AsyncMock(side_effect=RuntimeError("executable doesn't exist"))
+
+    with patch("pyfidelity.core.browser.AsyncNewBrowser", failed_launch), patch(
+        "pyfidelity.core.browser.async_playwright",
+        return_value=Mock(start=AsyncMock(return_value=playwright)),
+    ):
+        with pytest.raises(BrowserError):
+            await manager.start()
+
+    playwright.stop.assert_awaited_once()
+    await start_with_mocked_launch(manager)
+    await manager.close()
+
+
 def run_with_empty_camoufox_cache(cache_home, script, *args):
     """Run `script` in a Python whose Camoufox cache folder is the empty
     `cache_home`, and return the JSON it prints.
@@ -335,6 +357,7 @@ def test_missing_browser_raises_instead_of_downloading(tmp_path):
 
 START_WITH_RENAMED_LOOKUP = """
 import asyncio, json
+import camoufox.pkgman
 del camoufox.pkgman.camoufox_path
 from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import BrowserError

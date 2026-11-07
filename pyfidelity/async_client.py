@@ -85,10 +85,9 @@ class FidelityAsyncClient:
                 same zone on every run so the device does not appear to move.
             executable_path: Camoufox executable to launch, for a build kept
                 outside Camoufox's cache folder, such as one an application
-                bundles. None, or a blank string, launches the build
-                `python -m camoufox fetch` installed (or the one
-                CAMOUFOX_EXECUTABLE_PATH names); when there is none, starting
-                the browser raises BrowserError rather than downloading one.
+                bundles. AsyncBrowserManager.__init__ says which build None
+                launches, and when starting the browser then raises
+                BrowserError rather than downloading one.
         """
 
         # Store session file path for centralized session management
