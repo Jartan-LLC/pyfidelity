@@ -523,55 +523,90 @@ class FidelityAsyncClient:
 
     # Account methods
 
-    async def get_accounts(self) -> List[Account]:
+    async def get_accounts(
+        self, *, allow_unreadable_balances: bool = False
+    ) -> List[Account]:
         """
         Get comprehensive list of all accounts with complete position data.
 
         Retrieves all account information including balances, account types,
         and detailed position/holdings data for each account.
 
+        Args:
+            allow_unreadable_balances: If True, a balance that stays empty or is
+                not a finite amount does not raise: it is None, and the
+                account's balance_errors maps its field name to the AccountError
+                that would have been raised. Every account is returned.
+
         Returns:
             List of Account objects with complete account and position information.
-            A balance is None when Fidelity shows no amount for it (e.g. "--").
+            A balance is None when Fidelity shows no amount for it (e.g. "--");
+            its field is then not in the account's balance_errors.
             A balance that shows no amount is re-read first, as
             AsyncAccountModule.get_simple_accounts() describes.
 
         Raises:
             AuthenticationError: If not authenticated.
             AccountError: If account or position data cannot be retrieved or parsed,
-                including when an account's total value or available cash stays
-                empty or is not a finite amount (context: account_number, field,
-                text).
+                including, unless allow_unreadable_balances is True, when an
+                account's total value or available cash stays empty or is not a
+                finite amount (context: account_number, field, text).
             BrowserError: If browser operations fail.
         """
         if not self.is_authenticated:
             raise AuthenticationError("Cannot get accounts: not authenticated")
-        return await self.accounts.get_accounts()
+        return await self.accounts.get_accounts(
+            allow_unreadable_balances=allow_unreadable_balances
+        )
 
-    async def get_simple_accounts(self) -> List[Account]:
+    async def get_simple_accounts(
+        self, *, allow_unreadable_balances: bool = False
+    ) -> List[Account]:
         """
         Get list of all accounts with basic information only.
 
         More efficient alternative to get_accounts() when detailed position
         data is not needed. Provides account numbers, names, types, and balances.
 
+        Args:
+            allow_unreadable_balances: As get_accounts() takes it.
+
         Returns:
             List of Account objects with basic account information and balances.
-            A balance is None when Fidelity shows no amount for it (e.g. "--").
+            A balance is None when Fidelity shows no amount for it (e.g. "--");
+            its field is then not in the account's balance_errors.
             A balance that shows no amount is re-read first, as
             AsyncAccountModule.get_simple_accounts() describes.
 
         Raises:
             AuthenticationError: If not authenticated.
             AccountError: If account data cannot be retrieved or parsed,
-                including when an account's total value or available cash stays
-                empty or is not a finite amount (context: account_number, field,
-                text).
+                including, unless allow_unreadable_balances is True, when an
+                account's total value or available cash stays empty or is not a
+                finite amount (context: account_number, field, text).
             BrowserError: If browser operations fail.
         """
         if not self.is_authenticated:
             raise AuthenticationError("Cannot get simple accounts: not authenticated")
-        return await self.accounts.get_simple_accounts()
+        return await self.accounts.get_simple_accounts(
+            allow_unreadable_balances=allow_unreadable_balances
+        )
+
+    async def get_account_numbers(self) -> List[str]:
+        """
+        Get the number of every account, without reading any balance.
+
+        Returns:
+            Account numbers in the order get_simple_accounts() returns accounts.
+
+        Raises:
+            AuthenticationError: If not authenticated.
+            AccountError: If the account list cannot be retrieved or parsed.
+            BrowserError: If browser operations fail.
+        """
+        if not self.is_authenticated:
+            raise AuthenticationError("Cannot get account numbers: not authenticated")
+        return await self.accounts.get_account_numbers()
 
     async def get_positions(self) -> Dict[str, List[Position]]:
         """
