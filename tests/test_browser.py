@@ -34,6 +34,7 @@ from pyfidelity.core.browser import (
     require_fetched_browser,
 )
 from pyfidelity.exceptions import BrowserError
+from tests import skip_if_camoufox_not_fetched
 
 PAGE = "data:text/html,<title>device</title>"
 
@@ -52,12 +53,6 @@ DEVICE_JS = """() => ({
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     januaryOffset: new Date(Date.UTC(2026, 0, 15)).getTimezoneOffset(),
 })"""
-
-
-def skip_if_camoufox_not_fetched(error):
-    """Skip the test when `error` is start() failing for a never-fetched browser."""
-    if type(error.__cause__).__name__ == "CamoufoxNotInstalled":
-        pytest.skip("Camoufox browser not fetched (python -m camoufox fetch)")
 
 
 async def read_device(fingerprint, timezone_id=None):

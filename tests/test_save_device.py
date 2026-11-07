@@ -5,7 +5,8 @@ SMS path calls _save_device() twice (from _handle_2fa() and submit_2fa()), so
 it must never untick a box it already ticked.
 
 Mocked-browser tests run offline; the shadow-DOM test launches the locally
-installed Playwright Firefox against synthetic markup - no network.
+fetched Camoufox browser against synthetic markup - no network - and skips when
+it was never fetched (`python -m camoufox fetch`).
 """
 
 from unittest.mock import AsyncMock, Mock, patch
@@ -15,6 +16,8 @@ import pytest
 from pyfidelity.config import config
 from pyfidelity.core.auth import AsyncAuthModule
 from pyfidelity.core.browser import AsyncBrowserManager
+from pyfidelity.exceptions import BrowserError
+from tests import skip_if_camoufox_not_fetched
 
 
 def auth_with_checkbox(visible, checked_states):
@@ -109,7 +112,11 @@ async def test_ticks_shadow_dom_checkbox_and_keeps_it_ticked(monkeypatch):
     # A click that cannot land fails at this timeout instead of the default 10 s.
     monkeypatch.setattr(config.timeouts, "element_wait", 2000)
     browser = AsyncBrowserManager(headless=True)
-    await browser.start()
+    try:
+        await browser.start()
+    except BrowserError as e:
+        skip_if_camoufox_not_fetched(e)
+        raise
     try:
         await browser.page.set_content(REMEMBER_DEVICE_PAGE)
         auth = AsyncAuthModule(browser)
