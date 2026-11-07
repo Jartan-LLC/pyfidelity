@@ -2,7 +2,8 @@
 
 A balance is never reported as a made-up $0: an amount is a Decimal, a balance
 Fidelity shows as a placeholder ("--") is None, and a cell that stays empty or
-shows a non-finite amount fails the call.
+shows a non-finite amount fails the call, or, with allow_unreadable_balances,
+is None with its error kept in the account's balance_errors.
 
 These tests run offline - no real browser, no credentials.
 """
@@ -17,7 +18,8 @@ from pyfidelity.async_client import FidelityAsyncClient
 from pyfidelity.config import config
 from pyfidelity.core import accounts as accounts_module
 from pyfidelity.core.accounts import AsyncAccountModule
-from pyfidelity.exceptions import AccountError
+from pyfidelity.exceptions import AccountError, AuthenticationError
+from pyfidelity.models.account import Account, AccountType
 
 TOTAL = config.SELECTORS["total_account_value"]
 CASH = config.SELECTORS["cash_available_withdraw"]
@@ -287,6 +289,157 @@ async def test_get_current_price_without_an_account_ignores_unreadable_balances(
     assert await client.get_current_price("AAPL") == Decimal("1.23")
 
     client.trading.get_current_price.assert_awaited_once_with("AAPL", "Z12345678")
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+async def test_allowed_unreadable_balance_keeps_every_account(caplog):
+    """The unreadable total is None, its error is kept, the others read as usual."""
+    module = transfer_page(
+        ("Z11111111", {TOTAL: ["$100.00"], CASH: ["$10.00"]}),
+        ("Z22222222", {TOTAL: [""], CASH: ["$20.00"]}),
+        ("Z33333333", {TOTAL: ["$300.00"], CASH: ["$30.00"]}),
+    )
+
+    with caplog.at_level(logging.WARNING, logger=accounts_module.__name__):
+        accounts = await module.get_simple_accounts(allow_unreadable_balances=True)
+
+    assert [(a.account_number, a.total_value, a.available_cash) for a in accounts] == [
+        ("Z11111111", Decimal("100.00"), Decimal("10.00")),
+        ("Z22222222", None, Decimal("20.00")),
+        ("Z33333333", Decimal("300.00"), Decimal("30.00")),
+    ]
+    assert accounts[0].balance_errors == {}
+    assert accounts[2].balance_errors == {}
+    (error,) = accounts[1].balance_errors.values()
+    assert isinstance(error, AccountError)
+    assert accounts[1].balance_errors == {"total_value": error}
+    assert error.context["field"] == "total_value"
+    assert error.context["text"] == ""
+    assert error.context["account_number"] == "Z22222222"
+    assert error.context["selector"] == TOTAL
+    (record,) = [r for r in caplog.records if r.name == accounts_module.__name__]
+    assert record.levelno == logging.WARNING
+    assert "total_value" in record.getMessage()
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+async def test_allowed_unreadable_balances_are_both_recorded():
+    """An account whose total and cash both fail keeps an error for each."""
+    module = one_account("", "$NaN")
+
+    (account,) = await module.get_simple_accounts(allow_unreadable_balances=True)
+
+    assert account.total_value is None
+    assert account.available_cash is None
+    assert {
+        name: error.context["text"] for name, error in account.balance_errors.items()
+    } == {"total_value": "", "available_cash": "$NaN"}
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+async def test_allowed_unreadable_balances_tell_a_placeholder_apart():
+    """A "--" balance is None without an error; an empty one is None with one."""
+    module = one_account("--", "")
+
+    (account,) = await module.get_simple_accounts(allow_unreadable_balances=True)
+
+    assert account.total_value is None
+    assert account.available_cash is None
+    assert "total_value" not in account.balance_errors
+    assert "available_cash" in account.balance_errors
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+async def test_get_accounts_with_unreadable_balances_allowed_keeps_positions():
+    """Every account gets its positions, the one with an unreadable balance too."""
+    module = transfer_page(
+        ("Z11111111", {TOTAL: ["$100.00"], CASH: ["$10.00"]}),
+        ("Z22222222", {TOTAL: ["$NaN"], CASH: ["$20.00"]}),
+    )
+    first, second = [Mock()], [Mock()]
+    module.get_positions = AsyncMock(
+        return_value={"Z11111111": first, "Z22222222": second}
+    )
+
+    accounts = await module.get_accounts(allow_unreadable_balances=True)
+
+    assert [a.positions for a in accounts] == [first, second]
+    assert accounts[1].total_value is None
+    assert list(accounts[1].balance_errors) == ["total_value"]
+
+
+def signed_in_client(module):
+    """A client that counts as signed in and reads accounts from module."""
+    client = FidelityAsyncClient()
+    client.auth = Mock(is_authenticated=True)
+    client.accounts = module
+    return client
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["get_accounts", "get_simple_accounts"])
+async def test_client_passes_allow_unreadable_balances_on(method):
+    """The client's account methods return every account when asked to."""
+    module = one_account("", "$500.00")
+    module.get_positions = AsyncMock(return_value={})
+    client = signed_in_client(module)
+
+    (account,) = await getattr(client, method)(allow_unreadable_balances=True)
+
+    assert account.total_value is None
+    assert list(account.balance_errors) == ["total_value"]
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+async def test_client_get_account_numbers_reads_no_balance():
+    """The client lists account numbers in dropdown order, reading no balance."""
+    module = transfer_page(
+        ("Z11111111", {TOTAL: [""], CASH: [""]}),
+        ("Z22222222", {TOTAL: [""], CASH: [""]}),
+    )
+    client = signed_in_client(module)
+
+    assert await client.get_account_numbers() == ["Z11111111", "Z22222222"]
+    module.browser.get_text.assert_not_awaited()
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+async def test_client_get_account_numbers_requires_authentication():
+    """Without a session the client raises before touching the page."""
+    module = one_account("$1.00", "$1.00")
+    client = FidelityAsyncClient()
+    client.auth = Mock(is_authenticated=False)
+    client.accounts = module
+
+    with pytest.raises(AuthenticationError):
+        await client.get_account_numbers()
+
+    module.browser.goto.assert_not_awaited()
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+def test_an_account_built_without_balance_errors_has_none():
+    """An Account built from the five required fields has no balance errors."""
+    account = Account(
+        "Z12345678", "Individual", AccountType.INDIVIDUAL, Decimal("1"), None
+    )
+
+    assert account.balance_errors == {}
 
 
 @pytest.mark.unit
