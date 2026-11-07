@@ -156,9 +156,11 @@ class AsyncBrowserManager:
                 or on macOS from the app bundle's Contents/Resources. None, or
                 a blank string, launches the build CAMOUFOX_EXECUTABLE_PATH
                 names when that is set and not blank, else the one
-                `python -m camoufox fetch` installed; when that one is missing
-                or outdated, start() raises BrowserError rather than letting
-                Camoufox download one.
+                `python -m camoufox fetch` installed; when none was fetched or
+                the fetched one is outdated, start() raises BrowserError rather
+                than letting Camoufox download one. A fetched build whose
+                executable is gone is not caught then: its launch fails with a
+                BrowserError caused by Camoufox's CamoufoxNotInstalled.
         """
         self.headless = headless if headless is not None else config.browser.headless
         self.timezone_id = timezone_id
@@ -253,6 +255,8 @@ class AsyncBrowserManager:
         Raises:
             BrowserError: If cleanup operations fail.
         """
+        # A close that fails skips the ones after it; stopping Playwright below
+        # still ends the browser process.
         try:
             if self.page:
                 await self.page.close()
