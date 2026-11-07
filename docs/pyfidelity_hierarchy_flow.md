@@ -46,6 +46,8 @@ The PyFidelity library is structured as an async-first client library for intera
 - `save_session()` - Persist session to JSON file
 - `load_session()` - Restore session from JSON file
 - `get_accounts()` - Retrieve account information with positions
+- `get_simple_accounts()` - Get accounts without positions (faster)
+- `get_account_numbers()` - Get account numbers only, reading no balance
 - `get_positions()` - Get position data for accounts
 - `close()` - Clean up resources
 
@@ -152,6 +154,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - `AccountType` enum - Account type classifications
 - `Account` dataclass - Account data structure with positions list
 - Required fields: account_number, account_name, account_type, total_value, available_cash (total_value and available_cash may be None)
+- `balance_errors` - field name -> `AccountError` for each balance that could not be read; filled only with `allow_unreadable_balances=True`
 
 #### Position Model
 **File**: `pyfidelity/models/position.py`
