@@ -34,7 +34,7 @@ dev_requires = read_requirements("requirements-dev.txt")
 
 setup(
     name="pyfidelity",
-    version="3.0.0",
+    version="3.1.0",
     author="Jartan",
     author_email="jartanftw@gmail.com",
     description="Modern async library for Fidelity trading automation",
