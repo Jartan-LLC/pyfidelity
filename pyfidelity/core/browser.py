@@ -152,8 +152,9 @@ class AsyncBrowserManager:
                 None leaves the host's, which is UTC in most containers.
             executable_path: Camoufox executable to launch, for a build kept
                 outside Camoufox's cache folder, such as one an application
-                bundles. Files the build ships are read from beside it. None,
-                or a blank string, launches the build CAMOUFOX_EXECUTABLE_PATH
+                bundles. Camoufox reads the build's other files from beside it,
+                or on macOS from the app bundle's Contents/Resources. None, or
+                a blank string, launches the build CAMOUFOX_EXECUTABLE_PATH
                 names when that is set and not blank, else the one
                 `python -m camoufox fetch` installed; when that one is missing
                 or outdated, start() raises BrowserError rather than letting

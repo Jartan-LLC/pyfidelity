@@ -356,7 +356,8 @@ def run_with_empty_camoufox_cache(cache_home, script, *args, extra_env=None):
 
     Camoufox fixes its cache folder at import from XDG_CACHE_HOME, so a fresh
     process is the way to give it another one. Its browser download is replaced
-    by one that raises, so the test cannot fetch 1.3 GB if the check fails.
+    by one that raises, so the test cannot download the browser if the check
+    fails.
     CAMOUFOX_EXECUTABLE_PATH is dropped from the inherited environment;
     `extra_env` sets variables for the script.
     """
