@@ -40,8 +40,9 @@ class Account:
     account_number: str
     account_name: str
     account_type: AccountType
-    total_value: Decimal
-    available_cash: Decimal
+    # None when Fidelity shows no amount for the balance (e.g. "--"), never 0.
+    total_value: Optional[Decimal]
+    available_cash: Optional[Decimal]
 
     # Optional fields
     positions: List[Position] = field(default_factory=list)

@@ -10,8 +10,10 @@ import os
 import re
 import tempfile
 from datetime import datetime, timezone
-from decimal import Decimal
-from typing import Dict, List, Optional
+from decimal import Decimal, InvalidOperation
+from typing import Dict, List, NamedTuple, Optional, Tuple
+
+from playwright.async_api import Locator
 
 from ..config import config
 from ..exceptions import AccountError, BrowserError
@@ -22,6 +24,19 @@ from ..utils.logging import get_logger
 from .browser import AsyncBrowserManager
 
 logger = get_logger(__name__)
+
+# How often, and how long apart in seconds, _read_balance re-reads a balance
+# cell that does not show an amount yet: about 2 s in all.
+BALANCE_READ_ATTEMPTS = 10
+BALANCE_READ_INTERVAL = 0.2
+
+
+class _ListedAccount(NamedTuple):
+    """An account as the transfer page's "From" dropdown lists it."""
+
+    number: str
+    name: str
+    option_value: str  # the option's value attribute, which selects it
 
 
 class AsyncAccountModule:
@@ -128,9 +143,9 @@ class AsyncAccountModule:
         else:
             return AccountType.OTHER
 
-    def _clean_currency_value(self, value: str) -> Decimal:  # TODO refactor
+    def _parse_currency_value(self, value: str) -> Optional[Decimal]:  # TODO refactor
         """
-        Clean and convert currency string to Decimal.
+        Convert a currency string to Decimal, or None if it cannot be read.
 
         Removes currency symbols, commas, and handles negative values
         in parentheses format. Converts to Decimal for precise calculations.
@@ -139,14 +154,13 @@ class AsyncAccountModule:
             value: Raw currency string (e.g., "$1,234.56", "($500.00)").
 
         Returns:
-            Decimal representation of the currency value, or Decimal("0") if invalid.
-
-        Raises:
-            decimal.InvalidOperation: If Decimal conversion fails (handled internally).
-            AttributeError: If string methods fail on invalid input (handled internally).
+            Decimal representation of the currency value, or None if the text
+            is empty or does not parse (e.g. "--", "n/a"). Text such as "NaN"
+            parses to a non-finite Decimal; callers that need a finite amount
+            check for it.
         """
         if not value:
-            return Decimal("0")
+            return None
 
         # Remove currency symbols, commas, and whitespace
         clean_value = value.replace("$", "").replace(",", "").replace(" ", "").strip()
@@ -157,8 +171,24 @@ class AsyncAccountModule:
 
         try:
             return Decimal(clean_value)
-        except Exception:
-            return Decimal("0")
+        except InvalidOperation:
+            return None
+
+    def _clean_currency_value(self, value: str) -> Decimal:
+        """
+        Convert a currency string to Decimal, reading unreadable text as 0.
+
+        Positions CSV parsing relies on this 0 for fields that do not parse.
+        Do not use it for balances, where 0 reads as a real amount.
+
+        Args:
+            value: Raw currency string (e.g., "$1,234.56", "($500.00)").
+
+        Returns:
+            Decimal representation of the currency value, or Decimal("0") if invalid.
+        """
+        parsed = self._parse_currency_value(value)
+        return Decimal("0") if parsed is None else parsed
 
     def _clean_percent_value(self, value: str) -> Decimal:  # TODO refactor
         """
@@ -592,6 +622,182 @@ class AsyncAccountModule:
         # Matched during the wait, then re-rendered away before the check.
         raise not_found()
 
+    async def _read_balance(
+        self, selector: str, *, field: str, account_number: str, operation: str
+    ) -> Optional[Decimal]:
+        """
+        Read one balance of the selected account from the transfer page.
+
+        Re-reads the cell for up to BALANCE_READ_ATTEMPTS tries until it shows
+        an amount, since it may still be filling in after the selection.
+
+        Args:
+            selector: Selector of the balance cell.
+            field: Name of the balance, for the error ("total_value" or
+                "available_cash").
+            account_number: Account the balance belongs to, for the error.
+            operation: Name of the calling operation, for logs and errors.
+
+        Returns:
+            The balance as a finite Decimal, or None if the cell keeps showing
+            text that is not an amount (e.g. "--", "n/a"): Fidelity shows no
+            amount for this account. Reporting 0 instead would be
+            indistinguishable from an empty account.
+
+        Raises:
+            AccountError: If the cell stays empty (it never loaded) or shows a
+                non-finite amount (e.g. "$NaN", a rendering fault).
+        """
+        for attempt in range(BALANCE_READ_ATTEMPTS):
+            if attempt:
+                await asyncio.sleep(BALANCE_READ_INTERVAL)
+            text = await self.browser.get_text(selector)
+            value = self._parse_currency_value(text)
+            if value is not None and value.is_finite():
+                return value
+
+        # The last read decides. BALANCE_READ_ATTEMPTS >= 1, so the loop always
+        # binds text and value; empty text or a non-finite amount raises below.
+        shows_placeholder = value is None and bool(text.strip())
+        if shows_placeholder:
+            logger.warning(
+                f"{operation}: Fidelity shows no {field} for an account "
+                f"({text!r}); reporting it as None"
+            )
+            return None
+
+        raise AccountError(
+            f"Could not read {field} from the transfer page: {text!r}",
+            operation=operation,
+            context={
+                "account_number": account_number,
+                "field": field,
+                "text": text,
+                "selector": selector,
+                "url": self.browser.url,
+            },
+        )
+
+    async def _list_transfer_accounts(
+        self, operation: str
+    ) -> Tuple[Locator, List[_ListedAccount]]:
+        """
+        List the accounts in the transfer page's "From" dropdown.
+
+        Navigates to the transfer page and reads the dropdown's options without
+        selecting any, so no balance is read.
+
+        Args:
+            operation: Name of the calling operation, for logs and errors.
+
+        Returns:
+            Tuple of (dropdown locator, listed accounts in dropdown order).
+
+        Raises:
+            AccountError: If the dropdown has no options, or none of them is
+                an account.
+        """
+
+        # Navigate to summary page
+        await self.browser.goto(config.SUMMARY_URL)
+        await self.browser.wait_for_loading()
+
+        # Navigate to internal transfers page
+        await self.browser.goto(config.TRANSFER_URL)
+        await self.browser.wait_for_loading()
+        logger.debug(
+            f"{operation}: Current URL after transfer page navigation: "
+            f"{self.browser.url}"
+        )
+
+        # Get account dropdown options
+        account_dropdown = self.browser.get_by_label("From")
+
+        # Get all options from the dropdown
+        options = account_dropdown.locator("option")
+        options = await options.all()
+        logger.debug(f"{operation}: Found {len(options)} options in 'From' dropdown")
+
+        # An empty dropdown means the transfer page changed shape (renamed label,
+        # replaced control, or a redirect). Fail loudly instead of returning [].
+        if not options:
+            raise AccountError(
+                "No options found in the transfer page 'From' dropdown",
+                operation=operation,
+                context={
+                    "url": self.browser.url,
+                    "expected_url": config.TRANSFER_URL,
+                    "label": "From",
+                },
+            )
+
+        listed = []
+        skipped = []  # (reason, option_text) for options we could not list
+        for option in options:
+            option_text = await option.inner_text()
+            logger.debug(f"{operation}: Option text: {option_text!r}")
+            parsed = self._parse_account_number_and_nickname(option_text)
+
+            if (
+                not parsed
+            ):  # Failed to parse account. Likely a placeholder/"More options"
+                skipped.append(("unparsed", " ".join(option_text.split())))
+                logger.debug(
+                    f"{operation}: Could not parse account from: {option_text!r}"
+                )
+                continue
+
+            account_number, account_name = parsed
+
+            option_value = await option.get_attribute("value")
+
+            if (
+                not option_value
+            ):  # If option has no value. Not 100% sure what this does.
+                skipped.append(("no-value", " ".join(option_text.split())))
+                logger.debug(
+                    f"{operation}: Option has no value attribute: {option_text!r}"
+                )
+                continue
+
+            listed.append(_ListedAccount(account_number, account_name, option_value))
+
+        # Every option was skipped: the option text format changed, not the page
+        # itself. Surface the samples that failed so the cause is visible.
+        if not listed:
+            raise AccountError(
+                f"Parsed 0 accounts from {len(options)} 'From' dropdown options",
+                operation=operation,
+                context={
+                    "url": self.browser.url,
+                    "option_count": len(options),
+                    "skipped_count": len(skipped),
+                    "skipped_samples": skipped[:10],
+                },
+            )
+
+        logger.debug(
+            f"{operation}: Listed {len(listed)} accounts, "
+            f"skipped {len(skipped)} options"
+        )
+        return account_dropdown, listed
+
+    @account_operation("get_account_numbers")
+    async def get_account_numbers(self) -> List[str]:
+        """
+        Get the number of every account, without reading any balance.
+
+        Returns:
+            Account numbers in the transfer page's dropdown order, the same
+            order get_simple_accounts() returns accounts in.
+
+        Raises:
+            AccountError: If the account list cannot be retrieved or parsed.
+            BrowserError: If browser operations fail.
+        """
+        _, listed = await self._list_transfer_accounts("get_account_numbers")
+        return [account.number for account in listed]
+
     @account_operation("get_simple_accounts")
     async def get_simple_accounts(self) -> List[Account]:
         """
@@ -603,78 +809,29 @@ class AsyncAccountModule:
 
         Returns:
             List of Account objects with basic account information and balances.
+            A balance is None when Fidelity shows no amount for it (e.g. "--");
+            the account is still listed. A balance that shows no amount is
+            re-read first, up to BALANCE_READ_ATTEMPTS times,
+            BALANCE_READ_INTERVAL seconds apart.
 
         Raises:
-            AccountError: If account data cannot be retrieved or parsed.
+            AccountError: If account data cannot be retrieved or parsed,
+                including when any account's total value or available cash
+                stays empty or is not a finite amount (context: account_number,
+                field, text).
             BrowserError: If browser operations fail.
         """
-
-        # Navigate to summary page
-        await self.browser.goto(config.SUMMARY_URL)
-        await self.browser.wait_for_loading()
-
-        # Navigate to internal transfers page
-        await self.browser.goto(config.TRANSFER_URL)
-        await self.browser.wait_for_loading()
-        logger.debug(
-            f"get_simple_accounts: Current URL after transfer page navigation: {self.browser.url}"
+        account_dropdown, listed = await self._list_transfer_accounts(
+            "get_simple_accounts"
         )
-
-        # Get account dropdown options
-        account_dropdown = self.browser.get_by_label("From")
-
-        # Get all options from the dropdown
-        options = account_dropdown.locator("option")
-        options = await options.all()
-        logger.debug(
-            f"get_simple_accounts: Found {len(options)} options in 'From' dropdown"
-        )
-
-        # An empty dropdown means the transfer page changed shape (renamed label,
-        # replaced control, or a redirect). Fail loudly instead of returning [].
-        if not options:
-            raise AccountError(
-                "No options found in the transfer page 'From' dropdown",
-                operation="get_simple_accounts",
-                context={
-                    "url": self.browser.url,
-                    "expected_url": config.TRANSFER_URL,
-                    "label": "From",
-                },
-            )
 
         accounts = []
-        skipped = []  # (reason, option_text) for accounts we could not build
         balance_selectors = None  # resolved lazily, see _detect_balance_selectors
-        for option in options:
-            option_text = await option.inner_text()
-            logger.debug(f"get_simple_accounts: Option text: {option_text!r}")
-            parsed = self._parse_account_number_and_nickname(option_text)
+        for listed_account in listed:
+            account_number = listed_account.number
+            account_type = self._determine_account_type(listed_account.name)
 
-            if (
-                not parsed
-            ):  # Failed to parse account. Likely a placeholder/"More options"
-                skipped.append(("unparsed", " ".join(option_text.split())))
-                logger.debug(
-                    f"get_simple_accounts: Could not parse account from: {option_text!r}"
-                )
-                continue
-
-            account_number, account_name = parsed
-            account_type = self._determine_account_type(account_name)
-
-            option_value = await option.get_attribute("value")
-
-            if (
-                not option_value
-            ):  # If option has no value. Not 100% sure what this does.
-                skipped.append(("no-value", " ".join(option_text.split())))
-                logger.debug(
-                    f"get_simple_accounts: Option has no value attribute: {option_text!r}"
-                )
-                continue
-
-            await account_dropdown.select_option(option_value)
+            await account_dropdown.select_option(listed_account.option_value)
             # await self.browser.select_option(from_selector, option_value)
             await asyncio.sleep(0.1)  # Wait for balance to update
 
@@ -686,18 +843,23 @@ class AsyncAccountModule:
                 balance_selectors = await self._detect_balance_selectors()
             total_selector, cash_selector = balance_selectors
 
-            # Get total_value
-            total_value = await self.browser.get_text(total_selector)
-            total_value = self._clean_currency_value(total_value)
-
-            # Get available_cash
-            available_cash = await self.browser.get_text(cash_selector)
-            available_cash = self._clean_currency_value(available_cash)
+            total_value = await self._read_balance(
+                total_selector,
+                field="total_value",
+                account_number=account_number,
+                operation="get_simple_accounts",
+            )
+            available_cash = await self._read_balance(
+                cash_selector,
+                field="available_cash",
+                account_number=account_number,
+                operation="get_simple_accounts",
+            )
 
             # Construct Account object
             account = Account(
                 account_number,
-                account_name,
+                listed_account.name,
                 account_type,
                 total_value,
                 available_cash,
@@ -706,25 +868,6 @@ class AsyncAccountModule:
 
             # Add to accounts list
             accounts.append(account)
-
-        # Every option was skipped: the option text format changed, not the page
-        # itself. Surface the samples that failed so the cause is visible.
-        if not accounts:
-            raise AccountError(
-                f"Parsed 0 accounts from {len(options)} 'From' dropdown options",
-                operation="get_simple_accounts",
-                context={
-                    "url": self.browser.url,
-                    "option_count": len(options),
-                    "skipped_count": len(skipped),
-                    "skipped_samples": skipped[:10],
-                },
-            )
-
-        logger.debug(
-            f"get_simple_accounts: Built {len(accounts)} accounts, "
-            f"skipped {len(skipped)} options"
-        )
 
         # Return accounts
         return accounts
@@ -740,9 +883,11 @@ class AsyncAccountModule:
 
         Returns:
             List of Account objects with complete account and position information.
+            Balances are as get_simple_accounts() reports them.
 
         Raises:
-            AccountError: If account or position data cannot be retrieved or parsed.
+            AccountError: If account or position data cannot be retrieved or
+                parsed, as get_simple_accounts() and get_positions() raise it.
             BrowserError: If browser operations fail.
         """
 

@@ -123,6 +123,7 @@ The PyFidelity library is structured as an async-first client library for intera
 **Key Methods**:
 - `get_accounts()` - Retrieve all accounts with positions
 - `get_simple_accounts()` - Get accounts without positions (faster)
+- `get_account_numbers()` - Get account numbers only, reading no balance
 - `get_positions()` - Download and parse positions CSV
 - `download_positions_csv()` - Download positions data
 - `_parse_positions_csv()` - Parse CSV into Position objects
@@ -150,7 +151,7 @@ The PyFidelity library is structured as an async-first client library for intera
 **Key Components**:
 - `AccountType` enum - Account type classifications
 - `Account` dataclass - Account data structure with positions list
-- Required fields: account_number, account_name, account_type, total_value, available_cash
+- Required fields: account_number, account_name, account_type, total_value, available_cash (total_value and available_cash may be None)
 
 #### Position Model
 **File**: `pyfidelity/models/position.py`

@@ -516,10 +516,16 @@ class FidelityAsyncClient:
 
         Returns:
             List of Account objects with complete account and position information.
+            A balance is None when Fidelity shows no amount for it (e.g. "--").
+            A balance that shows no amount is re-read first, as
+            AsyncAccountModule.get_simple_accounts() describes.
 
         Raises:
             AuthenticationError: If not authenticated.
-            AccountError: If account or position data cannot be retrieved or parsed.
+            AccountError: If account or position data cannot be retrieved or parsed,
+                including when an account's total value or available cash stays
+                empty or is not a finite amount (context: account_number, field,
+                text).
             BrowserError: If browser operations fail.
         """
         if not self.is_authenticated:
@@ -535,10 +541,16 @@ class FidelityAsyncClient:
 
         Returns:
             List of Account objects with basic account information and balances.
+            A balance is None when Fidelity shows no amount for it (e.g. "--").
+            A balance that shows no amount is re-read first, as
+            AsyncAccountModule.get_simple_accounts() describes.
 
         Raises:
             AuthenticationError: If not authenticated.
-            AccountError: If account data cannot be retrieved or parsed.
+            AccountError: If account data cannot be retrieved or parsed,
+                including when an account's total value or available cash stays
+                empty or is not a finite amount (context: account_number, field,
+                text).
             BrowserError: If browser operations fail.
         """
         if not self.is_authenticated:
@@ -653,7 +665,9 @@ class FidelityAsyncClient:
             AuthenticationError: If not authenticated.
             TradingError: If unable to get quote for symbol.
             ValidationError: If symbol or account number is invalid.
-            AccountError: If no accounts available and account_number not specified.
+            AccountError: If account_number is not specified and no account can
+                be listed. No balance is read, so an unreadable one does not
+                raise.
             BrowserError: If browser operations fail.
         """
         if not self.is_authenticated:
@@ -661,7 +675,6 @@ class FidelityAsyncClient:
 
         # Get account number
         if not account_number:
-            accounts = await self.get_simple_accounts()
-            account_number = accounts[0].account_number
+            account_number = (await self.accounts.get_account_numbers())[0]
 
         return await self.trading.get_current_price(symbol, account_number)
