@@ -3,17 +3,27 @@
 Fidelity rate-limits logins it scores as automated or as coming from an unknown
 device. These tests check that a saved fingerprint makes a later launch present
 the same device, that the browser looks like a consistent Firefox, that it
-reports the time zone it is given, and that login fields are typed key by key.
+reports the time zone it is given, that it launches a build kept outside
+Camoufox's cache folder, that a missing browser fails the start instead of being
+downloaded, and that login fields are typed key by key.
 
 The launch tests start the locally fetched Camoufox browser and open at most a
 data: URL - no network, no credentials - and skip when it was never fetched
-(`python -m camoufox fetch`).
+(`python -m camoufox fetch`). No test fetches the browser or changes Camoufox's
+cache folder.
 """
 
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from camoufox.exceptions import CamoufoxNotInstalled, UnsupportedVersion
 from camoufox.fingerprints import generate_fingerprint
+from camoufox.pkgman import camoufox_path, launch_path
 
 from pyfidelity import FidelityAsyncClient
 from pyfidelity.config import config
@@ -125,8 +135,13 @@ async def test_unknown_time_zone_fails_the_start():
     assert "Not/AZone" in str(excinfo.value.__cause__)
 
 
-async def start_with_mocked_launch(manager):
-    """Start `manager` on a mocked, closeable browser; return its new_context."""
+async def start_with_mocked_launch(manager, find_browser=None):
+    """Start `manager` on a mocked, closeable browser; return the mocked launch.
+
+    `find_browser` stands in for Camoufox's lookup of its fetched browser, so the
+    test does not depend on what this machine has fetched; by default it finds
+    one.
+    """
     context = Mock(new_page=AsyncMock(), close=AsyncMock())
     new_context = AsyncMock(return_value=context)
     launch = AsyncMock(return_value=Mock(new_context=new_context, close=AsyncMock()))
@@ -134,17 +149,18 @@ async def start_with_mocked_launch(manager):
 
     with patch("pyfidelity.core.browser.AsyncNewBrowser", launch), patch(
         "pyfidelity.core.browser.async_playwright", return_value=playwright
-    ):
+    ), patch("pyfidelity.core.browser.camoufox_path", find_browser or Mock()):
         await manager.start(fingerprint={"saved": True})
-    return new_context
+    return launch
 
 
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_unset_time_zone_leaves_the_hosts():
     """Without timezone_id the context gets none, so pages see the host's zone."""
-    new_context = await start_with_mocked_launch(AsyncBrowserManager(headless=True))
+    launch = await start_with_mocked_launch(AsyncBrowserManager(headless=True))
 
+    new_context = launch.return_value.new_context
     assert new_context.await_args.kwargs["timezone_id"] is None
 
 
@@ -154,11 +170,197 @@ async def test_client_time_zone_reaches_the_browser_context():
     """open() passes timezone_id through the client to the browser context."""
     client = await FidelityAsyncClient.open(timezone_id="America/Chicago")
     try:
-        new_context = await start_with_mocked_launch(client.browser)
+        launch = await start_with_mocked_launch(client.browser)
     finally:
         await client.close()
 
+    new_context = launch.return_value.new_context
     assert new_context.await_args.kwargs["timezone_id"] == "America/Chicago"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_unset_executable_path_launches_the_fetched_browser(monkeypatch):
+    """Without executable_path Camoufox resolves the browser itself, once
+    pyfidelity has checked, without downloading, that one was fetched."""
+    monkeypatch.delenv("CAMOUFOX_EXECUTABLE_PATH", raising=False)
+    find_browser = Mock()
+
+    launch = await start_with_mocked_launch(
+        AsyncBrowserManager(headless=True), find_browser
+    )
+
+    assert launch.await_args.kwargs["executable_path"] is None
+    find_browser.assert_called_once_with(download_if_missing=False)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_client_executable_path_reaches_the_launch():
+    """open() passes executable_path through the client to Camoufox's launch,
+    and the cache folder is not consulted for a build the caller named."""
+    client = await FidelityAsyncClient.open(executable_path="/opt/app/camoufox-bin")
+    find_browser = Mock()
+    try:
+        launch = await start_with_mocked_launch(client.browser, find_browser)
+    finally:
+        await client.close()
+
+    assert launch.await_args.kwargs["executable_path"] == "/opt/app/camoufox-bin"
+    find_browser.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_camoufox_executable_path_variable_skips_the_fetch_check(monkeypatch):
+    """CAMOUFOX_EXECUTABLE_PATH names the build as executable_path would, and
+    Camoufox reads it itself, so an empty cache folder is no reason to fail."""
+    monkeypatch.setenv("CAMOUFOX_EXECUTABLE_PATH", "/opt/ci/camoufox-bin")
+    find_browser = Mock(side_effect=CamoufoxNotInstalled("nothing fetched"))
+
+    launch = await start_with_mocked_launch(
+        AsyncBrowserManager(headless=True), find_browser
+    )
+
+    assert launch.await_args.kwargs["executable_path"] is None
+    find_browser.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "missing",
+    [
+        CamoufoxNotInstalled("official/stable is not installed."),
+        UnsupportedVersion("Camoufox executable is outdated."),
+    ],
+)
+async def test_missing_browser_fails_the_start_before_launching(monkeypatch, missing):
+    """Where Camoufox would download a browser, start() raises BrowserError
+    instead, before Playwright starts, so the manager can be started again."""
+    monkeypatch.delenv("CAMOUFOX_EXECUTABLE_PATH", raising=False)
+    manager = AsyncBrowserManager(headless=True)
+    launch = AsyncMock()
+
+    with patch("pyfidelity.core.browser.AsyncNewBrowser", launch), patch(
+        "pyfidelity.core.browser.async_playwright"
+    ) as playwright, patch(
+        "pyfidelity.core.browser.camoufox_path", Mock(side_effect=missing)
+    ):
+        with pytest.raises(BrowserError) as excinfo:
+            await manager.start()
+
+    assert "python -m camoufox fetch" in str(excinfo.value)
+    assert excinfo.value.context["browser_not_fetched"] is True
+    assert excinfo.value.__cause__ is missing
+    playwright.assert_not_called()
+    launch.assert_not_called()
+    await start_with_mocked_launch(manager)
+    await manager.close()
+
+
+def run_with_empty_camoufox_cache(cache_home, script, *args):
+    """Run `script` in a Python whose Camoufox cache folder is the empty
+    `cache_home`, and return the JSON it prints.
+
+    Camoufox fixes its cache folder at import from XDG_CACHE_HOME, so a fresh
+    process is the way to give it another one. Its browser download is replaced
+    by one that raises, so the test cannot fetch 1.3 GB if the check fails.
+    """
+    guard = (
+        "import camoufox.pkgman\n"
+        "def refuse(*args, **kwargs):\n"
+        "    raise AssertionError('Camoufox tried to download the browser')\n"
+        "camoufox.pkgman.CamoufoxFetcher.install = refuse\n"
+    )
+    env = dict(os.environ, XDG_CACHE_HOME=str(cache_home))
+    env.pop("CAMOUFOX_EXECUTABLE_PATH", None)
+    # This checkout's pyfidelity, not whichever one pip installed.
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+    result = subprocess.run(
+        [sys.executable, "-c", guard + script, *args],
+        cwd=cache_home,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout.strip().splitlines()[-1])
+
+
+linux_only = pytest.mark.skipif(
+    sys.platform != "linux",
+    reason="Camoufox's cache folder follows XDG_CACHE_HOME only on Linux",
+)
+
+START_WITHOUT_BROWSER = """
+import asyncio, json
+from pyfidelity.core.browser import AsyncBrowserManager
+from pyfidelity.exceptions import BrowserError
+
+async def main():
+    manager = AsyncBrowserManager(headless=True)
+    try:
+        await manager.start()
+    except BrowserError as e:
+        return {"error": str(e), "cause": type(e.__cause__).__name__}
+    finally:
+        await manager.close()
+    return {"error": None}
+
+print(json.dumps(asyncio.run(main())))
+"""
+
+
+@pytest.mark.unit
+@linux_only
+def test_missing_browser_raises_instead_of_downloading(tmp_path):
+    """With nothing in Camoufox's cache folder, start() raises BrowserError and
+    nothing is downloaded.
+
+    This runs Camoufox's own camoufox_path(), which is not part of its
+    documented interface: after a Camoufox upgrade, a failure here means that
+    lookup no longer behaves as pyfidelity relies on.
+    """
+    outcome = run_with_empty_camoufox_cache(tmp_path, START_WITHOUT_BROWSER)
+
+    assert outcome["cause"] == "CamoufoxNotInstalled"
+    assert "python -m camoufox fetch" in outcome["error"]
+    assert not (tmp_path / "camoufox" / "browsers").exists()
+
+
+START_FROM_EXECUTABLE = """
+import asyncio, json, sys
+from pyfidelity.core.browser import AsyncBrowserManager
+
+async def main():
+    manager = AsyncBrowserManager(headless=True, executable_path=sys.argv[1])
+    try:
+        await manager.start()
+        await manager.page.goto("data:text/html,<title>outside</title>")
+        return {"title": await manager.page.title()}
+    finally:
+        await manager.close()
+
+print(json.dumps(asyncio.run(main())))
+"""
+
+
+@pytest.mark.unit
+@linux_only
+def test_launches_a_build_outside_camoufoxs_cache_folder(tmp_path):
+    """executable_path launches a build that Camoufox's cache folder does not
+    hold: here the locally fetched one, run with an empty cache folder."""
+    try:
+        executable = launch_path(camoufox_path(download_if_missing=False))
+    except (CamoufoxNotInstalled, UnsupportedVersion):
+        pytest.skip("Camoufox browser not fetched (python -m camoufox fetch)")
+
+    outcome = run_with_empty_camoufox_cache(tmp_path, START_FROM_EXECUTABLE, executable)
+
+    assert outcome == {"title": "outside"}
+    assert not (tmp_path / "camoufox" / "browsers").exists()
 
 
 @pytest.mark.unit
@@ -184,14 +386,7 @@ async def test_type_text_types_each_key_after_clearing_the_field():
 async def test_launch_keeps_the_cursor_direct():
     """Camoufox's humanized cursor stays off: its curved paths hover Fidelity's
     top navigation, whose submenu then covers the trade ticket's controls."""
-    context = Mock(new_page=AsyncMock())
-    launch = AsyncMock(return_value=Mock(new_context=AsyncMock(return_value=context)))
-    playwright = Mock(start=AsyncMock())
-
-    with patch("pyfidelity.core.browser.AsyncNewBrowser", launch), patch(
-        "pyfidelity.core.browser.async_playwright", return_value=playwright
-    ):
-        await AsyncBrowserManager(headless=True).start(fingerprint={"saved": True})
+    launch = await start_with_mocked_launch(AsyncBrowserManager(headless=True))
 
     assert launch.await_args.kwargs["humanize"] is False
 

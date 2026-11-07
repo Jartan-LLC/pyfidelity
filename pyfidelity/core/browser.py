@@ -5,14 +5,18 @@ Provides async browser automation functionality used across all modules.
 """
 
 import asyncio
+import os
 import platform
 import random
 import warnings
-from typing import Any, Dict, List, Optional
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Union
 
 from camoufox import AsyncNewBrowser
 from camoufox._warnings import LeakWarning
+from camoufox.exceptions import CamoufoxNotInstalled, UnsupportedVersion
 from camoufox.fingerprints import generate_fingerprint
+from camoufox.pkgman import camoufox_path
 from playwright.async_api import (
     Browser,
     BrowserContext,
@@ -45,6 +49,25 @@ def host_os() -> str:
     return {"Windows": "windows", "Darwin": "macos"}.get(platform.system(), "linux")
 
 
+def require_fetched_browser() -> None:
+    """Raise BrowserError when Camoufox's cache folder has no browser to launch.
+
+    Camoufox's launch downloads the browser (about 1.3 GB) when this folder
+    lacks it. camoufox_path() is what that launch resolves the browser with;
+    asked not to download, it raises instead. It is not part of Camoufox's
+    documented interface, so a Camoufox upgrade can rename or change it.
+    """
+    try:
+        camoufox_path(download_if_missing=False)
+    except (CamoufoxNotInstalled, UnsupportedVersion) as e:
+        raise BrowserError(
+            f"Camoufox has no browser to launch: {e} Run "
+            "`python -m camoufox fetch`, or pass executable_path.",
+            operation="start",
+            context={"browser_not_fetched": True},
+        ) from e
+
+
 class AsyncBrowserManager:
     """
     Async browser manager for Playwright automation of Camoufox.
@@ -58,10 +81,14 @@ class AsyncBrowserManager:
     Args:
         headless: Whether to run browser in headless mode. If None, uses config default.
         timezone_id: IANA time zone pages see, such as "America/New_York".
+        executable_path: Camoufox executable to launch instead of the one in
+            Camoufox's cache folder.
 
     Attributes:
         headless: Browser headless mode setting
         timezone_id: IANA time zone pages see; None leaves the host's
+        executable_path: Camoufox executable to launch; None lets Camoufox
+            find its own
         fingerprint: Camoufox fingerprint of the running browser, kept in the
             session file so later runs present the same device
         playwright: Playwright instance
@@ -86,7 +113,10 @@ class AsyncBrowserManager:
     """
 
     def __init__(
-        self, headless: Optional[bool] = None, timezone_id: Optional[str] = None
+        self,
+        headless: Optional[bool] = None,
+        timezone_id: Optional[str] = None,
+        executable_path: Optional[Union[str, Path]] = None,
     ):
         """
         Initialize the async browser manager.
@@ -95,9 +125,15 @@ class AsyncBrowserManager:
             headless: Whether to run browser in headless mode. If None, uses config default.
             timezone_id: IANA time zone pages see, such as "America/New_York".
                 None leaves the host's, which is UTC in most containers.
+            executable_path: Camoufox executable to launch, for a build kept
+                outside Camoufox's cache folder, such as one an application
+                bundles. Files the build ships are read from beside it. None
+                launches the build CAMOUFOX_EXECUTABLE_PATH names when that is
+                set, else the one `python -m camoufox fetch` installed.
         """
         self.headless = headless if headless is not None else config.browser.headless
         self.timezone_id = timezone_id
+        self.executable_path = executable_path
         self.fingerprint: Optional[dict] = None
 
         self.playwright = None
@@ -128,9 +164,9 @@ class AsyncBrowserManager:
 
         Raises:
             BrowserError: If browser is already started or startup fails, including
-                when the Camoufox browser was never fetched
-                (`python -m camoufox fetch`) and when Firefox does not know
-                `timezone_id`.
+                when no executable_path is given and the Camoufox browser was
+                never fetched (`python -m camoufox fetch`); Camoufox is not left
+                to download it. Also when Firefox does not know `timezone_id`.
         """
         # If browser already started raise error
         if self.playwright is not None:
@@ -139,6 +175,13 @@ class AsyncBrowserManager:
                 operation="start",
                 context={"already_open": True},
             )
+
+        # Camoufox launches the build CAMOUFOX_EXECUTABLE_PATH names, as it
+        # would executable_path, without looking in its cache folder. Checked
+        # before Playwright starts, so a failure leaves nothing to close.
+        env_build = os.environ.get("CAMOUFOX_EXECUTABLE_PATH", "").strip()
+        if self.executable_path is None and not env_build:
+            require_fetched_browser()
 
         self.fingerprint = fingerprint or generate_fingerprint(os=host_os())
         self.playwright = await async_playwright().start()
@@ -153,6 +196,7 @@ class AsyncBrowserManager:
             os=host_os(),
             humanize=False,
             locale="en-US",
+            executable_path=self.executable_path,
         )
         # Set on the context, not in AsyncNewBrowser's config, where a timezone
         # raises Camoufox's geolocation LeakWarning.

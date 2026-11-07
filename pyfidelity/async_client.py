@@ -41,6 +41,8 @@ class FidelityAsyncClient:
         session_file_path: Optional path to save/load session data for persistence.
             A str is converted to a Path; an empty string means no session file.
         timezone_id: IANA time zone the browser reports, such as "America/New_York".
+        executable_path: Camoufox executable to launch instead of the one in
+            Camoufox's cache folder.
 
     Attributes:
         browser: AsyncBrowserManager instance for browser operations
@@ -67,6 +69,7 @@ class FidelityAsyncClient:
         headless: bool = True,
         session_file_path: Optional[Union[str, Path]] = None,
         timezone_id: Optional[str] = None,
+        executable_path: Optional[Union[str, Path]] = None,
     ):
         """
         Initialize the async client with browser and module configuration.
@@ -80,6 +83,12 @@ class FidelityAsyncClient:
                 "America/New_York". None leaves the host's, which is UTC in
                 most containers. The session file does not keep it: pass the
                 same zone on every run so the device does not appear to move.
+            executable_path: Camoufox executable to launch, for a build kept
+                outside Camoufox's cache folder, such as one an application
+                bundles. None launches the build `python -m camoufox fetch`
+                installed (or the one CAMOUFOX_EXECUTABLE_PATH names); when
+                there is none, starting the browser raises BrowserError rather
+                than downloading one.
         """
 
         # Store session file path for centralized session management
@@ -92,7 +101,11 @@ class FidelityAsyncClient:
         self._session_file_in_use = False
 
         # Initialize browser
-        self.browser = AsyncBrowserManager(headless=headless, timezone_id=timezone_id)
+        self.browser = AsyncBrowserManager(
+            headless=headless,
+            timezone_id=timezone_id,
+            executable_path=executable_path,
+        )
         self.auth = AsyncAuthModule(self.browser)
         self.accounts = AsyncAccountModule(self.browser)
         self.trading = AsyncTradingModule(self.browser)
@@ -123,6 +136,7 @@ class FidelityAsyncClient:
         headless: bool = True,
         session_file_path: Optional[Union[str, Path]] = None,
         timezone_id: Optional[str] = None,
+        executable_path: Optional[Union[str, Path]] = None,
     ) -> "FidelityAsyncClient":
         """
         Async factory method to create and initialize the client.
@@ -136,6 +150,7 @@ class FidelityAsyncClient:
                 A str is converted to a Path; an empty string means no session
                 file.
             timezone_id: IANA time zone the browser reports; see __init__.
+            executable_path: Camoufox executable to launch; see __init__.
 
         Returns:
             Initialized FidelityAsyncClient ready for login or session restoration.
@@ -144,6 +159,7 @@ class FidelityAsyncClient:
             headless=headless,
             session_file_path=session_file_path,
             timezone_id=timezone_id,
+            executable_path=executable_path,
         )
         await client.__aenter__()
         return client

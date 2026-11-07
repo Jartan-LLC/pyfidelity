@@ -31,6 +31,13 @@ container usually runs on UTC, so pass your own zone there, for example
 `FidelityAsyncClient(timezone_id="America/New_York", ...)`. The session file does
 not keep it: pass the same zone on every run.
 
+To launch a Camoufox build kept outside the folder `python -m camoufox fetch`
+installs into, such as one your application bundles, pass its executable:
+`FidelityAsyncClient(executable_path="/opt/myapp/camoufox/camoufox-bin", ...)`.
+Keep the build's other files beside it. Without `executable_path` or Camoufox's
+`CAMOUFOX_EXECUTABLE_PATH` variable, starting the browser raises `BrowserError`
+when no browser was fetched, instead of letting Camoufox download one.
+
 ## Usage
 
 ```python
