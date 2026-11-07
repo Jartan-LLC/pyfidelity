@@ -46,7 +46,7 @@ from .utils.validators import (
 # Aliases for convenience
 AsyncFidelityClient = FidelityAsyncClient  # Alternative name
 
-__version__ = "2.0.0"
+__version__ = "3.0.0"
 __author__ = "Fidelity API Contributors"
 
 __all__ = [
