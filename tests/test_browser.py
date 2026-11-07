@@ -9,8 +9,7 @@ downloaded, and that login fields are typed key by key.
 
 The launch tests start the locally fetched Camoufox browser and open at most a
 data: URL - no network, no credentials - and skip when it was never fetched
-(`python -m camoufox fetch`). No test fetches the browser or changes Camoufox's
-cache folder.
+(`python -m camoufox fetch`). No test downloads the browser.
 """
 
 import asyncio
@@ -34,7 +33,7 @@ from pyfidelity.core.browser import (
     require_fetched_browser,
 )
 from pyfidelity.exceptions import BrowserError
-from tests import skip_if_camoufox_not_fetched
+from tests import CAMOUFOX_NOT_FETCHED, skip_if_camoufox_not_fetched
 
 PAGE = "data:text/html,<title>device</title>"
 
@@ -214,17 +213,21 @@ def test_blank_executable_path_gets_the_fetch_check(monkeypatch, executable_path
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_client_executable_path_reaches_the_launch():
-    """open() passes executable_path through the client to Camoufox's launch,
-    and the cache folder is not consulted for a build the caller named."""
-    client = await FidelityAsyncClient.open(executable_path="/opt/app/camoufox-bin")
+@pytest.mark.parametrize(
+    "executable_path", ["/opt/app/camoufox-bin", Path("/opt/app/camoufox-bin")]
+)
+async def test_client_executable_path_reaches_the_launch(executable_path):
+    """open() passes executable_path, a str or a Path, through the client to
+    Camoufox's launch, and the cache folder is not consulted for a build the
+    caller named."""
+    client = await FidelityAsyncClient.open(executable_path=executable_path)
     find_browser = Mock()
     try:
         launch = await start_with_mocked_launch(client.browser, find_browser)
     finally:
         await client.close()
 
-    assert launch.await_args.kwargs["executable_path"] == "/opt/app/camoufox-bin"
+    assert launch.await_args.kwargs["executable_path"] is executable_path
     find_browser.assert_not_called()
 
 
@@ -485,7 +488,7 @@ def test_launches_a_build_outside_camoufoxs_cache_folder(tmp_path, named_by):
     try:
         executable = launch_path(camoufox_path(download_if_missing=False))
     except (CamoufoxNotInstalled, UnsupportedVersion):
-        pytest.skip("Camoufox browser not fetched (python -m camoufox fetch)")
+        pytest.skip(CAMOUFOX_NOT_FETCHED)
 
     if named_by == "executable_path":
         outcome = run_with_empty_camoufox_cache(

@@ -196,8 +196,8 @@ class AsyncBrowserManager:
         Raises:
             BrowserError: If browser is already started or startup fails, including
                 when Camoufox has no usable browser to launch (see __init__) and
-                when Firefox does not know `timezone_id`. A failed or cancelled
-                start closes what it opened, so start() can be called again.
+                when Firefox does not know `timezone_id`. A launch that fails or is
+                cancelled closes what it opened, so start() can be called again.
         """
         # If browser already started raise error
         if self.playwright is not None:

@@ -16,7 +16,8 @@ Modern async Python library for Fidelity trading automation - Automate your Fide
 ```bash
 pip install pyfidelity
 
-# Install the Camoufox browser (about 1.3 GB)
+# Install the Camoufox browser (about 1.3 GB); starting the browser raises
+# BrowserError without it
 python -m camoufox fetch
 ```
 
