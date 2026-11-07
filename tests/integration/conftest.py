@@ -114,7 +114,7 @@ async def client(request) -> AsyncGenerator[FidelityAsyncClient, None]:
     await client.close()
 
 
-@pytest_asyncio.fixture(scope="session")
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def test_account_number(request) -> str:
     """Get the first available account number for testing.
 
@@ -174,7 +174,7 @@ def headless_mode(request) -> bool:
     return headless_str.lower() == "true"
 
 
-@pytest_asyncio.fixture(scope="session")
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def test_ticker_price(request) -> Decimal:
     """Get the current price for the test ticker symbol.
 
@@ -222,7 +222,7 @@ def penny_stock_ticker(request):
     return ticker.upper() if ticker else None
 
 
-@pytest_asyncio.fixture(scope="session")
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def penny_stock_price(request):
     """Get the current price for the penny stock ticker symbol.
 
