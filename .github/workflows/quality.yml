@@ -28,7 +28,7 @@ jobs:
         black pyfidelity/ tests/
 
     - name: Auto-commit formatting changes
-      uses: stefanzweifel/git-auto-commit-action@v6
+      uses: stefanzweifel/git-auto-commit-action@v7
       with:
         commit_message: "Auto-format code with Black [skip ci]"
         file_pattern: "pyfidelity/ tests/"
@@ -49,7 +49,7 @@ jobs:
         isort pyfidelity/ tests/ --profile black
     
     - name: Auto-commit import sorting changes
-      uses: stefanzweifel/git-auto-commit-action@v6
+      uses: stefanzweifel/git-auto-commit-action@v7
       with:
         commit_message: "Auto-sort imports with isort [skip ci]"
         file_pattern: "pyfidelity/ tests/"
