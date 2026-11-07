@@ -16,7 +16,8 @@ Modern async Python library for Fidelity trading automation - Automate your Fide
 ```bash
 pip install pyfidelity
 
-# Install the Camoufox browser (one-time setup, about 1.3 GB)
+# Install the Camoufox browser (about 1.3 GB); starting the browser raises
+# BrowserError without it
 python -m camoufox fetch
 ```
 
@@ -30,6 +31,15 @@ The browser reports the host's time zone unless you pass `timezone_id`. A
 container usually runs on UTC, so pass your own zone there, for example
 `FidelityAsyncClient(timezone_id="America/New_York", ...)`. The session file does
 not keep it: pass the same zone on every run.
+
+To launch a Camoufox build kept outside the folder `python -m camoufox fetch`
+installs into, such as one your application bundles, pass its executable:
+`FidelityAsyncClient(executable_path="/opt/myapp/camoufox/camoufox-bin", ...)`.
+Keep the build's folder intact: Camoufox reads the build's other files from
+beside the executable, or on macOS from the app bundle's `Contents/Resources`.
+Without `executable_path` or Camoufox's `CAMOUFOX_EXECUTABLE_PATH` variable,
+starting the browser raises `BrowserError` when no usable browser was fetched
+(none, or an outdated one), instead of letting Camoufox download one.
 
 ## Usage
 

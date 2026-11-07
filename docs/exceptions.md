@@ -350,7 +350,7 @@ except TradingError as e:
 | **AppNotificationRequired** | App approval needed | `2fa_type: "app_notification"` |
 | **TradingError** | Order/trading failures | `insufficient_funds`, `position_not_owned`, `account_restricted`, `invalid_order` |
 | **AccountError** | Account data retrieval issues, unreadable balances | `account_number`, `not_found`, `access_denied`, `field`, `text` |
-| **BrowserError** | Browser automation failures | `url`, `selector`, `timeout`, `not_initialized` |
+| **BrowserError** | Browser automation failures, including no usable Camoufox browser fetched (none, or an outdated one) | `url`, `selector`, `timeout`, `not_initialized`, `already_open`, `browser_not_fetched` |
 | **ValidationError** | Input validation failures | `field`, `value`, `requirement` |
 | **NetworkError** | Network/connection issues | `status_code`, `url` |
 | **ConfigurationError** | Configuration problems | Various config-specific fields |

@@ -5,10 +5,13 @@ Provides async browser automation functionality used across all modules.
 """
 
 import asyncio
+import contextlib
+import os
 import platform
 import random
 import warnings
-from typing import Any, Dict, List, Optional
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Union
 
 from camoufox import AsyncNewBrowser
 from camoufox._warnings import LeakWarning
@@ -45,6 +48,52 @@ def host_os() -> str:
     return {"Windows": "windows", "Darwin": "macos"}.get(platform.system(), "linux")
 
 
+def unset_if_blank(
+    executable_path: Optional[Union[str, Path]],
+) -> Optional[Union[str, Path]]:
+    """`executable_path`, or None when it is a blank string.
+
+    Camoufox would launch "" as the working directory, and skip
+    CAMOUFOX_EXECUTABLE_PATH for it. A Path is kept: Path("") is Path("."), which
+    cannot be told apart from a path the caller meant.
+    """
+    if isinstance(executable_path, str) and not executable_path.strip():
+        return None
+    return executable_path
+
+
+def require_fetched_browser(executable_path: Optional[Union[str, Path]]) -> None:
+    """Raise BrowserError where launching would make Camoufox download a browser.
+
+    Camoufox looks in its cache folder only when neither `executable_path` nor a
+    non-blank CAMOUFOX_EXECUTABLE_PATH names a build, and downloads one when the
+    folder lacks a usable one. camoufox_path() is the lookup that launch uses;
+    asked not to download, it raises instead.
+
+    camoufox.pkgman and camoufox.exceptions are not part of Camoufox's
+    documented interface. They are imported here, not at the top of the module,
+    so that a Camoufox upgrade renaming them fails only a start() that needs
+    this check, not `import pyfidelity`.
+    """
+    if unset_if_blank(executable_path) is not None:
+        return
+    if os.environ.get("CAMOUFOX_EXECUTABLE_PATH", "").strip():
+        return
+
+    from camoufox.exceptions import CamoufoxNotInstalled, UnsupportedVersion
+    from camoufox.pkgman import camoufox_path
+
+    try:
+        camoufox_path(download_if_missing=False)
+    except (CamoufoxNotInstalled, UnsupportedVersion) as e:
+        raise BrowserError(
+            f"Camoufox has no browser to launch: {e} Run "
+            "`python -m camoufox fetch`, or pass executable_path.",
+            operation="start",
+            context={"browser_not_fetched": True},
+        ) from e
+
+
 class AsyncBrowserManager:
     """
     Async browser manager for Playwright automation of Camoufox.
@@ -58,10 +107,13 @@ class AsyncBrowserManager:
     Args:
         headless: Whether to run browser in headless mode. If None, uses config default.
         timezone_id: IANA time zone pages see, such as "America/New_York".
+        executable_path: Camoufox executable to launch instead of the one in
+            Camoufox's cache folder.
 
     Attributes:
         headless: Browser headless mode setting
         timezone_id: IANA time zone pages see; None leaves the host's
+        executable_path: Camoufox executable to launch, or None; see __init__
         fingerprint: Camoufox fingerprint of the running browser, kept in the
             session file so later runs present the same device
         playwright: Playwright instance
@@ -86,7 +138,10 @@ class AsyncBrowserManager:
     """
 
     def __init__(
-        self, headless: Optional[bool] = None, timezone_id: Optional[str] = None
+        self,
+        headless: Optional[bool] = None,
+        timezone_id: Optional[str] = None,
+        executable_path: Optional[Union[str, Path]] = None,
     ):
         """
         Initialize the async browser manager.
@@ -95,9 +150,21 @@ class AsyncBrowserManager:
             headless: Whether to run browser in headless mode. If None, uses config default.
             timezone_id: IANA time zone pages see, such as "America/New_York".
                 None leaves the host's, which is UTC in most containers.
+            executable_path: Camoufox executable to launch, for a build kept
+                outside Camoufox's cache folder, such as one an application
+                bundles. Camoufox reads the build's other files from beside it,
+                or on macOS from the app bundle's Contents/Resources. None, or
+                a blank string, launches the build CAMOUFOX_EXECUTABLE_PATH
+                names when that is set and not blank, else the one
+                `python -m camoufox fetch` installed; when none was fetched or
+                the fetched one is outdated, start() raises BrowserError rather
+                than letting Camoufox download one. A fetched build whose
+                executable is gone is not caught then: its launch fails with a
+                BrowserError caused by Camoufox's CamoufoxNotInstalled.
         """
         self.headless = headless if headless is not None else config.browser.headless
         self.timezone_id = timezone_id
+        self.executable_path = unset_if_blank(executable_path)
         self.fingerprint: Optional[dict] = None
 
         self.playwright = None
@@ -128,9 +195,9 @@ class AsyncBrowserManager:
 
         Raises:
             BrowserError: If browser is already started or startup fails, including
-                when the Camoufox browser was never fetched
-                (`python -m camoufox fetch`) and when Firefox does not know
-                `timezone_id`.
+                when Camoufox has no usable browser to launch (see __init__) and
+                when Firefox does not know `timezone_id`. A launch that fails or is
+                cancelled closes what it opened, so start() can be called again.
         """
         # If browser already started raise error
         if self.playwright is not None:
@@ -140,26 +207,40 @@ class AsyncBrowserManager:
                 context={"already_open": True},
             )
 
+        # Checked before Playwright starts, so a failure leaves nothing to close.
+        require_fetched_browser(self.executable_path)
+
         self.fingerprint = fingerprint or generate_fingerprint(os=host_os())
         self.playwright = await async_playwright().start()
-        # Camoufox's own launcher, not playwright.firefox.launch(): it also sets
-        # the context defaults its fingerprint relies on (no fixed viewport).
-        # humanize stays off: its curved cursor paths hover Fidelity's top
-        # navigation, whose submenu then covers the trade ticket's controls.
-        self.browser = await AsyncNewBrowser(
-            self.playwright,
-            headless=self.headless,
-            fingerprint=self.fingerprint,
-            os=host_os(),
-            humanize=False,
-            locale="en-US",
-        )
-        # Set on the context, not in AsyncNewBrowser's config, where a timezone
-        # raises Camoufox's geolocation LeakWarning.
-        self.context = await self.browser.new_context(
-            storage_state=browser_state, timezone_id=self.timezone_id
-        )
-        self.page = await self.context.new_page()
+        try:
+            # Camoufox's own launcher, not playwright.firefox.launch(): it also
+            # sets the context defaults its fingerprint relies on (no fixed
+            # viewport). humanize stays off: its curved cursor paths hover
+            # Fidelity's top navigation, whose submenu then covers the trade
+            # ticket's controls.
+            self.browser = await AsyncNewBrowser(
+                self.playwright,
+                headless=self.headless,
+                fingerprint=self.fingerprint,
+                os=host_os(),
+                humanize=False,
+                locale="en-US",
+                executable_path=self.executable_path,
+            )
+            # Set on the context, not in AsyncNewBrowser's config, where a
+            # timezone raises Camoufox's geolocation LeakWarning.
+            self.context = await self.browser.new_context(
+                storage_state=browser_state, timezone_id=self.timezone_id
+            )
+            self.page = await self.context.new_page()
+        except BaseException:
+            # Left set, self.playwright makes every later start() fail as
+            # already open until the caller calls close(). BaseException covers
+            # a cancelled start, such as one under asyncio.wait_for. close() logs
+            # its own failure; the caller gets the error that ended the start.
+            with contextlib.suppress(Exception):
+                await self.close()
+            raise
 
     @browser_operation("close")
     async def close(self) -> None:
@@ -167,33 +248,31 @@ class AsyncBrowserManager:
         Close the browser and cleanup all resources.
 
         Performs complete cleanup by closing page, context, browser, and Playwright
-        instances in proper order. Resets all instance attributes to None.
-        Safe to call multiple times.
+        instances in proper order. Playwright is stopped and all instance
+        attributes reset to None even when an earlier step fails, so the manager
+        can be started again. Safe to call multiple times.
 
         Raises:
             BrowserError: If cleanup operations fail.
         """
-        # Close page
-        if self.page:
-            await self.page.close()
-
-        # Close context
-        if self.context:
-            await self.context.close()
-
-        # Close browser
-        if self.browser:
-            await self.browser.close()
-
-        # Stop playwright
-        if self.playwright:
-            await self.playwright.stop()
-
-        # Reset attributes
-        self.page = None
-        self.context = None
-        self.browser = None
-        self.playwright = None
+        # A close that fails skips the ones after it; stopping Playwright below
+        # still ends the browser process.
+        try:
+            if self.page:
+                await self.page.close()
+            if self.context:
+                await self.context.close()
+            if self.browser:
+                await self.browser.close()
+        finally:
+            try:
+                if self.playwright:
+                    await self.playwright.stop()
+            finally:
+                self.page = None
+                self.context = None
+                self.browser = None
+                self.playwright = None
 
     @browser_operation("goto")
     async def goto(
