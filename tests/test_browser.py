@@ -13,6 +13,7 @@ data: URL - no network, no credentials - and skip when it was never fetched
 cache folder.
 """
 
+import asyncio
 import json
 import os
 import subprocess
@@ -27,7 +28,11 @@ from camoufox.pkgman import camoufox_path, launch_path
 
 from pyfidelity import FidelityAsyncClient
 from pyfidelity.config import config
-from pyfidelity.core.browser import AsyncBrowserManager, host_os
+from pyfidelity.core.browser import (
+    AsyncBrowserManager,
+    host_os,
+    require_fetched_browser,
+)
 from pyfidelity.exceptions import BrowserError
 
 PAGE = "data:text/html,<title>device</title>"
@@ -200,6 +205,19 @@ async def test_unset_executable_path_launches_the_fetched_browser(
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("executable_path", ["", "  "])
+def test_blank_executable_path_gets_the_fetch_check(monkeypatch, executable_path):
+    """require_fetched_browser() treats a blank string as unset, as the manager
+    does, so it checks the fetched browser instead of skipping the check."""
+    monkeypatch.delenv("CAMOUFOX_EXECUTABLE_PATH", raising=False)
+    missing = Mock(side_effect=CamoufoxNotInstalled("nothing fetched"))
+
+    with patch("camoufox.pkgman.camoufox_path", missing):
+        with pytest.raises(BrowserError):
+            require_fetched_browser(executable_path)
+
+
+@pytest.mark.unit
 @pytest.mark.asyncio
 async def test_client_executable_path_reaches_the_launch():
     """open() passes executable_path through the client to Camoufox's launch,
@@ -264,24 +282,72 @@ async def test_missing_browser_fails_the_start_before_launching(monkeypatch, mis
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_failed_launch_leaves_the_manager_startable():
+@pytest.mark.parametrize(
+    "launch_error, raised",
+    [
+        (RuntimeError("executable doesn't exist"), BrowserError),
+        (asyncio.CancelledError(), asyncio.CancelledError),
+    ],
+)
+async def test_failed_launch_leaves_the_manager_startable(launch_error, raised):
     """A launch that fails after Playwright started, as one from an
-    executable_path that does not exist does, stops Playwright again, so
-    start() can be called again without close()."""
+    executable_path that does not exist does, or that is cancelled, stops
+    Playwright again, so start() can be called again without close()."""
     manager = AsyncBrowserManager(headless=True, executable_path="/missing/camoufox")
     playwright = Mock(stop=AsyncMock())
-    failed_launch = AsyncMock(side_effect=RuntimeError("executable doesn't exist"))
+    failed_launch = AsyncMock(side_effect=launch_error)
 
     with patch("pyfidelity.core.browser.AsyncNewBrowser", failed_launch), patch(
         "pyfidelity.core.browser.async_playwright",
         return_value=Mock(start=AsyncMock(return_value=playwright)),
     ):
-        with pytest.raises(BrowserError):
+        with pytest.raises(raised):
             await manager.start()
 
     playwright.stop.assert_awaited_once()
     await start_with_mocked_launch(manager)
     await manager.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_failed_cleanup_still_leaves_the_manager_startable():
+    """When stopping Playwright fails too, the caller gets the launch's error,
+    and start() can still be called again."""
+    manager = AsyncBrowserManager(headless=True, executable_path="/missing/camoufox")
+    launch_error = RuntimeError("executable doesn't exist")
+    playwright = Mock(stop=AsyncMock(side_effect=RuntimeError("driver gone")))
+
+    with patch(
+        "pyfidelity.core.browser.AsyncNewBrowser", AsyncMock(side_effect=launch_error)
+    ), patch(
+        "pyfidelity.core.browser.async_playwright",
+        return_value=Mock(start=AsyncMock(return_value=playwright)),
+    ):
+        with pytest.raises(BrowserError) as excinfo:
+            await manager.start()
+
+    assert excinfo.value.__cause__ is launch_error
+    await start_with_mocked_launch(manager)
+    await manager.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_close_stops_playwright_when_closing_the_browser_fails():
+    """close() raises the browser's failure but still stops Playwright and
+    clears the manager."""
+    manager = AsyncBrowserManager(headless=True)
+    playwright = Mock(stop=AsyncMock())
+    manager.playwright = playwright
+    manager.browser = Mock(close=AsyncMock(side_effect=RuntimeError("crashed")))
+
+    with pytest.raises(BrowserError):
+        await manager.close()
+
+    playwright.stop.assert_awaited_once()
+    assert manager.playwright is None
+    assert manager.browser is None
 
 
 def run_with_empty_camoufox_cache(cache_home, script, *args):
@@ -301,7 +367,9 @@ def run_with_empty_camoufox_cache(cache_home, script, *args):
     env = dict(os.environ, XDG_CACHE_HOME=str(cache_home))
     env.pop("CAMOUFOX_EXECUTABLE_PATH", None)
     # This checkout's pyfidelity, not whichever one pip installed.
-    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+    env["PYTHONPATH"] = os.pathsep.join(
+        filter(None, [str(Path(__file__).resolve().parents[1]), env.get("PYTHONPATH")])
+    )
     result = subprocess.run(
         [sys.executable, "-c", guard + script, *args],
         cwd=cache_home,

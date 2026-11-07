@@ -5,6 +5,7 @@ Provides async browser automation functionality used across all modules.
 """
 
 import asyncio
+import contextlib
 import os
 import platform
 import random
@@ -47,21 +48,34 @@ def host_os() -> str:
     return {"Windows": "windows", "Darwin": "macos"}.get(platform.system(), "linux")
 
 
+def unset_if_blank(
+    executable_path: Optional[Union[str, Path]],
+) -> Optional[Union[str, Path]]:
+    """`executable_path`, or None when it is a blank string.
+
+    Camoufox would launch "" as the working directory, and skip
+    CAMOUFOX_EXECUTABLE_PATH for it. A Path is kept: Path("") is Path("."), which
+    cannot be told apart from a path the caller meant.
+    """
+    if isinstance(executable_path, str) and not executable_path.strip():
+        return None
+    return executable_path
+
+
 def require_fetched_browser(executable_path: Optional[Union[str, Path]]) -> None:
     """Raise BrowserError where launching would make Camoufox download a browser.
 
-    Camoufox launches `executable_path`, or else the build a non-blank
-    CAMOUFOX_EXECUTABLE_PATH names, without looking in its cache folder. Only
-    without either does it resolve the browser from that folder, downloading
-    one (about 1.3 GB) when the folder lacks it. camoufox_path() is what that
-    launch resolves the browser with; asked not to download, it raises instead.
+    Camoufox looks in its cache folder only when neither `executable_path` nor a
+    non-blank CAMOUFOX_EXECUTABLE_PATH names a build, and downloads one when the
+    folder lacks a usable one. camoufox_path() is the lookup that launch uses;
+    asked not to download, it raises instead.
 
     camoufox.pkgman and camoufox.exceptions are not part of Camoufox's
     documented interface. They are imported here, not at the top of the module,
     so that a Camoufox upgrade renaming them fails only a start() that needs
     this check, not `import pyfidelity`.
     """
-    if executable_path is not None:
+    if unset_if_blank(executable_path) is not None:
         return
     if os.environ.get("CAMOUFOX_EXECUTABLE_PATH", "").strip():
         return
@@ -147,11 +161,7 @@ class AsyncBrowserManager:
         """
         self.headless = headless if headless is not None else config.browser.headless
         self.timezone_id = timezone_id
-        # Camoufox would launch "" as the working directory, and skip
-        # CAMOUFOX_EXECUTABLE_PATH for it.
-        if isinstance(executable_path, str) and not executable_path.strip():
-            executable_path = None
-        self.executable_path = executable_path
+        self.executable_path = unset_if_blank(executable_path)
         self.fingerprint: Optional[dict] = None
 
         self.playwright = None
@@ -182,11 +192,9 @@ class AsyncBrowserManager:
 
         Raises:
             BrowserError: If browser is already started or startup fails, including
-                when executable_path is unset and Camoufox has no usable browser
-                fetched, none or only an outdated one (see __init__); Camoufox
-                is not left to download it. Also when Firefox does not know
-                `timezone_id`. A failed start closes what it opened, so start()
-                can be called again.
+                when Camoufox has no usable browser to launch (see __init__) and
+                when Firefox does not know `timezone_id`. A failed or cancelled
+                start closes what it opened, so start() can be called again.
         """
         # If browser already started raise error
         if self.playwright is not None:
@@ -222,10 +230,13 @@ class AsyncBrowserManager:
                 storage_state=browser_state, timezone_id=self.timezone_id
             )
             self.page = await self.context.new_page()
-        except Exception:
+        except BaseException:
             # Left set, self.playwright makes every later start() fail as
-            # already open until the caller calls close().
-            await self.close()
+            # already open until the caller calls close(). BaseException covers
+            # a cancelled start, such as one under asyncio.wait_for. close() logs
+            # its own failure; the caller gets the error that ended the start.
+            with contextlib.suppress(Exception):
+                await self.close()
             raise
 
     @browser_operation("close")
@@ -234,33 +245,29 @@ class AsyncBrowserManager:
         Close the browser and cleanup all resources.
 
         Performs complete cleanup by closing page, context, browser, and Playwright
-        instances in proper order. Resets all instance attributes to None.
-        Safe to call multiple times.
+        instances in proper order. Playwright is stopped and all instance
+        attributes reset to None even when an earlier step fails, so the manager
+        can be started again. Safe to call multiple times.
 
         Raises:
             BrowserError: If cleanup operations fail.
         """
-        # Close page
-        if self.page:
-            await self.page.close()
-
-        # Close context
-        if self.context:
-            await self.context.close()
-
-        # Close browser
-        if self.browser:
-            await self.browser.close()
-
-        # Stop playwright
-        if self.playwright:
-            await self.playwright.stop()
-
-        # Reset attributes
-        self.page = None
-        self.context = None
-        self.browser = None
-        self.playwright = None
+        try:
+            if self.page:
+                await self.page.close()
+            if self.context:
+                await self.context.close()
+            if self.browser:
+                await self.browser.close()
+        finally:
+            try:
+                if self.playwright:
+                    await self.playwright.stop()
+            finally:
+                self.page = None
+                self.context = None
+                self.browser = None
+                self.playwright = None
 
     @browser_operation("goto")
     async def goto(
