@@ -350,13 +350,15 @@ async def test_close_stops_playwright_when_closing_the_browser_fails():
     assert manager.browser is None
 
 
-def run_with_empty_camoufox_cache(cache_home, script, *args):
+def run_with_empty_camoufox_cache(cache_home, script, *args, extra_env=None):
     """Run `script` in a Python whose Camoufox cache folder is the empty
     `cache_home`, and return the JSON it prints.
 
     Camoufox fixes its cache folder at import from XDG_CACHE_HOME, so a fresh
     process is the way to give it another one. Its browser download is replaced
     by one that raises, so the test cannot fetch 1.3 GB if the check fails.
+    CAMOUFOX_EXECUTABLE_PATH is dropped from the inherited environment;
+    `extra_env` sets variables for the script.
     """
     guard = (
         "import camoufox.pkgman\n"
@@ -366,6 +368,7 @@ def run_with_empty_camoufox_cache(cache_home, script, *args):
     )
     env = dict(os.environ, XDG_CACHE_HOME=str(cache_home))
     env.pop("CAMOUFOX_EXECUTABLE_PATH", None)
+    env.update(extra_env or {})
     # This checkout's pyfidelity, not whichever one pip installed.
     env["PYTHONPATH"] = os.pathsep.join(
         filter(None, [str(Path(__file__).resolve().parents[1]), env.get("PYTHONPATH")])
@@ -458,7 +461,8 @@ import asyncio, json, sys
 from pyfidelity.core.browser import AsyncBrowserManager
 
 async def main():
-    manager = AsyncBrowserManager(headless=True, executable_path=sys.argv[1])
+    executable_path = sys.argv[1] if len(sys.argv) > 1 else None
+    manager = AsyncBrowserManager(headless=True, executable_path=executable_path)
     try:
         await manager.start()
         await manager.page.goto("data:text/html,<title>outside</title>")
@@ -472,15 +476,31 @@ print(json.dumps(asyncio.run(main())))
 
 @pytest.mark.unit
 @linux_only
-def test_launches_a_build_outside_camoufoxs_cache_folder(tmp_path):
-    """executable_path launches a build that Camoufox's cache folder does not
-    hold: here the locally fetched one, run with an empty cache folder."""
+@pytest.mark.parametrize("named_by", ["executable_path", "CAMOUFOX_EXECUTABLE_PATH"])
+def test_launches_a_build_outside_camoufoxs_cache_folder(tmp_path, named_by):
+    """executable_path, or CAMOUFOX_EXECUTABLE_PATH, launches a build that
+    Camoufox's cache folder does not hold: here the locally fetched one, run
+    with an empty cache folder.
+
+    pyfidelity skips its fetch check for the variable because Camoufox then
+    never consults its cache folder. After a Camoufox upgrade, a failure of the
+    variable's case means Camoufox no longer honours it that way.
+    """
     try:
         executable = launch_path(camoufox_path(download_if_missing=False))
     except (CamoufoxNotInstalled, UnsupportedVersion):
         pytest.skip("Camoufox browser not fetched (python -m camoufox fetch)")
 
-    outcome = run_with_empty_camoufox_cache(tmp_path, START_FROM_EXECUTABLE, executable)
+    if named_by == "executable_path":
+        outcome = run_with_empty_camoufox_cache(
+            tmp_path, START_FROM_EXECUTABLE, executable
+        )
+    else:
+        outcome = run_with_empty_camoufox_cache(
+            tmp_path,
+            START_FROM_EXECUTABLE,
+            extra_env={"CAMOUFOX_EXECUTABLE_PATH": executable},
+        )
 
     assert outcome == {"title": "outside"}
     assert not (tmp_path / "camoufox" / "browsers").exists()
