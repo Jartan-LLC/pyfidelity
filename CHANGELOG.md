@@ -18,9 +18,30 @@ Put a breaking change first under its heading, starting with "Breaking:".
 
 - Breaking: pyfidelity requires Python 3.13 or later; Python 3.10, 3.11 and 3.12 are no longer
   supported.
+- Breaking: `FidelityAsyncClient.place_order()` takes an `Order` instead of the order's fields:
+  pass `place_order(Order(account_number=..., symbol=..., ...))`. It returns a copy of the
+  `Order`, updated with the result; the one you pass is not changed.
+- Breaking: an `Order`'s `push_penny` defaults to `False`, as `place_order()`'s did not: a market
+  order for a stock under $1.00 now raises `TradingError` instead of becoming a limit order. Set
+  `push_penny=True` on the `Order` for the old behaviour.
+- Breaking: the two-factor exceptions end in `Error`: `TwoFactorRequiredError`,
+  `AppNotificationRequiredError`, `SMSCodeRequiredError` and `TOTPCodeRequiredError`.
+- Breaking: `AsyncBrowserManager`'s methods take `timeout_ms` instead of `timeout` (still in
+  milliseconds).
+- Breaking: `validate_order_type()` takes `order_type` instead of `type`.
 
 ### Removed
 
 - Breaking: the `dev` extra is gone. Install `pyfidelity`, not `pyfidelity[dev]`.
+- Breaking: the `AsyncFidelityClient` alias. Use `FidelityAsyncClient`.
+- Breaking: unused `FidelityConfig.SELECTORS` keys (`totp_input`, `all_accounts_header`,
+  `account_option`, `close_dialog_button`, `from_dropdown`, `to_dropdown`,
+  `transfer_amount_input`, `old_limit_price_label`) and `FidelityConfig.XPATH_SELECTORS`'s
+  `account_balance`.
+
+### Fixed
+
+- `FidelityConfig.for_testing()` no longer raises `AttributeError`, and neither it nor
+  `FidelityConfig.from_env()` changes the browser and timeout settings of other configs.
 
 [Unreleased]: https://github.com/Jartan-LLC/pyfidelity/commits/main

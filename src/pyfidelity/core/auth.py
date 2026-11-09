@@ -8,11 +8,11 @@ from datetime import UTC, datetime
 from pyfidelity.config import config
 from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import (
-    AppNotificationRequired,
+    AppNotificationRequiredError,
     AuthenticationError,
-    SMSCodeRequired,
-    TOTPCodeRequired,
-    TwoFactorRequired,
+    SMSCodeRequiredError,
+    TOTPCodeRequiredError,
+    TwoFactorRequiredError,
 )
 from pyfidelity.models.session import SessionData
 from pyfidelity.utils.exception_handlers import auth_operation
@@ -159,10 +159,10 @@ class AsyncAuthModule:
 
         Raises:
             AuthenticationError: If username/password is incorrect, rate limited, or authentication fails.
-            AppNotificationRequired: If app notification approval is required for 2FA.
-            TOTPCodeRequired: If TOTP code input is required for 2FA.
-            SMSCodeRequired: If SMS code is required for 2FA.
-            TwoFactorRequired: For other 2FA-related errors.
+            AppNotificationRequiredError: If app notification approval is required for 2FA.
+            TOTPCodeRequiredError: If TOTP code input is required for 2FA.
+            SMSCodeRequiredError: If SMS code is required for 2FA.
+            TwoFactorRequiredError: For other 2FA-related errors.
             ValidationError: If username or password validation fails.
             BrowserError: If browser operations fail.
         """
@@ -215,7 +215,7 @@ class AsyncAuthModule:
             # Check if login was successful using session validation
             return await self.validate_session()
 
-        except (AppNotificationRequired, TOTPCodeRequired, TwoFactorRequired):
+        except (AppNotificationRequiredError, TOTPCodeRequiredError, TwoFactorRequiredError):
             # 2FA exceptions should bubble up
             raise
         except Exception:
@@ -235,10 +235,10 @@ class AsyncAuthModule:
             True if 2FA is not required (already authenticated).
 
         Raises:
-            AppNotificationRequired: If app notification approval is required for 2FA.
-            SMSCodeRequired: If SMS code is required for 2FA.
-            TOTPCodeRequired: If TOTP code input is required for 2FA.
-            TwoFactorRequired: For other 2FA-related errors or unknown 2FA states.
+            AppNotificationRequiredError: If app notification approval is required for 2FA.
+            SMSCodeRequiredError: If SMS code is required for 2FA.
+            TOTPCodeRequiredError: If TOTP code input is required for 2FA.
+            TwoFactorRequiredError: For other 2FA-related errors or unknown 2FA states.
         """
         # Check if we even need 2fa by checking if we're already on the portfolio page
         current_url = self.browser.url
@@ -246,7 +246,7 @@ class AsyncAuthModule:
             return True
 
         # Wait for 2FA widget to load
-        await self.browser.wait_for_selector("#dom-widget div", timeout=5000)
+        await self.browser.wait_for_selector("#dom-widget div", timeout_ms=5000)
 
         # If save_device is requested, check the checkbox if available
         if save_device:
@@ -256,7 +256,7 @@ class AsyncAuthModule:
         if await self.browser.is_visible(
             config.SELECTORS["totp_code_input"]
         ) and await self.browser.is_visible(config.SELECTORS["totp_code_prompt"]):
-            raise TOTPCodeRequired(
+            raise TOTPCodeRequiredError(
                 "TOTP code required. Please call submit_2fa() with the code.",
                 operation="handle_2fa",
             )
@@ -264,7 +264,7 @@ class AsyncAuthModule:
         # If push notification is required, handle that flow
         if await self.browser.is_visible(config.SELECTORS["send_notification_button"]):
             await self.browser.click(config.SELECTORS["send_notification_button"])
-            raise AppNotificationRequired(
+            raise AppNotificationRequiredError(
                 "App notification sent. Please approve it on your device and then call confirm_2fa().",
                 operation="handle_2fa",
             )
@@ -272,13 +272,13 @@ class AsyncAuthModule:
         # If SMS code is required, handle that flow
         if await self.browser.is_visible(config.SELECTORS["text_me_button"]):
             await self.browser.click(config.SELECTORS["text_me_button"])
-            raise SMSCodeRequired(
+            raise SMSCodeRequiredError(
                 "SMS code required. Please call submit_2fa() with the received code.",
                 operation="handle_2fa",
             )
 
         # This should never get reached. Raise error.
-        raise TwoFactorRequired(
+        raise TwoFactorRequiredError(
             f"Unknown 2FA screen encountered: {self.browser.url}",
             operation="handle_2fa",
             context={"url": self.browser.url},
@@ -295,8 +295,8 @@ class AsyncAuthModule:
             True if login successful and session validated.
 
         Raises:
-            SMSCodeRequired: If SMS code is required as fallback after app notification timeout.
-            TwoFactorRequired: If 2FA confirmation fails or times out.
+            SMSCodeRequiredError: If SMS code is required as fallback after app notification timeout.
+            TwoFactorRequiredError: If 2FA confirmation fails or times out.
             AuthenticationError: If session validation fails after confirmation.
         """
         # Check that we aren't still on the waiting for approval screen or if we timed out
@@ -308,7 +308,7 @@ class AsyncAuthModule:
             await self.browser.click(config.SELECTORS["try_another_way_link"])
             await self.browser.wait_for_loading()
             await self.browser.click(config.SELECTORS["text_me_button"])
-            raise SMSCodeRequired(
+            raise SMSCodeRequiredError(
                 "SMS code required. Please call submit_2fa() with the received code.",
                 operation="confirm_2fa",
             )
@@ -331,7 +331,7 @@ class AsyncAuthModule:
             True if login successful and session validated.
 
         Raises:
-            TwoFactorRequired: If code is incorrect or 2FA submission fails.
+            TwoFactorRequiredError: If code is incorrect or 2FA submission fails.
             AuthenticationError: If session validation fails after code submission.
             ValidationError: If code format is invalid.
         """

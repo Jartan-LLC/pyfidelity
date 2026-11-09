@@ -49,10 +49,11 @@ from decimal import Decimal
 from pathlib import Path
 from pyfidelity import (
     FidelityAsyncClient,
-    AppNotificationRequired,
+    AppNotificationRequiredError,
     AuthenticationError,
-    SMSCodeRequired,
-    TOTPCodeRequired,
+    SMSCodeRequiredError,
+    TOTPCodeRequiredError,
+    Order,
     OrderAction,
     OrderType,
 )
@@ -69,13 +70,13 @@ async def main():
             # Login with 2FA handling
             try:
                 await client.login("username", "password", save_session=True)
-            except AppNotificationRequired:
+            except AppNotificationRequiredError:
                 input("Please approve the app notification and press Enter...")
                 await client.confirm_2fa(save_session=True)
-            except SMSCodeRequired:
+            except SMSCodeRequiredError:
                 code = input("Enter SMS code: ")
                 await client.submit_2fa(code, save_session=True)
-            except TOTPCodeRequired:
+            except TOTPCodeRequiredError:
                 code = input("Enter TOTP code: ")
                 await client.submit_2fa(code, save_session=True)
 
@@ -92,12 +93,14 @@ async def main():
         # Place a trade (dry run for safety)
         if accounts:
             order = await client.place_order(
-                account_number=accounts[0].account_number,
-                symbol="AAPL",
-                quantity=Decimal("1"),
-                action=OrderAction.BUY,
-                order_type=OrderType.MARKET,
-                dry=True,  # Set to False for real trades
+                Order(
+                    account_number=accounts[0].account_number,
+                    symbol="AAPL",
+                    quantity=Decimal("1"),
+                    action=OrderAction.BUY,
+                    order_type=OrderType.MARKET,
+                    dry=True,  # Set to False for real trades
+                )
             )
             print(f"Order {'executed' if order.executed else 'failed'}")
 

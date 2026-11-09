@@ -23,6 +23,9 @@ from pyfidelity.utils.validators import (
 
 logger = get_logger(__name__)
 
+# A limit price above this is entered with 2 decimals; at or below it, with 4.
+MIN_TWO_DECIMAL_PRICE = 0.1
+
 
 class AsyncTradingModule:
     """Async trading module for Fidelity trading operations.
@@ -257,10 +260,11 @@ class AsyncTradingModule:
         Checks for extended hours trading toggle and enables it if currently off.
         Extended hours trading allows orders outside normal market hours.
         """
-        if await self.browser.is_visible(config.SELECTORS["extended_hours_trading"]):
-            # Check if it's currently off
-            if await self.browser.is_visible(config.SELECTORS["extended_hours_off"]):
-                await self.browser.click(config.SELECTORS["extended_hours_off"])
+        # Present, and currently off
+        if await self.browser.is_visible(
+            config.SELECTORS["extended_hours_trading"]
+        ) and await self.browser.is_visible(config.SELECTORS["extended_hours_off"]):
+            await self.browser.click(config.SELECTORS["extended_hours_off"])
 
     async def _is_new_ui(self) -> bool:
         """Detect whether Fidelity is serving the new segmented control UI or the old dropdown UI.
@@ -353,7 +357,7 @@ class AsyncTradingModule:
             await self.browser.click(config.SELECTORS["order_type_limit"])
 
             # Set limit price
-            formatted_price = f"{price:.2f}" if price > 0.1 else f"{price:.4f}"
+            formatted_price = f"{price:.2f}" if price > MIN_TWO_DECIMAL_PRICE else f"{price:.4f}"
             await self.browser.click(config.SELECTORS["limit_price_container"])
             await self.browser.fill(config.SELECTORS["limit_price_input"], formatted_price)
 
@@ -393,7 +397,7 @@ class AsyncTradingModule:
             limit_price_box = self.browser.get_by_text(config.SELECTORS["old_limit_price_text"])
             await limit_price_box.click()
 
-            formatted_price = f"{price:.2f}" if price > 0.1 else f"{price:.4f}"
+            formatted_price = f"{price:.2f}" if price > MIN_TWO_DECIMAL_PRICE else f"{price:.4f}"
 
             await self.browser.fill(config.SELECTORS["old_limit_price_input"], formatted_price)
 
@@ -490,14 +494,14 @@ class AsyncTradingModule:
 
         try:
             await self.browser.wait_for_selector(place_order_button)
-        except Exception:
+        except Exception as e:
             # Check for error messages
             await self._check_for_order_errors()
             raise TradingError(
                 "Order preview failed - no place order button found",
                 operation="validate_order_preview",
                 context={"order_execution_error": True},
-            )
+            ) from e
 
         # Validate preview content TODO make this more rigid
         preview_text = await self.browser.get_page_content()
@@ -555,7 +559,7 @@ class AsyncTradingModule:
         # Wait for order confirmation
         await self.browser.wait_for_selector(
             config.SELECTORS["success_message"],
-            timeout=config.timeouts.trade_execution,
+            timeout_ms=config.timeouts.trade_execution,
         )
 
         order.executed = True

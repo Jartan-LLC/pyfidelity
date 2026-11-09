@@ -146,8 +146,9 @@ def run_integration_tests(args):
     print(f"\n🚀 Executing: {' '.join(cmd)}")
     print("=" * 80)
 
-    # Run pytest with filtered tests
-    result = subprocess.run(cmd, cwd=project_root)
+    # Run pytest with filtered tests. The command is this interpreter, pytest and
+    # this script's own options; the return code is read below.
+    result = subprocess.run(cmd, cwd=project_root, check=False)  # noqa: S603
 
     print("=" * 80)
     if result.returncode == 0:
@@ -158,6 +159,7 @@ def run_integration_tests(args):
 
 
 def main():
+    """Parse the command line, run the integration tests and return the exit status."""
     parser = argparse.ArgumentParser(
         description="Run integration tests with session management",
         formatter_class=argparse.RawDescriptionHelpFormatter,

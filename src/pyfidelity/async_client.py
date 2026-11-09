@@ -4,13 +4,15 @@ Provides a high-level async interface that combines all core modules
 into a single, easy-to-use client.
 """
 
+import asyncio
+import contextlib
+import dataclasses
 import json
 import os
 import tempfile
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Literal
 
 from pyfidelity.core.accounts import AsyncAccountModule
 from pyfidelity.core.auth import FINGERPRINT_METADATA_KEY, AsyncAuthModule
@@ -18,7 +20,7 @@ from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.core.trading import AsyncTradingModule
 from pyfidelity.exceptions import AuthenticationError
 from pyfidelity.models.account import Account
-from pyfidelity.models.order import Order, OrderAction, OrderType
+from pyfidelity.models.order import Order
 from pyfidelity.models.position import Position
 from pyfidelity.models.session import SessionData
 from pyfidelity.utils.logging import get_logger
@@ -173,7 +175,7 @@ class FidelityAsyncClient:
             except Exception as e:
                 # Saving is best-effort: it must not stop the browser closing
                 # or replace an exception the caller is already handling.
-                logger.warning(f"Could not save session on close: {e!r}")
+                logger.warning("Could not save session on close: %r", e)
 
         await self.browser.close()
 
@@ -203,10 +205,10 @@ class FidelityAsyncClient:
 
         Raises:
             AuthenticationError: If username/password is incorrect, rate limited, or authentication fails.
-            AppNotificationRequired: If app notification approval is required for 2FA.
-            TOTPCodeRequired: If TOTP code input is required for 2FA.
-            SMSCodeRequired: If SMS code is required for 2FA.
-            TwoFactorRequired: For other 2FA-related errors.
+            AppNotificationRequiredError: If app notification approval is required for 2FA.
+            TOTPCodeRequiredError: If TOTP code input is required for 2FA.
+            SMSCodeRequiredError: If SMS code is required for 2FA.
+            TwoFactorRequiredError: For other 2FA-related errors.
             ValidationError: If username or password validation fails.
             BrowserError: If browser operations fail.
         """
@@ -243,8 +245,8 @@ class FidelityAsyncClient:
             True if login successful and session established.
 
         Raises:
-            SMSCodeRequired: If SMS code is required as fallback after app notification timeout.
-            TwoFactorRequired: If 2FA confirmation fails or times out.
+            SMSCodeRequiredError: If SMS code is required as fallback after app notification timeout.
+            TwoFactorRequiredError: If 2FA confirmation fails or times out.
             AuthenticationError: If session validation fails after confirmation.
         """
         await self.auth.confirm_2fa()
@@ -269,7 +271,7 @@ class FidelityAsyncClient:
             True if login successful and session established.
 
         Raises:
-            TwoFactorRequired: If code is incorrect or 2FA submission fails.
+            TwoFactorRequiredError: If code is incorrect or 2FA submission fails.
             AuthenticationError: If session validation fails after code submission.
             ValidationError: If code format is invalid.
         """
@@ -342,7 +344,7 @@ class FidelityAsyncClient:
             return None, None
 
         try:
-            with open(self.session_file_path) as f:
+            with self.session_file_path.open() as f:
                 saved = json.load(f)
             state = saved["browser_state"]
             now = datetime.now(UTC).timestamp()
@@ -357,7 +359,7 @@ class FidelityAsyncClient:
             fingerprint = (saved.get("metadata") or {}).get(FINGERPRINT_METADATA_KEY)
             return browser_state, fingerprint
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
-            logger.warning(f"Ignoring unreadable session file {self.session_file_path}: {e!r}")
+            logger.warning("Ignoring unreadable session file %s: %r", self.session_file_path, e)
             return None, None
 
     async def save_session(self) -> bool:
@@ -394,12 +396,19 @@ class FidelityAsyncClient:
                 # All other types (str, bool, dict, etc.)
                 session_dict[field_name] = field_value
 
-        # Ensure directory exists
-        self.session_file_path.parent.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(self._write_session_file, session_dict)
 
-        # Write a temporary file and swap it in, so a crash mid-write leaves the
-        # previous session intact instead of a truncated file that breaks
-        # load_session() on every later run.
+        self._session_file_in_use = True
+        return True
+
+    def _write_session_file(self, session_dict: dict) -> None:
+        """Write `session_dict` to the session file, creating its directory.
+
+        Writes a temporary file and swaps it in, so a crash mid-write leaves the
+        previous session intact instead of a truncated file that breaks
+        load_session() on every later run.
+        """
+        self.session_file_path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp_path = tempfile.mkstemp(
             dir=self.session_file_path.parent,
             prefix=f".{self.session_file_path.name}.",
@@ -408,16 +417,12 @@ class FidelityAsyncClient:
         try:
             with os.fdopen(fd, "w") as f:
                 json.dump(session_dict, f, indent=2)
-            os.replace(tmp_path, self.session_file_path)
+            Path(tmp_path).replace(self.session_file_path)
         except BaseException:
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass  # Keep the original error, not a cleanup failure
+            # Keep the original error, not a cleanup failure
+            with contextlib.suppress(OSError):
+                Path(tmp_path).unlink()
             raise
-
-        self._session_file_in_use = True
-        return True
 
     async def load_session(self) -> bool:
         """Load and restore session from configured file.
@@ -446,9 +451,8 @@ class FidelityAsyncClient:
                 context={"session_state_error": True, "file_not_found": True},
             )
 
-        # Load session data from JSON file
-        with open(self.session_file_path) as f:
-            session_dict = json.load(f)
+        # Load session data from JSON file, off the event loop
+        session_dict = json.loads(await asyncio.to_thread(self.session_file_path.read_text))
 
         # Convert dict back to SessionData (dynamic)
         session_kwargs = {}
@@ -594,37 +598,21 @@ class FidelityAsyncClient:
 
     # Trading methods
 
-    async def place_order(
-        self,
-        account_number: str,
-        symbol: str,
-        quantity: Decimal,
-        action: OrderAction | Literal["buy", "sell"],
-        order_type: OrderType | Literal["market", "limit"],
-        limit_price: Decimal | None = None,
-        dry: bool = True,
-        extended_hours: bool = False,
-        push_penny: bool = True,
-    ) -> Order:
+    async def place_order(self, order: Order) -> Order:
         """Place a trading order with comprehensive validation and execution.
 
         Handles complete order placement including validation, account selection,
         symbol lookup, order configuration, preview validation, and execution.
         Supports market and limit orders, extended hours trading, and penny stock handling.
 
+        Works on a copy of `order`, so the caller's object is never modified.
+
         Args:
-            account_number: Account number to place order in.
-            symbol: Stock ticker symbol to trade.
-            quantity: Number of shares to trade.
-            action: Order action - "buy"/"sell" or OrderAction enum.
-            order_type: Order type - "market"/"limit" or OrderType enum.
-            limit_price: Limit price for limit orders (required for limit orders).
-            dry: Whether to simulate order without actual execution (default True).
-            extended_hours: Whether to enable extended hours trading.
-            push_penny: Whether to automatically convert market orders to limit for penny stocks.
+            order: The order to place. Its `dry` defaults to True (a simulated
+                order). `created_at` is set to now when it is None.
 
         Returns:
-            Order object updated with execution details and timestamps.
+            A copy of `order`, updated with execution details and timestamps.
 
         Raises:
             AuthenticationError: If not authenticated.
@@ -635,28 +623,8 @@ class FidelityAsyncClient:
         if not self.is_authenticated:
             raise AuthenticationError("Cannot place order: not authenticated")
 
-        # Convert string action to enum
-        if isinstance(action, str):
-            action = OrderAction(action.lower())
-
-        # Convert string order_type to enum
-        if isinstance(order_type, str):
-            order_type = OrderType(order_type.lower())
-
-        # Create Order object
-        order = Order(
-            account_number=account_number,
-            symbol=symbol,
-            quantity=quantity,
-            action=action,
-            order_type=order_type,
-            dry=dry,
-            extended_hours=extended_hours,
-            push_penny=push_penny,
-            limit_price=limit_price,
-            created_at=datetime.now(UTC),
-        )
-
+        # The trading module updates the order it places; give it a copy.
+        order = dataclasses.replace(order, created_at=order.created_at or datetime.now(UTC))
         return await self.trading.place_order(order)
 
     async def get_current_price(self, symbol: str, account_number: str | None = None) -> Decimal:

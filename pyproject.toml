@@ -104,6 +104,9 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]                      # allow re-exports
 "tests/**" = ["S101", "ARG", "PLR2004", "D"]  # asserts, fixtures, magic values, docstrings
+# Command-line entry points: what they print is their interface.
+"run_integration_tests.py" = ["T201"]
+"tests/integration/credentials.py" = ["T201"]
 
 [tool.ruff.lint.flake8-tidy-imports]
 # Absolute imports only, so the package keeps one import style.

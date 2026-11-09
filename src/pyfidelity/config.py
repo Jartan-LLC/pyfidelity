@@ -4,7 +4,8 @@ Centralizes URLs, selectors, timeouts, and other configuration settings.
 """
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import ClassVar
 
 
 @dataclass
@@ -26,8 +27,16 @@ class TimeoutConfig:
     account_load: int = 30000
 
 
+@dataclass
 class FidelityConfig:
-    """Main configuration class for Fidelity API."""
+    """Main configuration class for Fidelity API.
+
+    Each instance owns its `browser` and `timeouts` settings, so changing one
+    config never changes another's.
+    """
+
+    browser: BrowserConfig = field(default_factory=BrowserConfig)
+    timeouts: TimeoutConfig = field(default_factory=TimeoutConfig)
 
     # Base URLs
     BASE_URL = "https://digital.fidelity.com"
@@ -38,12 +47,11 @@ class FidelityConfig:
     TRANSFER_URL = f"{BASE_URL}/ftgw/digital/transfer/?quicktransfer=cash-shares"
 
     # CSS Selectors
-    SELECTORS = {
+    SELECTORS: ClassVar[dict[str, str | list[str]]] = {
         # Login page
         "username_input": "#dom-username-input",
         "password_input": "#dom-pswd-input",
         "login_button": 'button:has-text("Log in")',
-        "totp_input": 'input[placeholder="XXXXXX"]',
         "continue_button": 'button:has-text("Continue")',
         "submit_button": 'button:has-text("Submit")',
         # "Remember this device" on the current 2FA page: a pvd checkbox whose
@@ -56,7 +64,6 @@ class FidelityConfig:
         # Authentication error messages
         "invalid_credentials": 'p:has-text("You\'ve entered an incorrect username or password")',
         "rate_limit_error": 'h1:has-text("Sorry, we can\'t complete this action right now.")',
-        "all_accounts_header": 'text="All accounts"',
         # 2FA selectors
         "totp_code_input": 'input[placeholder="XXXXX"]',
         "totp_code_prompt": 'text="Enter the code from your"',
@@ -74,7 +81,6 @@ class FidelityConfig:
         ],
         # Account page
         "account_dropdown": "#eq-ticket-account-label",
-        "account_option": "option",
         "available_actions_button": 'button:has-text("Available Actions")',
         "download_menuitem": '[role="menuitem"]:has-text("Download")',
         "total_account_value": "div.pvd-description-list__item:has(dt:text-is('Total account value')) dd.pvd-description-list__description",
@@ -104,11 +110,6 @@ class FidelityConfig:
         "insufficient_funds_error": ':has-text("The Estimated Order Value for this order exceeds your")',
         "position_not_owned_error": ':has-text("was not found in cash in account")',
         "conflicting_order_error": ':has-text("Due to an existing, conflicting order")',
-        "close_dialog_button": 'button:has-text("Close dialog")',
-        # Transfer page
-        "from_dropdown": "select:first-of-type",
-        "to_dropdown": "select:last-of-type",
-        "transfer_amount_input": "#transfer-amount",
         # Common elements
         "error_dialog": 'div[role="dialog"]',
         "error_message": ".pvd-inline-alert__content",
@@ -123,7 +124,6 @@ class FidelityConfig:
         "old_limit_order_option": '[role="option"]:has-text("Limit")',
         "old_market_order_option": '[role="option"]:has-text("Market")',
         "old_limit_price_text": "Limit price",
-        "old_limit_price_label": "Limit price",
     }
 
     @staticmethod
@@ -132,15 +132,10 @@ class FidelityConfig:
         return f'[role="option"]:has-text("{account_number.upper()}")'
 
     # XPath selectors for complex elements
-    XPATH_SELECTORS = {
-        "account_balance": "//tr[@class='pvd-table__row'][2]/td[2]",
+    XPATH_SELECTORS: ClassVar[dict[str, str]] = {
         "last_price": "//span[@class='last-price']",
         "quote_panel": "#quote-panel",
     }
-
-    # Default configuration instances
-    browser: BrowserConfig = BrowserConfig()
-    timeouts: TimeoutConfig = TimeoutConfig()
 
     @classmethod
     def from_env(cls) -> "FidelityConfig":
@@ -159,7 +154,6 @@ class FidelityConfig:
         config = cls()
         config.browser.headless = True
         config.browser.timeout = 10000
-        config.retry.max_attempts = 1
         config.timeouts.page_load = 15000
         return config
 

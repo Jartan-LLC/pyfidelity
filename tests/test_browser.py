@@ -262,9 +262,9 @@ async def test_missing_browser_fails_the_start_before_launching(monkeypatch, mis
         patch("pyfidelity.core.browser.AsyncNewBrowser", launch),
         patch("pyfidelity.core.browser.async_playwright") as playwright,
         patch("camoufox.pkgman.camoufox_path", Mock(side_effect=missing)),
+        pytest.raises(BrowserError) as excinfo,
     ):
-        with pytest.raises(BrowserError) as excinfo:
-            await manager.start()
+        await manager.start()
 
     assert "python -m camoufox fetch" in str(excinfo.value)
     assert excinfo.value.context["browser_not_fetched"] is True
@@ -376,13 +376,15 @@ def run_with_empty_camoufox_cache(cache_home, script, *args, extra_env=None):
             [str(Path(__file__).resolve().parents[1] / "src"), env.get("PYTHONPATH")],
         )
     )
-    result = subprocess.run(
+    # This interpreter running the test's own script; the return code is asserted below.
+    result = subprocess.run(  # noqa: S603
         [sys.executable, "-c", guard + script, *args],
         cwd=cache_home,
         env=env,
         capture_output=True,
         text=True,
         timeout=120,
+        check=False,
     )
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout.strip().splitlines()[-1])

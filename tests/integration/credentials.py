@@ -60,7 +60,7 @@ if __name__ == "__main__":
     # Test credential loading
     creds = get_credentials()
     if creds is not None:
-        print("✓ Username found: {creds.username}")
+        print("✓ Username found.")
         print("✓ Password found.")
         if creds.totp_secret:
             print("✓ TOTP secret found.")

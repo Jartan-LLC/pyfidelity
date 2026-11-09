@@ -20,7 +20,7 @@ from pyfidelity import (
 )
 
 
-def validate_order_data(order: Order) -> list[str]:
+def validate_order_data(order: Order) -> list[str]:  # noqa: PLR0912 -- a check per field
     """Validate basic order data structure and return any errors."""
     errors = []
 
@@ -82,12 +82,15 @@ async def test_place_order_market_buy(
 ):
     """Test placing a market buy order."""
     order = await client.place_order(
-        account_number=test_account_number,
-        symbol=test_ticker,
-        quantity=Decimal(1),
-        action=OrderAction.BUY,
-        order_type=OrderType.MARKET,
-        dry=dry_mode,
+        Order(
+            account_number=test_account_number,
+            symbol=test_ticker,
+            quantity=Decimal(1),
+            action=OrderAction.BUY,
+            order_type=OrderType.MARKET,
+            dry=dry_mode,
+            push_penny=True,
+        )
     )
 
     # Validate order structure
@@ -118,12 +121,15 @@ async def test_place_order_market_sell(
     """Test placing a market sell order."""
     try:
         order = await client.place_order(
-            account_number=test_account_number,
-            symbol=test_ticker,
-            quantity=Decimal(1),
-            action=OrderAction.SELL,
-            order_type=OrderType.MARKET,
-            dry=dry_mode,
+            Order(
+                account_number=test_account_number,
+                symbol=test_ticker,
+                quantity=Decimal(1),
+                action=OrderAction.SELL,
+                order_type=OrderType.MARKET,
+                dry=dry_mode,
+                push_penny=True,
+            )
         )
     except TradingError as e:
         # Check for specific trading errors via context
@@ -169,13 +175,16 @@ async def test_place_order_limit_buy(
     limit_price = test_ticker_price - Decimal("0.01")
 
     order = await client.place_order(
-        account_number=test_account_number,
-        symbol=test_ticker,
-        quantity=Decimal(1),
-        action=OrderAction.BUY,
-        order_type=OrderType.LIMIT,
-        limit_price=limit_price,
-        dry=dry_mode,
+        Order(
+            account_number=test_account_number,
+            symbol=test_ticker,
+            quantity=Decimal(1),
+            action=OrderAction.BUY,
+            order_type=OrderType.LIMIT,
+            limit_price=limit_price,
+            dry=dry_mode,
+            push_penny=True,
+        )
     )
 
     # Validate order structure
@@ -208,13 +217,16 @@ async def test_place_order_limit_sell(
 
     try:
         order = await client.place_order(
-            account_number=test_account_number,
-            symbol=test_ticker,
-            quantity=Decimal(1),
-            action=OrderAction.SELL,
-            order_type=OrderType.LIMIT,
-            limit_price=limit_price,
-            dry=dry_mode,
+            Order(
+                account_number=test_account_number,
+                symbol=test_ticker,
+                quantity=Decimal(1),
+                action=OrderAction.SELL,
+                order_type=OrderType.LIMIT,
+                limit_price=limit_price,
+                dry=dry_mode,
+                push_penny=True,
+            )
         )
     except TradingError as e:
         # Check for specific trading errors via context
@@ -252,12 +264,15 @@ async def test_place_order_with_string_parameters(
     """Test placing an order using string parameters for action and order_type. (Dry mode only)"""
     # This test only runs in dry mode for safety
     order = await client.place_order(
-        account_number=test_account_number,
-        symbol=test_ticker,
-        quantity=Decimal(1),
-        action="buy",  # String instead of enum
-        order_type="market",  # String instead of enum
-        dry=True,
+        Order(
+            account_number=test_account_number,
+            symbol=test_ticker,
+            quantity=Decimal(1),
+            action="buy",  # String instead of enum
+            order_type="market",  # String instead of enum
+            dry=True,
+            push_penny=True,
+        )
     )
 
     # Should convert strings to enums
@@ -276,13 +291,16 @@ async def test_place_order_extended_hours(
     """Test placing an order with extended hours enabled. (Dry mode only)"""
     # This test only runs in dry mode for safety
     order = await client.place_order(
-        account_number=test_account_number,
-        symbol=test_ticker,
-        quantity=Decimal(1),
-        action=OrderAction.BUY,
-        order_type=OrderType.MARKET,
-        extended_hours=True,
-        dry=True,
+        Order(
+            account_number=test_account_number,
+            symbol=test_ticker,
+            quantity=Decimal(1),
+            action=OrderAction.BUY,
+            order_type=OrderType.MARKET,
+            extended_hours=True,
+            dry=True,
+            push_penny=True,
+        )
     )
 
     # Extended hours should convert market orders to limit orders
@@ -304,13 +322,15 @@ async def test_place_order_penny_stock_handling(
     """Test placing an order with penny stock handling enabled. (Dry mode only)"""
     # This test only runs in dry mode for safety
     order = await client.place_order(
-        account_number=test_account_number,
-        symbol=penny_stock_ticker,
-        quantity=Decimal(1),
-        action=OrderAction.BUY,
-        order_type=OrderType.MARKET,
-        push_penny=True,
-        dry=True,
+        Order(
+            account_number=test_account_number,
+            symbol=penny_stock_ticker,
+            quantity=Decimal(1),
+            action=OrderAction.BUY,
+            order_type=OrderType.MARKET,
+            push_penny=True,
+            dry=True,
+        )
     )
 
     assert order.push_penny is True
@@ -334,12 +354,15 @@ async def test_order_data_structure_validation(
     """Test that returned order objects have proper data structure. (Dry mode only)"""
     # This test only runs in dry mode for safety
     order = await client.place_order(
-        account_number=test_account_number,
-        symbol=test_ticker,
-        quantity=Decimal(1),
-        action=OrderAction.BUY,
-        order_type=OrderType.MARKET,
-        dry=True,
+        Order(
+            account_number=test_account_number,
+            symbol=test_ticker,
+            quantity=Decimal(1),
+            action=OrderAction.BUY,
+            order_type=OrderType.MARKET,
+            dry=True,
+            push_penny=True,
+        )
     )
 
     # Test account number format
@@ -374,34 +397,43 @@ async def test_order_validation_errors(
     # Test invalid symbol
     with pytest.raises((ValidationError, TradingError)):
         await client.place_order(
-            account_number=test_account_number,
-            symbol="",  # Empty symbol
-            quantity=Decimal(1),
-            action=OrderAction.BUY,
-            order_type=OrderType.MARKET,
-            dry=True,
+            Order(
+                account_number=test_account_number,
+                symbol="",  # Empty symbol
+                quantity=Decimal(1),
+                action=OrderAction.BUY,
+                order_type=OrderType.MARKET,
+                dry=True,
+                push_penny=True,
+            )
         )
 
     # Test invalid quantity
     with pytest.raises((ValidationError, TradingError)):
         await client.place_order(
-            account_number=test_account_number,
-            symbol=test_ticker,
-            quantity=Decimal(0),  # Zero quantity
-            action=OrderAction.BUY,
-            order_type=OrderType.MARKET,
-            dry=True,
+            Order(
+                account_number=test_account_number,
+                symbol=test_ticker,
+                quantity=Decimal(0),  # Zero quantity
+                action=OrderAction.BUY,
+                order_type=OrderType.MARKET,
+                dry=True,
+                push_penny=True,
+            )
         )
 
     # Test invalid account number
     with pytest.raises((ValidationError, TradingError)):
         await client.place_order(
-            account_number="",  # Empty account number
-            symbol=test_ticker,
-            quantity=Decimal(1),
-            action=OrderAction.BUY,
-            order_type=OrderType.MARKET,
-            dry=True,
+            Order(
+                account_number="",  # Empty account number
+                symbol=test_ticker,
+                quantity=Decimal(1),
+                action=OrderAction.BUY,
+                order_type=OrderType.MARKET,
+                dry=True,
+                push_penny=True,
+            )
         )
 
 
@@ -420,13 +452,16 @@ async def test_limit_order_requires_price(
     # Test limit order without price should raise error (now caught as TradingError)
     with pytest.raises(TradingError) as exc_info:
         await client.place_order(
-            account_number=test_account_number,
-            symbol=test_ticker,
-            quantity=Decimal(1),
-            action=OrderAction.BUY,
-            order_type=OrderType.LIMIT,
-            # limit_price=None,  # Missing limit price
-            dry=True,
+            Order(
+                account_number=test_account_number,
+                symbol=test_ticker,
+                quantity=Decimal(1),
+                action=OrderAction.BUY,
+                order_type=OrderType.LIMIT,
+                # limit_price=None,  # Missing limit price
+                dry=True,
+                push_penny=True,
+            )
         )
 
     # Verify it's specifically an invalid order error
@@ -435,13 +470,16 @@ async def test_limit_order_requires_price(
     # Test limit order with price should work - use current price - small increment for buy
     limit_price = test_ticker_price - Decimal("0.01")
     order = await client.place_order(
-        account_number=test_account_number,
-        symbol=test_ticker,
-        quantity=Decimal(1),
-        action=OrderAction.BUY,
-        order_type=OrderType.LIMIT,
-        limit_price=limit_price,
-        dry=True,
+        Order(
+            account_number=test_account_number,
+            symbol=test_ticker,
+            quantity=Decimal(1),
+            action=OrderAction.BUY,
+            order_type=OrderType.LIMIT,
+            limit_price=limit_price,
+            dry=True,
+            push_penny=True,
+        )
     )
 
     assert order.order_type == OrderType.LIMIT
@@ -467,10 +505,13 @@ async def test_authentication_required(request, test_account_number: str, test_t
         # Test that placing an order without authentication raises an error
         with pytest.raises(AuthenticationError):
             await unauthenticated_client.place_order(
-                account_number=test_account_number,
-                symbol=test_ticker,
-                quantity=Decimal(1),
-                action=OrderAction.BUY,
-                order_type=OrderType.MARKET,
-                dry=True,
+                Order(
+                    account_number=test_account_number,
+                    symbol=test_ticker,
+                    quantity=Decimal(1),
+                    action=OrderAction.BUY,
+                    order_type=OrderType.MARKET,
+                    dry=True,
+                    push_penny=True,
+                )
             )

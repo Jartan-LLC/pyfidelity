@@ -9,6 +9,8 @@ from decimal import Decimal
 from enum import Enum
 from typing import Any
 
+from pyfidelity.exceptions import ACCOUNT_SUFFIX_LENGTH
+
 
 class OrderAction(Enum):
     """Order action types."""
@@ -60,8 +62,8 @@ class Order:
             "action": self.action.value,
             "order_type": self.order_type.value,
             "account_suffix": (
-                self.account_number[-4:]
-                if self.account_number and len(self.account_number) > 4
+                self.account_number[-ACCOUNT_SUFFIX_LENGTH:]
+                if self.account_number and len(self.account_number) > ACCOUNT_SUFFIX_LENGTH
                 else self.account_number
             ),
             "dry": self.dry,

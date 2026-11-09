@@ -4,6 +4,7 @@ Account integration tests.
 Tests account functionality using the top-level FidelityAsyncClient methods.
 """
 
+from datetime import datetime
 from decimal import Decimal
 
 import pytest
@@ -164,8 +165,6 @@ async def test_account_data_structure(client: FidelityAsyncClient):
 
         # Test that last_updated is set if present
         if account.last_updated:
-            from datetime import datetime
-
             assert isinstance(account.last_updated, datetime), "last_updated should be datetime"
 
 

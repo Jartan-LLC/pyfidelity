@@ -9,16 +9,16 @@ This library provides an asynchronous interface for:
 from pyfidelity.async_client import FidelityAsyncClient
 from pyfidelity.exceptions import (
     AccountError,
-    AppNotificationRequired,
+    AppNotificationRequiredError,
     AuthenticationError,
     BrowserError,
     ConfigurationError,
     FidelityAPIError,
     NetworkError,
-    SMSCodeRequired,
-    TOTPCodeRequired,
+    SMSCodeRequiredError,
+    TOTPCodeRequiredError,
     TradingError,
-    TwoFactorRequired,
+    TwoFactorRequiredError,
     ValidationError,
 )
 from pyfidelity.models.account import Account, AccountType
@@ -42,51 +42,43 @@ from pyfidelity.utils.validators import (
     validate_symbol,
 )
 
-# Aliases for convenience
-AsyncFidelityClient = FidelityAsyncClient  # Alternative name
-
 __version__ = "3.1.0"
 __author__ = "Fidelity API Contributors"
 
 __all__ = [
-    # Clients
-    "FidelityAsyncClient",
-    "AsyncFidelityClient",  # Alternative async name
-    # Exceptions
-    "FidelityAPIError",
-    "AuthenticationError",
-    "TwoFactorRequired",
-    "AppNotificationRequired",
-    "SMSCodeRequired",
-    "TOTPCodeRequired",
-    "TradingError",
-    "AccountError",
-    "NetworkError",
-    "ValidationError",
-    "ConfigurationError",
-    "BrowserError",
-    # Models
     "Account",
+    "AccountError",
     "AccountType",
+    "AppNotificationRequiredError",
+    "AuthenticationError",
+    "BrowserError",
+    "ConfigurationError",
+    "FidelityAPIError",
+    "FidelityAsyncClient",
+    "NetworkError",
     "Order",
-    "OrderType",
     "OrderAction",
+    "OrderType",
     "Position",
     "PositionType",
+    "SMSCodeRequiredError",
     "SessionData",
-    # Utilities
+    "TOTPCodeRequiredError",
+    "TradingError",
+    "TwoFactorRequiredError",
+    "ValidationError",
     "get_logger",
-    "validate_symbol",
     "validate_account_number",
-    "validate_quantity",
+    "validate_date_string",
+    "validate_email",
+    "validate_non_empty_string",
     "validate_order_action",
     "validate_order_type",
-    "validate_price",
     "validate_percentage",
-    "validate_email",
     "validate_phone_number",
-    "validate_date_string",
-    "validate_non_empty_string",
     "validate_positive_number",
+    "validate_price",
+    "validate_quantity",
     "validate_range",
+    "validate_symbol",
 ]
