@@ -10,6 +10,8 @@ dynamic = ["version"]
 description = "Modern async library for Fidelity trading automation"
 readme = "README.md"
 requires-python = ">=3.13"
+license = "LicenseRef-Proprietary"
+license-files = ["LICENSE"]
 authors = [{ name = "Jartan", email = "jartanftw@gmail.com" }]
 keywords = ["fidelity", "trading", "api", "automation", "finance", "stocks", "async", "playwright"]
 classifiers = [
