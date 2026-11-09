@@ -1,0 +1,73 @@
+# Scaffold
+
+pyfidelity follows [scaffold](https://github.com/Jartan-LLC/scaffold), a GitHub template
+repository: it was ported from scaffold area by area rather than created with *Use this
+template*. This page covers the parts that came from scaffold.
+
+## Liza
+
+Liza comes from the [liza](https://github.com/Jartan-LLC/enchantments/blob/main/src/liza/README.md)
+dev container Feature. In a container with that Feature, `liza-activate` activates Liza in
+the clone around the working directory, and `liza-deactivate` undoes it.
+
+Each Claude session selects its mode at start; start a new session to switch.
+
+| Mode | For | Start it |
+|---|---|---|
+| Pairing | everyday work; you approve each step | open Claude in an activated clone |
+| Adversarial Pairing | one high-stakes change, reviewed by separate sessions | see below |
+| Multi-agent | a goal large enough to decompose and run unattended | see below |
+
+**Adversarial Pairing.** Open one Claude session per role and keep the pairing's
+blackboard and worktree in `.adversarial/`, because a multi-agent init deletes `.liza/` and `.worktrees/`:
+
+```text
+/adversarial-pairing doer .adversarial/<name>.md
+/adversarial-pairing reviewer-1 .adversarial/<name>.md
+```
+
+When the doer asks where to create its worktree, answer `.adversarial/worktrees/<name>`.
+In that worktree, the doer runs `uv venv` and `make install` before its first `make check`,
+so the checks run against the worktree's own code rather than the main checkout's install.
+
+**Multi-agent.** Commit a goal document first, then:
+
+```bash
+liza init "<goal>" --spec specs/<goal>.md --post-worktree-cmd "uv venv -q --allow-existing && make install"
+liza tui
+```
+
+`--post-worktree-cmd` gives each task worktree its own `.venv`, which every `make` target
+there uses, and runs `make install` in it. Liza's
+[Getting Started](https://github.com/liza-mas/liza/blob/main/GETTING_STARTED.md) covers
+the rest of the run: checkpoints, the operator session, logs.
+
+## CI
+
+`ci.yml`'s `check` job passes when every job in its `needs` list passed or was skipped. A
+job joins or leaves that gate through two entries in `check`, `needs` and the `results`
+array, so a job you add goes in both. A step added to an existing job, such as
+another step in `python`, needs no `check` change.
+
+The `python` job runs pyright, builds and checks the package, and runs pip-audit, which is
+advisory: its failure doesn't fail the job, and adds a warning annotation naming pip-audit
+to the `python` check.
+
+One `test` leg fetches Camoufox and sets `PYFIDELITY_REQUIRE_CAMOUFOX`, so the
+browser-launch tests run there instead of skipping.
+
+The `changes` job skips `python` and `test` when every changed file is Markdown,
+`.pre-commit-config.yaml`, or under `docs/`, `.claude/` or `.github/`. A change to
+`README.md`, `.github/workflows/ci.yml` or anything under `src/` or `tests/` always runs
+them. If a Python job comes to use a file in a skipped path, such as a local action under
+`.github/actions/`, add it to `_PYTHON_READS` in `ci/changes.py`.
+
+A private repository pays for Actions minutes, and GitHub bills each job as at least one
+minute. Two levers cut those minutes:
+
+- Each Dependabot PR runs CI. In each `updates` entry of `.github/dependabot.yml` whose
+  PRs should batch a month of updates instead of a week, set `interval: "monthly"` and
+  remove `day: "monday"`, which applies to weekly schedules.
+- CI doesn't run on a pushed branch other than `main` until it has a PR, and each push to
+  a PR cancels the run before it, which still bills the minutes it used. A review needs no
+  PR, so finish review rounds on the pushed branch before opening the PR.
