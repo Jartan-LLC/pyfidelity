@@ -6,6 +6,7 @@ These tests run offline - mocked browser and trading module, no credentials.
 
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -17,7 +18,7 @@ from pyfidelity.core.trading import AsyncTradingModule
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 
 
-def market_buy(**fields):
+def market_buy(**fields: Any) -> Order:
     return Order(
         account_number="X12345678",
         symbol="AAPL",
@@ -33,9 +34,9 @@ def client_with_mock_trading():
     module receives, then marks that Order executed as a real placement would."""
     client = FidelityAsyncClient()
     client.auth = Mock(is_authenticated=True)
-    received = []
+    received: list[Order] = []
 
-    async def place(order):
+    async def place(order: Order) -> Order:
         received.append(order)
         order.executed = True
         return order

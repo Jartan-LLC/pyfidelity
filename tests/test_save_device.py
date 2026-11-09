@@ -20,25 +20,25 @@ from pyfidelity.exceptions import BrowserError
 from tests import skip_if_camoufox_not_fetched
 
 
-def auth_with_checkbox(visible, checked_states):
+def auth_with_checkbox(visible: bool, checked_states: list[bool]) -> tuple[AsyncAuthModule, Mock]:
     browser = Mock(
         is_visible=AsyncMock(return_value=visible),
         is_checked=AsyncMock(side_effect=checked_states),
         click=AsyncMock(),
     )
-    return AsyncAuthModule(browser)
+    return AsyncAuthModule(browser), browser
 
 
 @pytest.mark.unit
 @pytest.mark.auth
 @pytest.mark.asyncio
 async def test_ticks_unchecked_box_once():
-    auth = auth_with_checkbox(visible=True, checked_states=[False, True])
+    auth, browser = auth_with_checkbox(visible=True, checked_states=[False, True])
 
     with patch("pyfidelity.core.auth.logger") as logger:
         await auth._save_device()
 
-    auth.browser.click.assert_awaited_once()
+    browser.click.assert_awaited_once()
     logger.warning.assert_not_called()
 
 
@@ -47,30 +47,30 @@ async def test_ticks_unchecked_box_once():
 @pytest.mark.asyncio
 async def test_leaves_ticked_box_alone():
     """A second call must not click again, which would untick the box."""
-    auth = auth_with_checkbox(visible=True, checked_states=[True])
+    auth, browser = auth_with_checkbox(visible=True, checked_states=[True])
 
     await auth._save_device()
 
-    auth.browser.click.assert_not_awaited()
+    browser.click.assert_not_awaited()
 
 
 @pytest.mark.unit
 @pytest.mark.auth
 @pytest.mark.asyncio
 async def test_does_nothing_without_checkbox():
-    auth = auth_with_checkbox(visible=False, checked_states=[])
+    auth, browser = auth_with_checkbox(visible=False, checked_states=[])
 
     await auth._save_device()
 
-    auth.browser.click.assert_not_awaited()
-    auth.browser.is_checked.assert_not_awaited()
+    browser.click.assert_not_awaited()
+    browser.is_checked.assert_not_awaited()
 
 
 @pytest.mark.unit
 @pytest.mark.auth
 @pytest.mark.asyncio
 async def test_warns_when_tick_does_not_hold():
-    auth = auth_with_checkbox(visible=True, checked_states=[False, False])
+    auth, _ = auth_with_checkbox(visible=True, checked_states=[False, False])
 
     with patch("pyfidelity.core.auth.logger") as logger:
         await auth._save_device()
@@ -105,7 +105,7 @@ customElements.define("pvd-cc-auth-checkbox", class extends HTMLElement {
 @pytest.mark.unit
 @pytest.mark.auth
 @pytest.mark.asyncio
-async def test_ticks_shadow_dom_checkbox_and_keeps_it_ticked(monkeypatch):
+async def test_ticks_shadow_dom_checkbox_and_keeps_it_ticked(monkeypatch: pytest.MonkeyPatch):
     """The selector reaches the checkbox through the shadow root, clicks what
     receives the click (its label), and calling _save_device() twice, as the
     SMS path does, leaves it ticked."""
@@ -118,6 +118,7 @@ async def test_ticks_shadow_dom_checkbox_and_keeps_it_ticked(monkeypatch):
         skip_if_camoufox_not_fetched(e)
         raise
     try:
+        assert browser.page is not None
         await browser.page.set_content(REMEMBER_DEVICE_PAGE)
         auth = AsyncAuthModule(browser)
 

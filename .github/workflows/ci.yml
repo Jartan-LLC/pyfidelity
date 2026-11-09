@@ -52,7 +52,7 @@ jobs:
         run: |
           uv sync --locked --all-groups
           uv pip install -r ci/requirements.txt
-      - run: pyright src
+      - run: pyright
 
       # The audit step below turns any failure into a warning, a missing pip-audit
       # included; this makes a missing one fail the job instead.

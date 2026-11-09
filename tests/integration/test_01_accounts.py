@@ -20,7 +20,7 @@ from pyfidelity import (
 
 def validate_account_data(account: Account) -> list[str]:
     """Validate basic account data structure and return any errors."""
-    errors = []
+    errors: list[str] = []
 
     # Check required fields exist and are not None
     if not account.account_number:
@@ -52,7 +52,7 @@ def validate_account_data(account: Account) -> list[str]:
 
 def validate_position_data(position: Position) -> list[str]:
     """Validate basic position data structure and return any errors."""
-    errors = []
+    errors: list[str] = []
 
     # Check required fields exist and are not None
     if not position.account_number:

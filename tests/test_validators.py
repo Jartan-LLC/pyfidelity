@@ -4,7 +4,9 @@ NaN fails every ordering comparison with decimal.InvalidOperation, so a validato
 must reject it before comparing; Infinity must not pass as a valid number.
 """
 
+from collections.abc import Callable
 from decimal import Decimal
+from typing import Any
 
 import pytest
 
@@ -19,24 +21,33 @@ from pyfidelity.utils.validators import (
 
 pytestmark = pytest.mark.unit
 
-VALIDATORS = [
+
+def validate_range_from_zero(value: Any) -> Decimal:
+    return validate_range(value, min_value=0)
+
+
+VALIDATORS: list[Callable[[Any], Decimal]] = [
     validate_quantity,
     validate_price,
     validate_percentage,
     validate_positive_number,
-    lambda value: validate_range(value, min_value=0),
+    validate_range_from_zero,
 ]
 
 
 @pytest.mark.parametrize("validator", VALIDATORS)
 @pytest.mark.parametrize("nan", ["nan", "NaN", "sNaN", Decimal("NaN"), float("nan")])
-def test_nan_raises_validation_error(validator, nan):
+def test_nan_raises_validation_error(
+    validator: Callable[[Any], Decimal], nan: str | float | Decimal
+) -> None:
     with pytest.raises(ValidationError):
         validator(nan)
 
 
 @pytest.mark.parametrize("validator", VALIDATORS)
 @pytest.mark.parametrize("infinity", ["Infinity", "inf", Decimal("Infinity"), float("inf")])
-def test_infinity_raises_validation_error(validator, infinity):
+def test_infinity_raises_validation_error(
+    validator: Callable[[Any], Decimal], infinity: str | float | Decimal
+) -> None:
     with pytest.raises(ValidationError):
         validator(infinity)

@@ -18,6 +18,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -54,7 +55,9 @@ DEVICE_JS = """() => ({
 })"""
 
 
-async def read_device(fingerprint, timezone_id=None):
+async def read_device(
+    fingerprint: dict[str, Any], timezone_id: str | None = None
+) -> dict[str, Any]:
     """Launch Camoufox as pyfidelity does and return what page scripts see."""
     manager = AsyncBrowserManager(headless=True, timezone_id=timezone_id)
     try:
@@ -63,6 +66,8 @@ async def read_device(fingerprint, timezone_id=None):
         skip_if_camoufox_not_fetched(e)
         raise
     try:
+        assert manager.page is not None
+        assert manager.browser is not None
         await manager.page.goto(PAGE)
         device = await manager.page.evaluate(DEVICE_JS)
         device["engine_version"] = manager.browser.version
@@ -132,7 +137,9 @@ async def test_unknown_time_zone_fails_the_start():
     assert "Not/AZone" in str(excinfo.value.__cause__)
 
 
-async def start_with_mocked_launch(manager, find_browser=None):
+async def start_with_mocked_launch(
+    manager: AsyncBrowserManager, find_browser: Mock | None = None
+) -> AsyncMock:
     """Start `manager` on a mocked, closeable browser; return the mocked launch.
 
     `find_browser` stands in for Camoufox's lookup of its fetched browser, so the
@@ -180,7 +187,9 @@ async def test_client_time_zone_reaches_the_browser_context():
 @pytest.mark.unit
 @pytest.mark.asyncio
 @pytest.mark.parametrize("executable_path", [None, "", "  "])
-async def test_unset_executable_path_launches_the_fetched_browser(monkeypatch, executable_path):
+async def test_unset_executable_path_launches_the_fetched_browser(
+    monkeypatch: pytest.MonkeyPatch, executable_path: str | None
+):
     """Without executable_path Camoufox resolves the browser itself, once
     pyfidelity has checked, without downloading, that one was fetched. A blank
     string counts as unset."""
@@ -192,13 +201,16 @@ async def test_unset_executable_path_launches_the_fetched_browser(monkeypatch, e
         find_browser,
     )
 
+    assert launch.await_args is not None
     assert launch.await_args.kwargs["executable_path"] is None
     find_browser.assert_called_once_with(download_if_missing=False)
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize("executable_path", ["", "  "])
-def test_blank_executable_path_gets_the_fetch_check(monkeypatch, executable_path):
+def test_blank_executable_path_gets_the_fetch_check(
+    monkeypatch: pytest.MonkeyPatch, executable_path: str
+):
     """require_fetched_browser() treats a blank string as unset, as the manager
     does, so it checks the fetched browser instead of skipping the check."""
     monkeypatch.delenv("CAMOUFOX_EXECUTABLE_PATH", raising=False)
@@ -213,7 +225,7 @@ def test_blank_executable_path_gets_the_fetch_check(monkeypatch, executable_path
 @pytest.mark.parametrize(
     "executable_path", ["/opt/app/camoufox-bin", Path("/opt/app/camoufox-bin")]
 )
-async def test_client_executable_path_reaches_the_launch(executable_path):
+async def test_client_executable_path_reaches_the_launch(executable_path: str | Path):
     """open() passes executable_path, a str or a Path, through the client to
     Camoufox's launch, and the cache folder is not consulted for a build the
     caller named."""
@@ -224,13 +236,16 @@ async def test_client_executable_path_reaches_the_launch(executable_path):
     finally:
         await client.close()
 
+    assert launch.await_args is not None
     assert launch.await_args.kwargs["executable_path"] is executable_path
     find_browser.assert_not_called()
 
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_camoufox_executable_path_variable_skips_the_fetch_check(monkeypatch):
+async def test_camoufox_executable_path_variable_skips_the_fetch_check(
+    monkeypatch: pytest.MonkeyPatch,
+):
     """CAMOUFOX_EXECUTABLE_PATH names the build as executable_path would, and
     Camoufox reads it itself, so an empty cache folder is no reason to fail."""
     monkeypatch.setenv("CAMOUFOX_EXECUTABLE_PATH", "/opt/ci/camoufox-bin")
@@ -238,6 +253,7 @@ async def test_camoufox_executable_path_variable_skips_the_fetch_check(monkeypat
 
     launch = await start_with_mocked_launch(AsyncBrowserManager(headless=True), find_browser)
 
+    assert launch.await_args is not None
     assert launch.await_args.kwargs["executable_path"] is None
     find_browser.assert_not_called()
 
@@ -251,7 +267,9 @@ async def test_camoufox_executable_path_variable_skips_the_fetch_check(monkeypat
         UnsupportedVersion("Camoufox executable is outdated."),
     ],
 )
-async def test_missing_browser_fails_the_start_before_launching(monkeypatch, missing):
+async def test_missing_browser_fails_the_start_before_launching(
+    monkeypatch: pytest.MonkeyPatch, missing: Exception
+):
     """Where Camoufox would download a browser, start() raises BrowserError
     instead, before Playwright starts, so the manager can be started again."""
     monkeypatch.delenv("CAMOUFOX_EXECUTABLE_PATH", raising=False)
@@ -284,7 +302,9 @@ async def test_missing_browser_fails_the_start_before_launching(monkeypatch, mis
         (asyncio.CancelledError(), asyncio.CancelledError),
     ],
 )
-async def test_failed_launch_leaves_the_manager_startable(launch_error, raised):
+async def test_failed_launch_leaves_the_manager_startable(
+    launch_error: BaseException, raised: type[BaseException]
+):
     """A launch that fails after Playwright started, as one from an
     executable_path that does not exist does, or that is cancelled, stops
     Playwright again, so start() can be called again without close()."""
@@ -349,7 +369,9 @@ async def test_close_stops_playwright_when_closing_the_browser_fails():
     assert manager.browser is None
 
 
-def run_with_empty_camoufox_cache(cache_home, script, *args, extra_env=None):
+def run_with_empty_camoufox_cache(
+    cache_home: Path, script: str, *args: str, extra_env: dict[str, str] | None = None
+) -> Any:
     """Run `script` in a Python whose Camoufox cache folder is the empty
     `cache_home`, and return the JSON it prints.
 
@@ -416,7 +438,7 @@ print(json.dumps(asyncio.run(main())))
 
 @pytest.mark.unit
 @linux_only
-def test_missing_browser_raises_instead_of_downloading(tmp_path):
+def test_missing_browser_raises_instead_of_downloading(tmp_path: Path):
     """With nothing in Camoufox's cache folder, start() raises BrowserError and
     nothing is downloaded.
 
@@ -453,7 +475,7 @@ print(json.dumps(asyncio.run(main())))
 
 
 @pytest.mark.unit
-def test_renamed_camoufox_lookup_fails_only_the_start(tmp_path):
+def test_renamed_camoufox_lookup_fails_only_the_start(tmp_path: Path):
     """If a Camoufox upgrade renames camoufox_path, pyfidelity still imports,
     and a start() that needs the lookup raises BrowserError."""
     outcome = run_with_empty_camoufox_cache(tmp_path, START_WITH_RENAMED_LOOKUP)
@@ -482,7 +504,7 @@ print(json.dumps(asyncio.run(main())))
 @pytest.mark.unit
 @linux_only
 @pytest.mark.parametrize("named_by", ["executable_path", "CAMOUFOX_EXECUTABLE_PATH"])
-def test_launches_a_build_outside_camoufoxs_cache_folder(tmp_path, named_by):
+def test_launches_a_build_outside_camoufoxs_cache_folder(tmp_path: Path, named_by: str):
     """executable_path, or CAMOUFOX_EXECUTABLE_PATH, launches a build that
     Camoufox's cache folder does not hold: here the locally fetched one, run
     with an empty cache folder.
@@ -535,6 +557,7 @@ async def test_launch_keeps_the_cursor_direct():
     top navigation, whose submenu then covers the trade ticket's controls."""
     launch = await start_with_mocked_launch(AsyncBrowserManager(headless=True))
 
+    assert launch.await_args is not None
     assert launch.await_args.kwargs["humanize"] is False
 
 

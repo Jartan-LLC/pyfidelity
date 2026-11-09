@@ -30,7 +30,7 @@ def test_for_testing_leaves_other_configs_alone():
     ) == module_browser
 
 
-def test_from_env_leaves_other_configs_alone(monkeypatch):
+def test_from_env_leaves_other_configs_alone(monkeypatch: pytest.MonkeyPatch) -> None:
     module_timeout = config_module.config.browser.timeout
     monkeypatch.setenv("FIDELITY_TIMEOUT", "12345")
     monkeypatch.setenv("FIDELITY_HEADLESS", "false")

@@ -24,7 +24,7 @@ from tests.integration.credentials import get_credentials
 @pytest.mark.integration
 @pytest.mark.auth
 @pytest.mark.asyncio
-async def test_establish_async_authentication_session(request):  # noqa: PLR0912 -- a branch per 2FA prompt
+async def test_establish_async_authentication_session(request: pytest.FixtureRequest):  # noqa: PLR0912 -- a branch per 2FA prompt
     """
     Establish authenticated async session using shared session management.
 
@@ -39,8 +39,7 @@ async def test_establish_async_authentication_session(request):  # noqa: PLR0912
         pytest.skip("Skipping session establishment in session-restore mode")
 
     # Get headless mode from pytest command line
-    headless_str = request.config.getoption("--headless")
-    headless = headless_str.lower() == "true"
+    headless = request.config.getoption("--headless") == "true"
 
     # === AUTHENTICATION ===
 

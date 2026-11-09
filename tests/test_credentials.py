@@ -8,7 +8,7 @@ pytestmark = pytest.mark.unit
 
 
 @pytest.mark.parametrize("totp_secret", ["JBSWY3DPEHPK3PXP", None])
-def test_repr_shows_neither_the_password_nor_the_totp_secret(totp_secret):
+def test_repr_shows_neither_the_password_nor_the_totp_secret(totp_secret: str | None) -> None:
     credentials = FidelityCredentials("someone", "hunter2-secret", totp_secret)
 
     shown = repr(credentials)
