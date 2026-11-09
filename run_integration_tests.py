@@ -99,9 +99,11 @@ def build_pytest_args(args):
     # Add headless mode setting
     cmd.append(f"--headless={'true' if args.headless else 'false'}")
     
-    # Add verbose flags if requested
+    # Frame arguments and locals would put the password into the output and the JUnit
+    # XML. --tb=native prints the full stack without them; pytest's default, auto,
+    # prints arguments, so --tb is always set.
     if args.verbose:
-        cmd.extend(["--tb=long", "--showlocals"])
+        cmd.append("--tb=native")
     else:
         cmd.append("--tb=short")
     

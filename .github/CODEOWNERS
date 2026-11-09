@@ -3,11 +3,9 @@
 * @JartanFTW
 
 # Core library code
-/pyfidelity/ @JartanFTW
+/src/pyfidelity/ @JartanFTW
 
 # Configuration and setup
-/setup.py @JartanFTW
-/requirements*.txt @JartanFTW
 /pyproject.toml @JartanFTW
 
 # CI/CD and GitHub workflows
@@ -19,6 +17,3 @@
 
 # Tests
 /tests/ @JartanFTW
-
-# Examples
-/examples/ @JartanFTW

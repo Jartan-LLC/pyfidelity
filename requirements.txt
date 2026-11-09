@@ -1,4 +1,0 @@
-# Core dependencies for pyfidelity
-playwright>=1.40.0
-# Camoufox caps playwright to the versions its browser build supports.
-camoufox>=0.5.9

@@ -329,7 +329,7 @@ When adding a new exception type:
    ```
 
 4. **Update documentation**:
-   - Add to `pyfidelity/__init__.py` exports
+   - Add to `src/pyfidelity/__init__.py` exports
    - Update `docs/exceptions.md` user guide
    - Add to exception reference table
 

@@ -33,7 +33,7 @@ from pyfidelity.core.browser import (
     require_fetched_browser,
 )
 from pyfidelity.exceptions import BrowserError
-from tests import CAMOUFOX_NOT_FETCHED, skip_if_camoufox_not_fetched
+from tests import camoufox_not_fetched, skip_if_camoufox_not_fetched
 
 PAGE = "data:text/html,<title>device</title>"
 
@@ -368,9 +368,12 @@ def run_with_empty_camoufox_cache(cache_home, script, *args, extra_env=None):
     env = dict(os.environ, XDG_CACHE_HOME=str(cache_home))
     env.pop("CAMOUFOX_EXECUTABLE_PATH", None)
     env.update(extra_env or {})
-    # This checkout's pyfidelity, not whichever one pip installed.
+    # This checkout's pyfidelity under src/, not whichever one is installed.
     env["PYTHONPATH"] = os.pathsep.join(
-        filter(None, [str(Path(__file__).resolve().parents[1]), env.get("PYTHONPATH")])
+        filter(
+            None,
+            [str(Path(__file__).resolve().parents[1] / "src"), env.get("PYTHONPATH")],
+        )
     )
     result = subprocess.run(
         [sys.executable, "-c", guard + script, *args],
@@ -488,7 +491,7 @@ def test_launches_a_build_outside_camoufoxs_cache_folder(tmp_path, named_by):
     try:
         executable = launch_path(camoufox_path(download_if_missing=False))
     except (CamoufoxNotInstalled, UnsupportedVersion):
-        pytest.skip(CAMOUFOX_NOT_FETCHED)
+        camoufox_not_fetched()
 
     if named_by == "executable_path":
         outcome = run_with_empty_camoufox_cache(

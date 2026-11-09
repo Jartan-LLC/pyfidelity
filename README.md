@@ -110,5 +110,5 @@ if __name__ == "__main__":
 
 ## Documentation
 
-- [Full API Documentation](https://github.com/the-Jamz/pyfidelity/wiki)
+- [Full API Documentation](https://github.com/Jartan-LLC/pyfidelity/wiki)
 - [Architecture Overview](docs/pyfidelity_hierarchy_flow.md)

@@ -29,7 +29,7 @@ The PyFidelity library is structured as an async-first client library for intera
 ## Detailed Component Analysis
 
 ### FidelityAsyncClient (Entry Point)
-**File**: `pyfidelity/async_client.py`
+**File**: `src/pyfidelity/async_client.py`
 
 **Primary Responsibilities**:
 - Main client interface for all library operations
@@ -63,7 +63,7 @@ The PyFidelity library is structured as an async-first client library for intera
 ### Core Modules
 
 #### AsyncAuthModule
-**File**: `pyfidelity/core/auth.py`
+**File**: `src/pyfidelity/core/auth.py`
 
 **Primary Responsibilities**:
 - Handle login flow automation with username/password
@@ -89,7 +89,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - `exceptions` - For authentication-specific errors
 
 #### AsyncBrowserManager
-**File**: `pyfidelity/core/browser.py`
+**File**: `src/pyfidelity/core/browser.py`
 
 **Primary Responsibilities**:
 - Playwright browser lifecycle management (Camoufox, with the session's fingerprint)
@@ -114,7 +114,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - `exceptions` - For browser-specific errors
 
 #### AsyncAccountModule
-**File**: `pyfidelity/core/accounts.py`
+**File**: `src/pyfidelity/core/accounts.py`
 
 **Primary Responsibilities**:
 - Account data extraction from transfer page dropdowns
@@ -143,7 +143,7 @@ The PyFidelity library is structured as an async-first client library for intera
 ### Model Layer
 
 #### Account Model
-**File**: `pyfidelity/models/account.py`
+**File**: `src/pyfidelity/models/account.py`
 
 **Primary Responsibilities**:
 - Account data structure definition with required fields
@@ -157,7 +157,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - `balance_errors` - field name -> `AccountError` for each balance that could not be read; filled only with `allow_unreadable_balances=True`
 
 #### Position Model
-**File**: `pyfidelity/models/position.py`
+**File**: `src/pyfidelity/models/position.py`
 
 **Primary Responsibilities**:
 - Position data structure definition
@@ -170,7 +170,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - Fields for prices, gains/losses, percentages, cost basis
 
 #### SessionData Model
-**File**: `pyfidelity/models/session.py`
+**File**: `src/pyfidelity/models/session.py`
 
 **Primary Responsibilities**:
 - Session state container for persistence
@@ -184,7 +184,7 @@ The PyFidelity library is structured as an async-first client library for intera
 ### Utility Layer
 
 #### Retry Utilities
-**File**: `pyfidelity/utils/retry.py`
+**File**: `src/pyfidelity/utils/retry.py`
 
 **Primary Responsibilities**:
 - Configurable retry logic with exponential backoff
@@ -197,7 +197,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - `RetryableError` - Base class for retryable exceptions
 
 #### Logging Utilities
-**File**: `pyfidelity/utils/logging.py`
+**File**: `src/pyfidelity/utils/logging.py`
 
 **Primary Responsibilities**:
 - Logger creation following Python standards
@@ -205,7 +205,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - No configuration (left to applications)
 
 #### Validators
-**File**: `pyfidelity/utils/validators.py`
+**File**: `src/pyfidelity/utils/validators.py`
 
 **Primary Responsibilities**:
 - Input validation for symbols, account numbers, quantities
@@ -215,7 +215,7 @@ The PyFidelity library is structured as an async-first client library for intera
 ### Configuration Layer
 
 #### FidelityConfig
-**File**: `pyfidelity/config.py`
+**File**: `src/pyfidelity/config.py`
 
 **Primary Responsibilities**:
 - Centralized URL and selector management
