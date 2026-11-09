@@ -1,12 +1,10 @@
-"""
-Configuration management for Fidelity API.
+"""Configuration management for Fidelity API.
 
 Centralizes URLs, selectors, timeouts, and other configuration settings.
 """
 
 import os
 from dataclasses import dataclass
-from typing import Any, Dict
 
 
 @dataclass
@@ -53,8 +51,7 @@ class FidelityConfig:
         # receives clicks, so target the label (is_checked() reads its input).
         # The second label is the older UI's.
         "save_device_checkbox": (
-            'label[for="dom-trust-device-checkbox"], '
-            'label:has-text("Don\'t ask me again")'
+            'label[for="dom-trust-device-checkbox"], label:has-text("Don\'t ask me again")'
         ),
         # Authentication error messages
         "invalid_credentials": 'p:has-text("You\'ve entered an incorrect username or password")',
@@ -151,9 +148,7 @@ class FidelityConfig:
         config = cls()
 
         # Browser config from env
-        config.browser.headless = (
-            os.getenv("FIDELITY_HEADLESS", "true").lower() == "true"
-        )
+        config.browser.headless = os.getenv("FIDELITY_HEADLESS", "true").lower() == "true"
         config.browser.timeout = int(os.getenv("FIDELITY_TIMEOUT", "30000"))
 
         return config

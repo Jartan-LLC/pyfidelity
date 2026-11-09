@@ -110,9 +110,7 @@ async def test_pages_report_the_given_time_zone():
     Kathmandu's UTC+5:45 is an unlikely zone for the machine running the tests,
     so a launch that ignored the setting would report another.
     """
-    device = await read_device(
-        generate_fingerprint(os=host_os()), timezone_id="Asia/Kathmandu"
-    )
+    device = await read_device(generate_fingerprint(os=host_os()), timezone_id="Asia/Kathmandu")
 
     assert device["timeZone"] == "Asia/Kathmandu"
     assert device["januaryOffset"] == -345
@@ -146,9 +144,11 @@ async def start_with_mocked_launch(manager, find_browser=None):
     launch = AsyncMock(return_value=Mock(new_context=new_context, close=AsyncMock()))
     playwright = Mock(start=AsyncMock())
 
-    with patch("pyfidelity.core.browser.AsyncNewBrowser", launch), patch(
-        "pyfidelity.core.browser.async_playwright", return_value=playwright
-    ), patch("camoufox.pkgman.camoufox_path", find_browser or Mock()):
+    with (
+        patch("pyfidelity.core.browser.AsyncNewBrowser", launch),
+        patch("pyfidelity.core.browser.async_playwright", return_value=playwright),
+        patch("camoufox.pkgman.camoufox_path", find_browser or Mock()),
+    ):
         await manager.start(fingerprint={"saved": True})
     return launch
 
@@ -180,9 +180,7 @@ async def test_client_time_zone_reaches_the_browser_context():
 @pytest.mark.unit
 @pytest.mark.asyncio
 @pytest.mark.parametrize("executable_path", [None, "", "  "])
-async def test_unset_executable_path_launches_the_fetched_browser(
-    monkeypatch, executable_path
-):
+async def test_unset_executable_path_launches_the_fetched_browser(monkeypatch, executable_path):
     """Without executable_path Camoufox resolves the browser itself, once
     pyfidelity has checked, without downloading, that one was fetched. A blank
     string counts as unset."""
@@ -206,9 +204,8 @@ def test_blank_executable_path_gets_the_fetch_check(monkeypatch, executable_path
     monkeypatch.delenv("CAMOUFOX_EXECUTABLE_PATH", raising=False)
     missing = Mock(side_effect=CamoufoxNotInstalled("nothing fetched"))
 
-    with patch("camoufox.pkgman.camoufox_path", missing):
-        with pytest.raises(BrowserError):
-            require_fetched_browser(executable_path)
+    with patch("camoufox.pkgman.camoufox_path", missing), pytest.raises(BrowserError):
+        require_fetched_browser(executable_path)
 
 
 @pytest.mark.unit
@@ -239,9 +236,7 @@ async def test_camoufox_executable_path_variable_skips_the_fetch_check(monkeypat
     monkeypatch.setenv("CAMOUFOX_EXECUTABLE_PATH", "/opt/ci/camoufox-bin")
     find_browser = Mock(side_effect=CamoufoxNotInstalled("nothing fetched"))
 
-    launch = await start_with_mocked_launch(
-        AsyncBrowserManager(headless=True), find_browser
-    )
+    launch = await start_with_mocked_launch(AsyncBrowserManager(headless=True), find_browser)
 
     assert launch.await_args.kwargs["executable_path"] is None
     find_browser.assert_not_called()
@@ -263,9 +258,11 @@ async def test_missing_browser_fails_the_start_before_launching(monkeypatch, mis
     manager = AsyncBrowserManager(headless=True)
     launch = AsyncMock()
 
-    with patch("pyfidelity.core.browser.AsyncNewBrowser", launch), patch(
-        "pyfidelity.core.browser.async_playwright"
-    ) as playwright, patch("camoufox.pkgman.camoufox_path", Mock(side_effect=missing)):
+    with (
+        patch("pyfidelity.core.browser.AsyncNewBrowser", launch),
+        patch("pyfidelity.core.browser.async_playwright") as playwright,
+        patch("camoufox.pkgman.camoufox_path", Mock(side_effect=missing)),
+    ):
         with pytest.raises(BrowserError) as excinfo:
             await manager.start()
 
@@ -281,7 +278,7 @@ async def test_missing_browser_fails_the_start_before_launching(monkeypatch, mis
 @pytest.mark.unit
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "launch_error, raised",
+    ("launch_error", "raised"),
     [
         (RuntimeError("executable doesn't exist"), BrowserError),
         (asyncio.CancelledError(), asyncio.CancelledError),
@@ -295,12 +292,15 @@ async def test_failed_launch_leaves_the_manager_startable(launch_error, raised):
     playwright = Mock(stop=AsyncMock())
     failed_launch = AsyncMock(side_effect=launch_error)
 
-    with patch("pyfidelity.core.browser.AsyncNewBrowser", failed_launch), patch(
-        "pyfidelity.core.browser.async_playwright",
-        return_value=Mock(start=AsyncMock(return_value=playwright)),
+    with (
+        patch("pyfidelity.core.browser.AsyncNewBrowser", failed_launch),
+        patch(
+            "pyfidelity.core.browser.async_playwright",
+            return_value=Mock(start=AsyncMock(return_value=playwright)),
+        ),
+        pytest.raises(raised),
     ):
-        with pytest.raises(raised):
-            await manager.start()
+        await manager.start()
 
     playwright.stop.assert_awaited_once()
     await start_with_mocked_launch(manager)
@@ -316,14 +316,15 @@ async def test_failed_cleanup_still_leaves_the_manager_startable():
     launch_error = RuntimeError("executable doesn't exist")
     playwright = Mock(stop=AsyncMock(side_effect=RuntimeError("driver gone")))
 
-    with patch(
-        "pyfidelity.core.browser.AsyncNewBrowser", AsyncMock(side_effect=launch_error)
-    ), patch(
-        "pyfidelity.core.browser.async_playwright",
-        return_value=Mock(start=AsyncMock(return_value=playwright)),
+    with (
+        patch("pyfidelity.core.browser.AsyncNewBrowser", AsyncMock(side_effect=launch_error)),
+        patch(
+            "pyfidelity.core.browser.async_playwright",
+            return_value=Mock(start=AsyncMock(return_value=playwright)),
+        ),
+        pytest.raises(BrowserError) as excinfo,
     ):
-        with pytest.raises(BrowserError) as excinfo:
-            await manager.start()
+        await manager.start()
 
     assert excinfo.value.__cause__ is launch_error
     await start_with_mocked_launch(manager)
@@ -494,9 +495,7 @@ def test_launches_a_build_outside_camoufoxs_cache_folder(tmp_path, named_by):
         camoufox_not_fetched()
 
     if named_by == "executable_path":
-        outcome = run_with_empty_camoufox_cache(
-            tmp_path, START_FROM_EXECUTABLE, executable
-        )
+        outcome = run_with_empty_camoufox_cache(tmp_path, START_FROM_EXECUTABLE, executable)
     else:
         outcome = run_with_empty_camoufox_cache(
             tmp_path,
@@ -523,7 +522,8 @@ async def test_type_text_types_each_key_after_clearing_the_field():
     page.fill.assert_awaited_once_with("#field", "", timeout=timeout)
     assert [c.args[0] for c in page.keyboard.type.await_args_list] == ["a", "b", "c"]
     delays = [c.args[0] for c in sleep.await_args_list]
-    assert len(delays) == 3 and all(0.06 <= d <= 0.22 for d in delays)
+    assert len(delays) == 3
+    assert all(0.06 <= d <= 0.22 for d in delays)
 
 
 @pytest.mark.unit

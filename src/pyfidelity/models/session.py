@@ -1,18 +1,16 @@
-"""
-Session data models for Fidelity API.
+"""Session data models for Fidelity API.
 
 Provides data structures for session management and restoration.
 """
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any
 
 
 @dataclass
 class SessionData:
-    """
-    Container for session metadata and browser state.
+    """Container for session metadata and browser state.
 
     Used for session persistence and restoration across client instances.
     """
@@ -20,7 +18,7 @@ class SessionData:
     username: str
     created_at: datetime
     last_validated_at: datetime
-    browser_state: Dict[str, Any]  # Playwright storage state
+    browser_state: dict[str, Any]  # Playwright storage state
     is_authenticated: bool
-    expires_at: Optional[datetime]  # Session expiration time (UTC)
-    metadata: Dict[str, Any]  # For any additional metadata
+    expires_at: datetime | None  # Session expiration time (UTC)
+    metadata: dict[str, Any]  # For any additional metadata

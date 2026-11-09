@@ -103,8 +103,8 @@ async def test_a_zero_balance_is_reported():
 
     (account,) = await module.get_simple_accounts()
 
-    assert account.total_value == Decimal("0")
-    assert account.available_cash == Decimal("0")
+    assert account.total_value == Decimal(0)
+    assert account.available_cash == Decimal(0)
 
 
 @pytest.mark.unit
@@ -112,9 +112,7 @@ async def test_a_zero_balance_is_reported():
 @pytest.mark.asyncio
 async def test_a_balance_that_fills_in_late_is_read():
     """A cell that is empty, then shows "--", then an amount, gives the amount."""
-    module = transfer_page(
-        ("Z12345678", {TOTAL: ["", "--", "$1,234.56"], CASH: ["$500.00"]})
-    )
+    module = transfer_page(("Z12345678", {TOTAL: ["", "--", "$1,234.56"], CASH: ["$500.00"]}))
 
     (account,) = await module.get_simple_accounts()
 
@@ -135,9 +133,7 @@ async def test_a_balance_fidelity_does_not_show_is_none(text, caplog):
 
     assert account.total_value is None
     assert account.available_cash == Decimal("500.00")
-    assert module.browser.get_text.await_count == (
-        accounts_module.BALANCE_READ_ATTEMPTS + 1
-    )
+    assert module.browser.get_text.await_count == (accounts_module.BALANCE_READ_ATTEMPTS + 1)
     (record,) = [r for r in caplog.records if r.name == accounts_module.__name__]
     assert record.levelno == logging.WARNING
     assert "total_value" in record.getMessage()
@@ -149,9 +145,7 @@ async def test_a_balance_fidelity_does_not_show_is_none(text, caplog):
 @pytest.mark.asyncio
 async def test_cash_that_fills_in_late_is_read():
     """A cash cell that is empty at first gives the amount it then shows."""
-    module = transfer_page(
-        ("Z12345678", {TOTAL: ["$1,234.56"], CASH: ["", "", "$500.00"]})
-    )
+    module = transfer_page(("Z12345678", {TOTAL: ["$1,234.56"], CASH: ["", "", "$500.00"]}))
 
     (account,) = await module.get_simple_accounts()
 
@@ -335,9 +329,10 @@ async def test_allowed_unreadable_balances_are_both_recorded():
 
     assert account.total_value is None
     assert account.available_cash is None
-    assert {
-        name: error.context["text"] for name, error in account.balance_errors.items()
-    } == {"total_value": "", "available_cash": "$NaN"}
+    assert {name: error.context["text"] for name, error in account.balance_errors.items()} == {
+        "total_value": "",
+        "available_cash": "$NaN",
+    }
 
 
 @pytest.mark.unit
@@ -365,9 +360,7 @@ async def test_get_accounts_with_unreadable_balances_allowed_keeps_positions():
         ("Z22222222", {TOTAL: ["$NaN"], CASH: ["$20.00"]}),
     )
     first, second = [Mock()], [Mock()]
-    module.get_positions = AsyncMock(
-        return_value={"Z11111111": first, "Z22222222": second}
-    )
+    module.get_positions = AsyncMock(return_value={"Z11111111": first, "Z22222222": second})
 
     accounts = await module.get_accounts(allow_unreadable_balances=True)
 
@@ -449,9 +442,7 @@ async def test_client_get_account_numbers_requires_authentication():
 @pytest.mark.accounts
 def test_an_account_built_without_balance_errors_has_none():
     """An Account built from the five required fields has no balance errors."""
-    account = Account(
-        "Z12345678", "Individual", AccountType.INDIVIDUAL, Decimal("1"), None
-    )
+    account = Account("Z12345678", "Individual", AccountType.INDIVIDUAL, Decimal(1), None)
 
     assert account.balance_errors == {}
 
@@ -459,13 +450,13 @@ def test_an_account_built_without_balance_errors_has_none():
 @pytest.mark.unit
 @pytest.mark.accounts
 @pytest.mark.parametrize(
-    "text,value",
+    ("text", "value"),
     [
         ("$1,234.56", Decimal("1234.56")),
         ("($500.00)", Decimal("-500.00")),
-        ("", Decimal("0")),
-        ("--", Decimal("0")),
-        ("n/a", Decimal("0")),
+        ("", Decimal(0)),
+        ("--", Decimal(0)),
+        ("n/a", Decimal(0)),
     ],
 )
 def test_positions_helper_still_reads_unreadable_text_as_zero(text, value):

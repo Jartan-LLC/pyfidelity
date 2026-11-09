@@ -4,7 +4,7 @@ Handles secure loading of Fidelity credentials from environment variables
 """
 
 import os
-from typing import NamedTuple, Optional
+from typing import NamedTuple
 
 
 class FidelityCredentials(NamedTuple):
@@ -12,19 +12,18 @@ class FidelityCredentials(NamedTuple):
 
     username: str
     password: str
-    totp_secret: Optional[str] = None
+    totp_secret: str | None = None
 
     def __repr__(self):
         """Show the username only: a traceback or log that prints this object must
         not print the password or the TOTP secret."""
         totp = "None" if self.totp_secret is None else "'***'"
         return (
-            f"FidelityCredentials(username={self.username!r}, password='***', "
-            f"totp_secret={totp})"
+            f"FidelityCredentials(username={self.username!r}, password='***', totp_secret={totp})"
         )
 
 
-def get_credentials() -> Optional[FidelityCredentials]:
+def get_credentials() -> FidelityCredentials | None:
     """
     Get Fidelity credentials from environment variables
 
@@ -40,9 +39,7 @@ def get_credentials() -> Optional[FidelityCredentials]:
     totp_secret = os.getenv("FIDELITY_TOTP_SECRET")
 
     if username and password:
-        return FidelityCredentials(
-            username=username, password=password, totp_secret=totp_secret
-        )
+        return FidelityCredentials(username=username, password=password, totp_secret=totp_secret)
 
     return None
 
@@ -50,9 +47,7 @@ def get_credentials() -> Optional[FidelityCredentials]:
 def has_credentials() -> bool:
     """Check if credentials are available."""
     creds = get_credentials()
-    return (
-        creds is not None and creds.username is not None and creds.password is not None
-    )
+    return creds is not None and creds.username is not None and creds.password is not None
 
 
 def has_totp_secret() -> bool:

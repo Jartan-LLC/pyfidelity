@@ -1,8 +1,8 @@
 """Pytest configuration and fixtures for integration tests."""
 
+from collections.abc import AsyncGenerator
 from decimal import Decimal
 from pathlib import Path
-from typing import AsyncGenerator
 
 import pytest
 import pytest_asyncio
@@ -17,9 +17,7 @@ SESSION_PATH = Path(__file__).parent / ".session" / "fidelity_session.json"
 
 def pytest_configure(config):
     """Configure pytest markers."""
-    config.addinivalue_line(
-        "markers", "integration: Integration tests requiring real credentials"
-    )
+    config.addinivalue_line("markers", "integration: Integration tests requiring real credentials")
     config.addinivalue_line("markers", "auth: Authentication-related integration tests")
     config.addinivalue_line("markers", "accounts: Account operations integration tests")
     config.addinivalue_line("markers", "trading: Trading operations integration tests")
@@ -28,9 +26,7 @@ def pytest_configure(config):
 async def clear_session() -> None:
     """Clear the shared session file."""
 
-    async with FidelityAsyncClient(
-        headless=True, session_file_path=SESSION_PATH
-    ) as client:
+    async with FidelityAsyncClient(headless=True, session_file_path=SESSION_PATH) as client:
         await client.clear_session()
 
     assert not SESSION_PATH.exists(), "Failed to clear shared session file"
@@ -51,21 +47,18 @@ async def _create_authenticated_client(headless: bool = True) -> FidelityAsyncCl
         SessionValidationError: If restored session is invalid
     """
 
-    client = await FidelityAsyncClient.open(
-        headless=headless, session_file_path=SESSION_PATH
-    )
+    client = await FidelityAsyncClient.open(headless=headless, session_file_path=SESSION_PATH)
 
     if await client.load_session():
         return client
-    else:
-        await client.close()
-        raise AuthenticationError("Failed to restore async session from session file")
+    await client.close()
+    raise AuthenticationError("Failed to restore async session from session file")
 
 
 @pytest_asyncio.fixture(
     scope="function"
 )  # Scope must be function to avoid Playwright context issues
-async def client(request) -> AsyncGenerator[FidelityAsyncClient, None]:
+async def client(request) -> AsyncGenerator[FidelityAsyncClient]:
     """
     Function-scoped client fixture that provides an authenticated FidelityAsyncClient.
     Yields:
@@ -165,8 +158,7 @@ async def test_ticker_price(request) -> Decimal:
 
     try:
         client = await _create_authenticated_client(headless=headless)
-        price = await client.get_current_price(ticker.upper())
-        return price
+        return await client.get_current_price(ticker.upper())
     finally:
         if "client" in locals():
             await client.close()
@@ -181,9 +173,7 @@ def penny_stock_ticker(request):
     """
     ticker = request.config.getoption("--penny-stock-ticker")
     if not ticker:
-        pytest.skip(
-            "No penny stock test ticker provided. Use --penny-stock-ticker option."
-        )
+        pytest.skip("No penny stock test ticker provided. Use --penny-stock-ticker option.")
     return ticker.upper() if ticker else None
 
 
@@ -203,17 +193,14 @@ async def penny_stock_price(request):
 
     ticker = request.config.getoption("--penny-stock-ticker")
     if not ticker:
-        pytest.skip(
-            "No penny stock test ticker provided. Use --penny-stock-ticker option."
-        )
+        pytest.skip("No penny stock test ticker provided. Use --penny-stock-ticker option.")
 
     headless_str = request.config.getoption("--headless")
     headless = headless_str.lower() == "true"
 
     try:
         client = await _create_authenticated_client(headless=headless)
-        price = await client.get_current_price(ticker.upper())
-        return price
+        return await client.get_current_price(ticker.upper())
     finally:
         if "client" in locals():
             await client.close()

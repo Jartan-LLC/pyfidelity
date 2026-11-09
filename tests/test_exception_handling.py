@@ -6,7 +6,7 @@ and traceback chains are maintained.
 """
 
 from decimal import Decimal
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from playwright.async_api import Error as PlaywrightError
@@ -228,7 +228,7 @@ class TestOrderSanitization:
         order = Order(
             account_number="123",
             symbol="AAPL",
-            quantity=Decimal("1"),
+            quantity=Decimal(1),
             action=OrderAction.SELL,
             order_type=OrderType.MARKET,
         )
@@ -271,9 +271,7 @@ class TestExceptionWrapping:
 
         # Mock the page to raise Playwright Error
         with patch.object(browser, "page") as mock_page:
-            mock_page.click = AsyncMock(
-                side_effect=PlaywrightError("Element not found")
-            )
+            mock_page.click = AsyncMock(side_effect=PlaywrightError("Element not found"))
             mock_page.url = "https://example.com"
 
             with pytest.raises(BrowserError) as exc_info:
@@ -307,9 +305,7 @@ class TestExceptionWrapping:
         browser = AsyncBrowserManager()
 
         # Create a BrowserError
-        browser_error = BrowserError(
-            "Already wrapped", operation="test", context={"test": True}
-        )
+        browser_error = BrowserError("Already wrapped", operation="test", context={"test": True})
 
         # Mock the page to raise our BrowserError
         with patch.object(browser, "page") as mock_page:

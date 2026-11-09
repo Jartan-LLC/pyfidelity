@@ -1,5 +1,4 @@
-"""
-Fidelity API v2 - Modern async library for Fidelity trading automation.
+"""Fidelity API v2 - Modern async library for Fidelity trading automation.
 
 This library provides an asynchronous interface for:
 - Authentication with 2FA support
@@ -7,8 +6,8 @@ This library provides an asynchronous interface for:
 - Trading operations (buy/sell orders)
 """
 
-from .async_client import FidelityAsyncClient
-from .exceptions import (
+from pyfidelity.async_client import FidelityAsyncClient
+from pyfidelity.exceptions import (
     AccountError,
     AppNotificationRequired,
     AuthenticationError,
@@ -22,12 +21,12 @@ from .exceptions import (
     TwoFactorRequired,
     ValidationError,
 )
-from .models.account import Account, AccountType
-from .models.order import Order, OrderAction, OrderType
-from .models.position import Position, PositionType
-from .models.session import SessionData
-from .utils.logging import get_logger
-from .utils.validators import (
+from pyfidelity.models.account import Account, AccountType
+from pyfidelity.models.order import Order, OrderAction, OrderType
+from pyfidelity.models.position import Position, PositionType
+from pyfidelity.models.session import SessionData
+from pyfidelity.utils.logging import get_logger
+from pyfidelity.utils.validators import (
     validate_account_number,
     validate_date_string,
     validate_email,

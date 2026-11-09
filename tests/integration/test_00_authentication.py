@@ -15,9 +15,8 @@ from pyfidelity import (
     SMSCodeRequired,
     TOTPCodeRequired,
 )
-
-from .conftest import SESSION_PATH, client
-from .credentials import get_credentials
+from tests.integration.conftest import SESSION_PATH
+from tests.integration.credentials import get_credentials
 
 
 @pytest.mark.integration
@@ -45,16 +44,12 @@ async def test_establish_async_authentication_session(request):
 
     # Try session restoration first
     try:
-        async with FidelityAsyncClient(
-            headless=headless, session_file_path=SESSION_PATH
-        ) as client:
+        async with FidelityAsyncClient(headless=headless, session_file_path=SESSION_PATH) as client:
             if await client.load_session():
                 return
     except AuthenticationError as e:
         # Session validation or state errors are now part of AuthenticationError
-        if e.context.get("session_validation_error") or e.context.get(
-            "session_state_error"
-        ):
+        if e.context.get("session_validation_error") or e.context.get("session_state_error"):
             pass  # Expected - proceed to login
         else:
             raise  # Unexpected auth error
@@ -65,9 +60,7 @@ async def test_establish_async_authentication_session(request):
         pytest.exit("No Fidelity credentials available and session restore failed")
 
     # Then proceed to normal login procedure
-    async with FidelityAsyncClient(
-        headless=headless, session_file_path=SESSION_PATH
-    ) as client:
+    async with FidelityAsyncClient(headless=headless, session_file_path=SESSION_PATH) as client:
         try:
             success = await client.login(
                 credentials.username, credentials.password, save_session=True
@@ -80,16 +73,12 @@ async def test_establish_async_authentication_session(request):
                     raise AuthenticationError("Async login with Notif 2FA failed")
             except SMSCodeRequired:
                 code = input("Enter SMS code: ").strip()
-                success = await client.submit_2fa(
-                    code, save_device=True, save_session=True
-                )
+                success = await client.submit_2fa(code, save_device=True, save_session=True)
                 if not success:
                     raise AuthenticationError("Async login with Notif & SMS 2FA failed")
         except SMSCodeRequired:
             sms_code = input("Enter SMS code: ").strip()
-            success = await client.submit_2fa(
-                sms_code, save_device=True, save_session=True
-            )
+            success = await client.submit_2fa(sms_code, save_device=True, save_session=True)
             if not success:
                 raise AuthenticationError("Async login with SMS 2FA failed")
         except TOTPCodeRequired:
@@ -98,9 +87,7 @@ async def test_establish_async_authentication_session(request):
                 raise AuthenticationError("TOTP secret not available for TOTP 2FA")
             totp = pyotp.TOTP(credentials.totp_secret)
             totp_code = totp.now()
-            success = await client.submit_2fa(
-                totp_code, save_device=True, save_session=True
-            )
+            success = await client.submit_2fa(totp_code, save_device=True, save_session=True)
             if not success:
                 raise AuthenticationError("Async login with TOTP 2FA failed")
         except AuthenticationError as e:

@@ -6,7 +6,6 @@ Tests trading functionality using the top-level FidelityAsyncClient methods.
 
 from datetime import datetime
 from decimal import Decimal
-from typing import List
 
 import pytest
 
@@ -20,18 +19,8 @@ from pyfidelity import (
     ValidationError,
 )
 
-from .conftest import (
-    client,
-    dry_mode,
-    penny_stock_price,
-    penny_stock_ticker,
-    test_account_number,
-    test_ticker,
-    test_ticker_price,
-)
 
-
-def validate_order_data(order: Order) -> List[str]:
+def validate_order_data(order: Order) -> list[str]:
     """Validate basic order data structure and return any errors."""
     errors = []
 
@@ -95,7 +84,7 @@ async def test_place_order_market_buy(
     order = await client.place_order(
         account_number=test_account_number,
         symbol=test_ticker,
-        quantity=Decimal("1"),
+        quantity=Decimal(1),
         action=OrderAction.BUY,
         order_type=OrderType.MARKET,
         dry=dry_mode,
@@ -108,7 +97,7 @@ async def test_place_order_market_buy(
     # Check order details
     assert order.account_number == test_account_number
     assert order.symbol == test_ticker
-    assert order.quantity == Decimal("1")
+    assert order.quantity == Decimal(1)
     assert order.action == OrderAction.BUY
     assert order.order_type == OrderType.MARKET
     assert order.dry == dry_mode
@@ -131,7 +120,7 @@ async def test_place_order_market_sell(
         order = await client.place_order(
             account_number=test_account_number,
             symbol=test_ticker,
-            quantity=Decimal("1"),
+            quantity=Decimal(1),
             action=OrderAction.SELL,
             order_type=OrderType.MARKET,
             dry=dry_mode,
@@ -144,11 +133,10 @@ async def test_place_order_market_sell(
             if dry_mode:
                 return
             raise
-        elif e.context.get("conflicting_order"):
+        if e.context.get("conflicting_order"):
             return
-        else:
-            # Re-raise other trading errors
-            raise
+        # Re-raise other trading errors
+        raise
 
     # Validate order structure
     errors = validate_order_data(order)
@@ -157,7 +145,7 @@ async def test_place_order_market_sell(
     # Check order details
     assert order.account_number == test_account_number
     assert order.symbol == test_ticker
-    assert order.quantity == Decimal("1")
+    assert order.quantity == Decimal(1)
     assert order.action == OrderAction.SELL
     assert order.order_type == OrderType.MARKET
     assert order.dry == dry_mode
@@ -183,7 +171,7 @@ async def test_place_order_limit_buy(
     order = await client.place_order(
         account_number=test_account_number,
         symbol=test_ticker,
-        quantity=Decimal("1"),
+        quantity=Decimal(1),
         action=OrderAction.BUY,
         order_type=OrderType.LIMIT,
         limit_price=limit_price,
@@ -197,7 +185,7 @@ async def test_place_order_limit_buy(
     # Check order details
     assert order.account_number == test_account_number
     assert order.symbol == test_ticker
-    assert order.quantity == Decimal("1")
+    assert order.quantity == Decimal(1)
     assert order.action == OrderAction.BUY
     assert order.order_type == OrderType.LIMIT
     assert order.dry == dry_mode
@@ -222,7 +210,7 @@ async def test_place_order_limit_sell(
         order = await client.place_order(
             account_number=test_account_number,
             symbol=test_ticker,
-            quantity=Decimal("1"),
+            quantity=Decimal(1),
             action=OrderAction.SELL,
             order_type=OrderType.LIMIT,
             limit_price=limit_price,
@@ -236,11 +224,10 @@ async def test_place_order_limit_sell(
             if dry_mode:
                 return
             raise
-        elif e.context.get("conflicting_order"):
+        if e.context.get("conflicting_order"):
             return
-        else:
-            # Re-raise other trading errors
-            raise
+        # Re-raise other trading errors
+        raise
 
     # Validate order structure
     errors = validate_order_data(order)
@@ -249,7 +236,7 @@ async def test_place_order_limit_sell(
     # Check order details
     assert order.account_number == test_account_number
     assert order.symbol == test_ticker
-    assert order.quantity == Decimal("1")
+    assert order.quantity == Decimal(1)
     assert order.action == OrderAction.SELL
     assert order.order_type == OrderType.LIMIT
     assert order.dry == dry_mode
@@ -267,7 +254,7 @@ async def test_place_order_with_string_parameters(
     order = await client.place_order(
         account_number=test_account_number,
         symbol=test_ticker,
-        quantity=Decimal("1"),
+        quantity=Decimal(1),
         action="buy",  # String instead of enum
         order_type="market",  # String instead of enum
         dry=True,
@@ -291,7 +278,7 @@ async def test_place_order_extended_hours(
     order = await client.place_order(
         account_number=test_account_number,
         symbol=test_ticker,
-        quantity=Decimal("1"),
+        quantity=Decimal(1),
         action=OrderAction.BUY,
         order_type=OrderType.MARKET,
         extended_hours=True,
@@ -319,7 +306,7 @@ async def test_place_order_penny_stock_handling(
     order = await client.place_order(
         account_number=test_account_number,
         symbol=penny_stock_ticker,
-        quantity=Decimal("1"),
+        quantity=Decimal(1),
         action=OrderAction.BUY,
         order_type=OrderType.MARKET,
         push_penny=True,
@@ -333,9 +320,9 @@ async def test_place_order_penny_stock_handling(
 
     # Verify that the penny stock price is indeed under $1.00 (typical penny stock threshold)
     if penny_stock_price is not None:
-        assert penny_stock_price < Decimal(
-            "1.00"
-        ), f"Expected penny stock price < $1.00, got ${penny_stock_price}"
+        assert penny_stock_price < Decimal("1.00"), (
+            f"Expected penny stock price < $1.00, got ${penny_stock_price}"
+        )
 
 
 @pytest.mark.integration
@@ -349,16 +336,16 @@ async def test_order_data_structure_validation(
     order = await client.place_order(
         account_number=test_account_number,
         symbol=test_ticker,
-        quantity=Decimal("1"),
+        quantity=Decimal(1),
         action=OrderAction.BUY,
         order_type=OrderType.MARKET,
         dry=True,
     )
 
     # Test account number format
-    assert order.account_number.replace(
-        "-", ""
-    ).isalnum(), f"Invalid account number format: {order.account_number}"
+    assert order.account_number.replace("-", "").isalnum(), (
+        f"Invalid account number format: {order.account_number}"
+    )
 
     # Test symbol format (should be uppercase)
     assert order.symbol.isupper(), f"Symbol should be uppercase: {order.symbol}"
@@ -370,9 +357,7 @@ async def test_order_data_structure_validation(
     # Test timestamps are recent (within reasonable time for execution)
     if order.created_at and order.executed_at:
         time_diff = (order.executed_at - order.created_at).total_seconds()
-        assert (
-            0 <= time_diff <= 60
-        ), f"Execution time seems unreasonable: {time_diff} seconds"
+        assert 0 <= time_diff <= 60, f"Execution time seems unreasonable: {time_diff} seconds"
 
     assert order.dry is True
 
@@ -391,7 +376,7 @@ async def test_order_validation_errors(
         await client.place_order(
             account_number=test_account_number,
             symbol="",  # Empty symbol
-            quantity=Decimal("1"),
+            quantity=Decimal(1),
             action=OrderAction.BUY,
             order_type=OrderType.MARKET,
             dry=True,
@@ -402,7 +387,7 @@ async def test_order_validation_errors(
         await client.place_order(
             account_number=test_account_number,
             symbol=test_ticker,
-            quantity=Decimal("0"),  # Zero quantity
+            quantity=Decimal(0),  # Zero quantity
             action=OrderAction.BUY,
             order_type=OrderType.MARKET,
             dry=True,
@@ -413,7 +398,7 @@ async def test_order_validation_errors(
         await client.place_order(
             account_number="",  # Empty account number
             symbol=test_ticker,
-            quantity=Decimal("1"),
+            quantity=Decimal(1),
             action=OrderAction.BUY,
             order_type=OrderType.MARKET,
             dry=True,
@@ -437,7 +422,7 @@ async def test_limit_order_requires_price(
         await client.place_order(
             account_number=test_account_number,
             symbol=test_ticker,
-            quantity=Decimal("1"),
+            quantity=Decimal(1),
             action=OrderAction.BUY,
             order_type=OrderType.LIMIT,
             # limit_price=None,  # Missing limit price
@@ -445,16 +430,14 @@ async def test_limit_order_requires_price(
         )
 
     # Verify it's specifically an invalid order error
-    assert exc_info.value.context.get(
-        "invalid_order"
-    ), "Should be an invalid order error"
+    assert exc_info.value.context.get("invalid_order"), "Should be an invalid order error"
 
     # Test limit order with price should work - use current price - small increment for buy
     limit_price = test_ticker_price - Decimal("0.01")
     order = await client.place_order(
         account_number=test_account_number,
         symbol=test_ticker,
-        quantity=Decimal("1"),
+        quantity=Decimal(1),
         action=OrderAction.BUY,
         order_type=OrderType.LIMIT,
         limit_price=limit_price,
@@ -469,9 +452,7 @@ async def test_limit_order_requires_price(
 @pytest.mark.integration
 @pytest.mark.trading
 @pytest.mark.asyncio
-async def test_authentication_required(
-    request, test_account_number: str, test_ticker: str
-):
+async def test_authentication_required(request, test_account_number: str, test_ticker: str):
     """Test that trading operations require authentication."""
 
     # Get headless mode from pytest command line
@@ -481,16 +462,14 @@ async def test_authentication_required(
     # Create a new unauthenticated client
     async with FidelityAsyncClient(headless=headless) as unauthenticated_client:
         # Verify the client is not authenticated
-        assert (
-            not unauthenticated_client.is_authenticated
-        ), "Client should not be authenticated"
+        assert not unauthenticated_client.is_authenticated, "Client should not be authenticated"
 
         # Test that placing an order without authentication raises an error
         with pytest.raises(AuthenticationError):
             await unauthenticated_client.place_order(
                 account_number=test_account_number,
                 symbol=test_ticker,
-                quantity=Decimal("1"),
+                quantity=Decimal(1),
                 action=OrderAction.BUY,
                 order_type=OrderType.MARKET,
                 dry=True,

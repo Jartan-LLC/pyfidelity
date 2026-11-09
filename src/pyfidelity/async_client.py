@@ -1,5 +1,4 @@
-"""
-Async client for Fidelity API.
+"""Async client for Fidelity API.
 
 Provides a high-level async interface that combines all core modules
 into a single, easy-to-use client.
@@ -8,28 +7,27 @@ into a single, easy-to-use client.
 import json
 import os
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Dict, List, Literal, Optional, Tuple, Union
+from typing import Literal
 
-from .core.accounts import AsyncAccountModule
-from .core.auth import FINGERPRINT_METADATA_KEY, AsyncAuthModule
-from .core.browser import AsyncBrowserManager
-from .core.trading import AsyncTradingModule
-from .exceptions import AuthenticationError
-from .models.account import Account
-from .models.order import Order, OrderAction, OrderType
-from .models.position import Position
-from .models.session import SessionData
-from .utils.logging import get_logger
+from pyfidelity.core.accounts import AsyncAccountModule
+from pyfidelity.core.auth import FINGERPRINT_METADATA_KEY, AsyncAuthModule
+from pyfidelity.core.browser import AsyncBrowserManager
+from pyfidelity.core.trading import AsyncTradingModule
+from pyfidelity.exceptions import AuthenticationError
+from pyfidelity.models.account import Account
+from pyfidelity.models.order import Order, OrderAction, OrderType
+from pyfidelity.models.position import Position
+from pyfidelity.models.session import SessionData
+from pyfidelity.utils.logging import get_logger
 
 logger = get_logger(__name__)
 
 
 class FidelityAsyncClient:
-    """
-    High-level async client for Fidelity API operations.
+    """High-level async client for Fidelity API operations.
 
     Provides a comprehensive interface that orchestrates all Fidelity operations
     including authentication, account management, trading, and session persistence.
@@ -67,12 +65,11 @@ class FidelityAsyncClient:
     def __init__(
         self,
         headless: bool = True,
-        session_file_path: Optional[Union[str, Path]] = None,
-        timezone_id: Optional[str] = None,
-        executable_path: Optional[Union[str, Path]] = None,
+        session_file_path: str | Path | None = None,
+        timezone_id: str | None = None,
+        executable_path: str | Path | None = None,
     ):
-        """
-        Initialize the async client with browser and module configuration.
+        """Initialize the async client with browser and module configuration.
 
         Args:
             headless: Whether to run browser in headless mode for automation.
@@ -89,7 +86,6 @@ class FidelityAsyncClient:
                 launches, and when starting the browser then raises
                 BrowserError rather than downloading one.
         """
-
         # Store session file path for centralized session management
         if isinstance(session_file_path, str):
             # Path("") is the working directory, so "" means no session file.
@@ -110,8 +106,7 @@ class FidelityAsyncClient:
         self.trading = AsyncTradingModule(self.browser)
 
     async def __aenter__(self):
-        """
-        Async context manager entry.
+        """Async context manager entry.
 
         Returns:
             Self for use in async with statements.
@@ -119,8 +114,7 @@ class FidelityAsyncClient:
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
-        """
-        Async context manager exit with automatic cleanup.
+        """Async context manager exit with automatic cleanup.
 
         Args:
             exc_type: Exception type if an exception occurred.
@@ -133,12 +127,11 @@ class FidelityAsyncClient:
     async def open(
         cls,
         headless: bool = True,
-        session_file_path: Optional[Union[str, Path]] = None,
-        timezone_id: Optional[str] = None,
-        executable_path: Optional[Union[str, Path]] = None,
+        session_file_path: str | Path | None = None,
+        timezone_id: str | None = None,
+        executable_path: str | Path | None = None,
     ) -> "FidelityAsyncClient":
-        """
-        Async factory method to create and initialize the client.
+        """Async factory method to create and initialize the client.
 
         Alternative to using the context manager for cases where explicit
         lifecycle management is preferred.
@@ -164,8 +157,7 @@ class FidelityAsyncClient:
         return client
 
     async def close(self) -> None:
-        """
-        Close the client and cleanup all resources.
+        """Close the client and cleanup all resources.
 
         Closes browser instances and cleans up all allocated resources.
         Safe to call multiple times.
@@ -175,11 +167,7 @@ class FidelityAsyncClient:
         bot-check cookies during a visit; a real browser keeps the new ones,
         and reusing stale ones makes the next login look less familiar.
         """
-        if (
-            self._session_file_in_use
-            and self.browser.context is not None
-            and self.is_authenticated
-        ):
+        if self._session_file_in_use and self.browser.context is not None and self.is_authenticated:
             try:
                 await self.save_session()
             except Exception as e:
@@ -198,8 +186,7 @@ class FidelityAsyncClient:
         save_device: bool = True,
         save_session: bool = False,
     ) -> bool:
-        """
-        Login to Fidelity with comprehensive 2FA support.
+        """Login to Fidelity with comprehensive 2FA support.
 
         Performs complete login flow including credential validation and
         automatic 2FA detection. May raise specific 2FA exceptions that
@@ -244,8 +231,7 @@ class FidelityAsyncClient:
         return True
 
     async def confirm_2fa(self, save_session: bool = False) -> bool:
-        """
-        Confirm completion of app notification 2FA.
+        """Confirm completion of app notification 2FA.
 
         Call this method after approving the app notification on your device
         to complete the login process.
@@ -269,8 +255,7 @@ class FidelityAsyncClient:
     async def submit_2fa(
         self, code: str, save_device: bool = True, save_session: bool = True
     ) -> bool:
-        """
-        Submit 2FA verification code to complete login.
+        """Submit 2FA verification code to complete login.
 
         Use this method to submit SMS or TOTP codes when required during
         the login process.
@@ -294,8 +279,7 @@ class FidelityAsyncClient:
         return True
 
     async def logout(self) -> None:
-        """
-        Logout and clear authentication state.
+        """Logout and clear authentication state.
 
         Clears authentication state and closes browser session.
         Does not perform actual logout navigation on Fidelity website.
@@ -303,8 +287,7 @@ class FidelityAsyncClient:
         await self.auth.logout()
 
     async def validate_session(self) -> bool:
-        """
-        Validate current session authentication status.
+        """Validate current session authentication status.
 
         Performs comprehensive session validation by checking authentication
         indicators and session cookies.
@@ -320,8 +303,7 @@ class FidelityAsyncClient:
 
     @property
     def is_authenticated(self) -> bool:
-        """
-        Check if currently authenticated with valid session.
+        """Check if currently authenticated with valid session.
 
         Returns:
             True if authenticated with valid, non-expired session.
@@ -329,9 +311,8 @@ class FidelityAsyncClient:
         return self.auth.is_authenticated
 
     @property
-    def username(self) -> Optional[str]:
-        """
-        Get the authenticated username.
+    def username(self) -> str | None:
+        """Get the authenticated username.
 
         Returns:
             Username if authenticated, None otherwise.
@@ -340,9 +321,8 @@ class FidelityAsyncClient:
 
     # Session management methods
 
-    def _saved_device(self) -> Tuple[Optional[dict], Optional[dict]]:
-        """
-        Get the device a fresh login should present: its cookies and fingerprint.
+    def _saved_device(self) -> tuple[dict | None, dict | None]:
+        """Get the device a fresh login should present: its cookies and fingerprint.
 
         A real browser keeps its persistent cookies after a session ends, so
         Fidelity recognizes it as a returning device. Logging in from an empty
@@ -362,10 +342,10 @@ class FidelityAsyncClient:
             return None, None
 
         try:
-            with open(self.session_file_path, "r") as f:
+            with open(self.session_file_path) as f:
                 saved = json.load(f)
             state = saved["browser_state"]
-            now = datetime.now(timezone.utc).timestamp()
+            now = datetime.now(UTC).timestamp()
             browser_state = {
                 "cookies": [
                     cookie
@@ -377,14 +357,11 @@ class FidelityAsyncClient:
             fingerprint = (saved.get("metadata") or {}).get(FINGERPRINT_METADATA_KEY)
             return browser_state, fingerprint
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
-            logger.warning(
-                f"Ignoring unreadable session file {self.session_file_path}: {e!r}"
-            )
+            logger.warning(f"Ignoring unreadable session file {self.session_file_path}: {e!r}")
             return None, None
 
     async def save_session(self) -> bool:
-        """
-        Save current session data and browser state to configured file.
+        """Save current session data and browser state to configured file.
 
         Captures complete session state including authentication data and
         browser cookies for later restoration.
@@ -396,9 +373,7 @@ class FidelityAsyncClient:
             AuthenticationError: If not authenticated, session_file_path not configured, or session state is invalid.
         """
         if not self.session_file_path:
-            raise AuthenticationError(
-                "Cannot save session: session_file_path not configured"
-            )
+            raise AuthenticationError("Cannot save session: session_file_path not configured")
 
         if not self.is_authenticated:
             raise AuthenticationError("Cannot save session: not authenticated")
@@ -445,8 +420,7 @@ class FidelityAsyncClient:
         return True
 
     async def load_session(self) -> bool:
-        """
-        Load and restore session from configured file.
+        """Load and restore session from configured file.
 
         Loads previously saved session data and restores browser state
         to resume authenticated session without re-login.
@@ -473,7 +447,7 @@ class FidelityAsyncClient:
             )
 
         # Load session data from JSON file
-        with open(self.session_file_path, "r") as f:
+        with open(self.session_file_path) as f:
             session_dict = json.load(f)
 
         # Convert dict back to SessionData (dynamic)
@@ -498,8 +472,7 @@ class FidelityAsyncClient:
         return restored
 
     async def clear_session(self) -> bool:
-        """
-        Clear configured session file from disk.
+        """Clear configured session file from disk.
 
         Removes saved session file to force fresh login on next use.
 
@@ -522,11 +495,8 @@ class FidelityAsyncClient:
 
     # Account methods
 
-    async def get_accounts(
-        self, *, allow_unreadable_balances: bool = False
-    ) -> List[Account]:
-        """
-        Get comprehensive list of all accounts with complete position data.
+    async def get_accounts(self, *, allow_unreadable_balances: bool = False) -> list[Account]:
+        """Get comprehensive list of all accounts with complete position data.
 
         Retrieves all account information including balances, account types,
         and detailed position/holdings data for each account.
@@ -554,15 +524,12 @@ class FidelityAsyncClient:
         """
         if not self.is_authenticated:
             raise AuthenticationError("Cannot get accounts: not authenticated")
-        return await self.accounts.get_accounts(
-            allow_unreadable_balances=allow_unreadable_balances
-        )
+        return await self.accounts.get_accounts(allow_unreadable_balances=allow_unreadable_balances)
 
     async def get_simple_accounts(
         self, *, allow_unreadable_balances: bool = False
-    ) -> List[Account]:
-        """
-        Get list of all accounts with basic information only.
+    ) -> list[Account]:
+        """Get list of all accounts with basic information only.
 
         More efficient alternative to get_accounts() when detailed position
         data is not needed. Provides account numbers, names, types, and balances.
@@ -591,9 +558,8 @@ class FidelityAsyncClient:
             allow_unreadable_balances=allow_unreadable_balances
         )
 
-    async def get_account_numbers(self) -> List[str]:
-        """
-        Get the number of every account, without reading any balance.
+    async def get_account_numbers(self) -> list[str]:
+        """Get the number of every account, without reading any balance.
 
         Returns:
             Account numbers in the order get_simple_accounts() returns accounts.
@@ -607,9 +573,8 @@ class FidelityAsyncClient:
             raise AuthenticationError("Cannot get account numbers: not authenticated")
         return await self.accounts.get_account_numbers()
 
-    async def get_positions(self) -> Dict[str, List[Position]]:
-        """
-        Get positions/holdings for all accounts.
+    async def get_positions(self) -> dict[str, list[Position]]:
+        """Get positions/holdings for all accounts.
 
         Retrieves detailed position information including quantities, values,
         gains/losses, and cost basis data for all unmanaged accounts.
@@ -634,15 +599,14 @@ class FidelityAsyncClient:
         account_number: str,
         symbol: str,
         quantity: Decimal,
-        action: Union[OrderAction, Literal["buy", "sell"]],
-        order_type: Union[OrderType, Literal["market", "limit"]],
-        limit_price: Decimal = None,
+        action: OrderAction | Literal["buy", "sell"],
+        order_type: OrderType | Literal["market", "limit"],
+        limit_price: Decimal | None = None,
         dry: bool = True,
         extended_hours: bool = False,
         push_penny: bool = True,
     ) -> Order:
-        """
-        Place a trading order with comprehensive validation and execution.
+        """Place a trading order with comprehensive validation and execution.
 
         Handles complete order placement including validation, account selection,
         symbol lookup, order configuration, preview validation, and execution.
@@ -690,16 +654,13 @@ class FidelityAsyncClient:
             extended_hours=extended_hours,
             push_penny=push_penny,
             limit_price=limit_price,
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
         )
 
         return await self.trading.place_order(order)
 
-    async def get_current_price(
-        self, symbol: str, account_number: Optional[str] = None
-    ) -> Decimal:
-        """
-        Get current market price for given stock symbol.
+    async def get_current_price(self, symbol: str, account_number: str | None = None) -> Decimal:
+        """Get current market price for given stock symbol.
 
         Retrieves real-time stock price quote from Fidelity trading interface.
         Uses first available account if account_number not specified.

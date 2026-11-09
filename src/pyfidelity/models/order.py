@@ -1,5 +1,4 @@
-"""
-Order data models for Fidelity API.
+"""Order data models for Fidelity API.
 
 Defines data structures for representing trading orders and related information.
 """
@@ -8,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from enum import Enum
-from typing import Any, Dict, Optional
+from typing import Any
 
 
 class OrderAction(Enum):
@@ -38,22 +37,19 @@ class Order:
     dry: bool = True  # Default to dry run for safety
 
     # Optional fields
-    extended_hours: bool = (
-        False  # Changes market orders to limit orders for extended hours
-    )
+    extended_hours: bool = False  # Changes market orders to limit orders for extended hours
     push_penny: bool = False  # Changes market orders to limit orders for penny stocks
-    limit_price: Optional[Decimal] = None
+    limit_price: Decimal | None = None
 
     # Status
     executed: bool = False
 
     # Timestamps
-    created_at: Optional[datetime] = None
-    executed_at: Optional[datetime] = None
+    created_at: datetime | None = None
+    executed_at: datetime | None = None
 
-    def to_safe_dict(self) -> Dict[str, Any]:
-        """
-        Return sanitized order data for logging/exceptions.
+    def to_safe_dict(self) -> dict[str, Any]:
+        """Return sanitized order data for logging/exceptions.
 
         Returns:
             Dictionary with sanitized order information that's safe to log

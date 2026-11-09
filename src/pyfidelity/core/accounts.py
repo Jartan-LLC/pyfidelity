@@ -1,5 +1,4 @@
-"""
-Account management module for Fidelity API.
+"""Account management module for Fidelity API.
 
 Handles account listing, details, holdings, and balance information.
 """
@@ -9,19 +8,19 @@ import csv
 import os
 import re
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
-from typing import Dict, List, NamedTuple, Optional, Tuple
+from typing import NamedTuple
 
 from playwright.async_api import Locator
 
-from ..config import config
-from ..exceptions import AccountError, BrowserError
-from ..models.account import Account, AccountType
-from ..models.position import Position, PositionType
-from ..utils.exception_handlers import account_operation
-from ..utils.logging import get_logger
-from .browser import AsyncBrowserManager
+from pyfidelity.config import config
+from pyfidelity.core.browser import AsyncBrowserManager
+from pyfidelity.exceptions import AccountError, BrowserError
+from pyfidelity.models.account import Account, AccountType
+from pyfidelity.models.position import Position, PositionType
+from pyfidelity.utils.exception_handlers import account_operation
+from pyfidelity.utils.logging import get_logger
 
 logger = get_logger(__name__)
 
@@ -40,8 +39,7 @@ class _ListedAccount(NamedTuple):
 
 
 class AsyncAccountModule:
-    """
-    Async account management module for Fidelity account operations.
+    """Async account management module for Fidelity account operations.
 
     Handles account listing, position retrieval, balance information, and
     CSV data processing. Provides comprehensive account data management
@@ -60,19 +58,15 @@ class AsyncAccountModule:
     """
 
     def __init__(self, browser_manager: AsyncBrowserManager):
-        """
-        Initialize the account management module.
+        """Initialize the account management module.
 
         Args:
             browser_manager: AsyncBrowserManager instance for browser operations.
         """
         self.browser = browser_manager
 
-    def _parse_account_number_and_nickname(
-        self, text: str
-    ) -> Optional[tuple]:  # TODO refactor
-        """
-        Parse account number and nickname from dropdown option text.
+    def _parse_account_number_and_nickname(self, text: str) -> tuple | None:  # TODO refactor
+        """Parse account number and nickname from dropdown option text.
 
         Extracts account number (in parentheses) and nickname (before parentheses)
         from dropdown option text using regex patterns.
@@ -105,8 +99,7 @@ class AsyncAccountModule:
         return None
 
     def _determine_account_type(self, nickname: str) -> AccountType:  # TODO refactor
-        """
-        Determine account type from account nickname.
+        """Determine account type from account nickname.
 
         Analyzes account nickname text to classify account type based on
         common keywords (roth, traditional, joint, etc.).
@@ -124,28 +117,26 @@ class AsyncAccountModule:
 
         if "roth" in nickname_lower:
             return AccountType.ROTH_IRA
-        elif "rollover" in nickname_lower:
+        if "rollover" in nickname_lower:
             return AccountType.ROLLOVER_IRA
-        elif "sep" in nickname_lower:
+        if "sep" in nickname_lower:
             return AccountType.SEP_IRA
-        elif "simple" in nickname_lower:
+        if "simple" in nickname_lower:
             return AccountType.SIMPLE_IRA
-        elif "traditional" in nickname_lower or "ira" in nickname_lower:
+        if "traditional" in nickname_lower or "ira" in nickname_lower:
             return AccountType.TRADITIONAL_IRA
-        elif "joint" in nickname_lower:
+        if "joint" in nickname_lower:
             return AccountType.JOINT
-        elif "trust" in nickname_lower:
+        if "trust" in nickname_lower:
             return AccountType.TRUST
-        elif "hsa" in nickname_lower:
+        if "hsa" in nickname_lower:
             return AccountType.HSA
-        elif "individual" in nickname_lower or "brokerage" in nickname_lower:
+        if "individual" in nickname_lower or "brokerage" in nickname_lower:
             return AccountType.INDIVIDUAL
-        else:
-            return AccountType.OTHER
+        return AccountType.OTHER
 
-    def _parse_currency_value(self, value: str) -> Optional[Decimal]:  # TODO refactor
-        """
-        Convert a currency string to Decimal, or None if it cannot be read.
+    def _parse_currency_value(self, value: str) -> Decimal | None:  # TODO refactor
+        """Convert a currency string to Decimal, or None if it cannot be read.
 
         Removes currency symbols, commas, and handles negative values
         in parentheses format. Converts to Decimal for precise calculations.
@@ -175,8 +166,7 @@ class AsyncAccountModule:
             return None
 
     def _clean_currency_value(self, value: str) -> Decimal:
-        """
-        Convert a currency string to Decimal, reading unreadable text as 0.
+        """Convert a currency string to Decimal, reading unreadable text as 0.
 
         Positions CSV parsing relies on this 0 for fields that do not parse.
         Do not use it for balances, where 0 reads as a real amount.
@@ -188,11 +178,10 @@ class AsyncAccountModule:
             Decimal representation of the currency value, or Decimal("0") if invalid.
         """
         parsed = self._parse_currency_value(value)
-        return Decimal("0") if parsed is None else parsed
+        return Decimal(0) if parsed is None else parsed
 
     def _clean_percent_value(self, value: str) -> Decimal:  # TODO refactor
-        """
-        Clean and convert percentage string to Decimal.
+        """Clean and convert percentage string to Decimal.
 
         Removes percentage symbols and converts to Decimal for calculations.
 
@@ -203,7 +192,7 @@ class AsyncAccountModule:
             Decimal representation of the percentage value, or Decimal("0") if invalid.
         """
         if not value:
-            return Decimal("0")
+            return Decimal(0)
 
         # Remove percentage symbols
         clean_value = value.replace("%", "").strip()
@@ -211,12 +200,11 @@ class AsyncAccountModule:
         try:
             return Decimal(clean_value)
         except Exception:
-            return Decimal("0")
+            return Decimal(0)
 
     @account_operation("download_positions_csv")
     async def download_positions_csv(self) -> str:
-        """
-        Download positions CSV data from Fidelity and return content.
+        """Download positions CSV data from Fidelity and return content.
 
         Navigates to positions page, triggers CSV download, saves to temporary
         file, reads content, and cleans up the file.
@@ -228,7 +216,6 @@ class AsyncAccountModule:
             AccountError: If download fails, CSV is inaccessible, or file operations fail.
             BrowserError: If browser operations fail.
         """
-
         # Navigate to summary page
         logger.debug("download_positions_csv: Navigating to summary page")
         await self.browser.goto(config.SUMMARY_URL)
@@ -238,18 +225,14 @@ class AsyncAccountModule:
         logger.debug("download_positions_csv: Navigating to positions page")
         await self.browser.goto(config.POSITIONS_URL)
         await self.browser.wait_for_loading()
-        logger.debug(
-            f"download_positions_csv: Current URL after navigation: {self.browser.url}"
-        )
+        logger.debug(f"download_positions_csv: Current URL after navigation: {self.browser.url}")
 
         # Check which UI elements are present (wrapped in try/except for safety)
         try:
             has_available_actions = await self.browser.is_visible(
                 config.SELECTORS["available_actions_button"]
             )
-            has_kebab_download = await self.browser.is_visible(
-                "#kebabmenuitem-download"
-            )
+            has_kebab_download = await self.browser.is_visible("#kebabmenuitem-download")
             has_kebab_trigger = await self.browser.is_visible(
                 "#posweb-grid_top-kebab_popover-button"
             )
@@ -260,13 +243,9 @@ class AsyncAccountModule:
                 f"kebab_trigger={has_kebab_trigger}"
             )
         except Exception as e:
-            logger.debug(
-                f"download_positions_csv: UI detection check failed (non-fatal): {e}"
-            )
+            logger.debug(f"download_positions_csv: UI detection check failed (non-fatal): {e}")
 
-        await self.browser.wait_for_selector(
-            config.SELECTORS["available_actions_button"]
-        )
+        await self.browser.wait_for_selector(config.SELECTORS["available_actions_button"])
         logger.debug("download_positions_csv: available_actions_button selector found")
 
         # Try normal click, fallback to force click on timeout
@@ -284,9 +263,7 @@ class AsyncAccountModule:
             # Only retry with force click for timeout errors
             if e.context.get("playwright_error") == "TimeoutError":
                 # Force click bypasses actionability checks
-                await self.browser.click(
-                    config.SELECTORS["available_actions_button"], force=True
-                )
+                await self.browser.click(config.SELECTORS["available_actions_button"], force=True)
                 logger.debug(
                     "download_positions_csv: Force click on available_actions_button succeeded"
                 )
@@ -295,9 +272,7 @@ class AsyncAccountModule:
                 raise
 
         # Check download_menuitem visibility after clicking actions button
-        download_visible = await self.browser.is_visible(
-            config.SELECTORS["download_menuitem"]
-        )
+        download_visible = await self.browser.is_visible(config.SELECTORS["download_menuitem"])
         logger.debug(
             f"download_positions_csv: download_menuitem visible after click = {download_visible}"
         )
@@ -328,7 +303,7 @@ class AsyncAccountModule:
 
         try:
             # Read CSV file content
-            with open(positions_csv, "r", encoding="utf-8-sig") as f:
+            with open(positions_csv, encoding="utf-8-sig") as f:
                 csv_content = f.read()
 
             # Log CSV details for debugging
@@ -351,7 +326,7 @@ class AsyncAccountModule:
         return csv_content
 
         """ OLD UI DETAILS:
-        
+
         # Fall back to old UI
                 async with self.browser.page.expect_download() as download_info:
                     await self.browser.click(
@@ -359,9 +334,8 @@ class AsyncAccountModule:
                     )
                 download = await download_info.value"""
 
-    def _parse_positions_csv(self, csv_content: str) -> Dict[str, List[Position]]:
-        """
-        Parse positions data from CSV content into structured objects.
+    def _parse_positions_csv(self, csv_content: str) -> dict[str, list[Position]]:
+        """Parse positions data from CSV content into structured objects.
 
         Processes CSV data to create Position objects with complete financial
         data including quantities, prices, gains/losses, and cost basis information.
@@ -376,7 +350,6 @@ class AsyncAccountModule:
         Raises:
             AccountError: If CSV format is invalid, required fields are missing, or parsing fails.
         """
-
         account_positions = {}
 
         # Handle empty CSV content
@@ -416,9 +389,7 @@ class AsyncAccountModule:
             raise AccountError("CSV has no fieldnames", operation="parse_positions_csv")
 
         # Log actual fieldnames for debugging
-        logger.debug(
-            f"_parse_positions_csv: CSV fieldnames found = {list(csv_reader.fieldnames)}"
-        )
+        logger.debug(f"_parse_positions_csv: CSV fieldnames found = {list(csv_reader.fieldnames)}")
 
         # Build case-insensitive field name mapping (handles Fidelity changing casing)
         actual_fields_lower = {f.lower(): f for f in csv_reader.fieldnames}
@@ -485,7 +456,7 @@ class AsyncAccountModule:
                     else PositionType.LONG
                 ),
                 margin=(
-                    False if f("Type").strip().upper() == "CASH" else True
+                    f("Type").strip().upper() != "CASH"
                 ),  # TODO check if this actually works for margin positions
             )
 
@@ -497,9 +468,7 @@ class AsyncAccountModule:
             if f("Last Price"):
                 position.last_price = self._clean_currency_value(f("Last Price"))
             if f("Last Price Change"):
-                position.last_price_change = self._clean_currency_value(
-                    f("Last Price Change")
-                )
+                position.last_price_change = self._clean_currency_value(f("Last Price Change"))
             if f("Current Value"):
                 position.current_value = self._clean_currency_value(f("Current Value"))
             if f("Today's Gain/Loss Dollar"):
@@ -519,25 +488,19 @@ class AsyncAccountModule:
                     f("Total Gain/Loss Percent")
                 )
             if f("Percent Of Account"):
-                position.percent_of_account = self._clean_percent_value(
-                    f("Percent Of Account")
-                )
+                position.percent_of_account = self._clean_percent_value(f("Percent Of Account"))
             if f("Cost Basis Total"):
-                position.cost_basis_total = self._clean_currency_value(
-                    f("Cost Basis Total")
-                )
+                position.cost_basis_total = self._clean_currency_value(f("Cost Basis Total"))
             if f("Average Cost Basis"):
-                position.average_cost_basis = self._clean_currency_value(
-                    f("Average Cost Basis")
-                )
+                position.average_cost_basis = self._clean_currency_value(f("Average Cost Basis"))
 
             # Add timestamp
             position.last_updated = datetime.now(
-                timezone.utc
+                UTC
             )  # TODO convert to using the timestamp provided by CSV. Use datetime as fallback.
 
             # Add account to accounts if not exist
-            if position.account_number not in account_positions.keys():
+            if position.account_number not in account_positions:
                 account_positions[position.account_number] = []
 
             # Acc position to account's positions list
@@ -546,9 +509,8 @@ class AsyncAccountModule:
         return account_positions
 
     @account_operation("get_positions")
-    async def get_positions(self) -> Dict[str, List[Position]]:
-        """
-        Get positions/holdings for all unmanaged accounts.
+    async def get_positions(self) -> dict[str, list[Position]]:
+        """Get positions/holdings for all unmanaged accounts.
 
         Downloads and parses position data for all accounts, excluding
         managed accounts. Provides complete position information including
@@ -562,7 +524,6 @@ class AsyncAccountModule:
             AccountError: If position data cannot be retrieved, downloaded, or parsed.
             BrowserError: If browser operations fail during download.
         """
-
         # Download positions CSV
         positions_data = await self.download_positions_csv()
 
@@ -570,8 +531,7 @@ class AsyncAccountModule:
         return self._parse_positions_csv(positions_data)
 
     async def _detect_balance_selectors(self) -> tuple:
-        """
-        Determine which transfer-page balance markup the current UI renders.
+        """Determine which transfer-page balance markup the current UI renders.
 
         Must be called with an account already selected in the "From" dropdown,
         since the balances only render after a selection. The current "Move
@@ -624,9 +584,8 @@ class AsyncAccountModule:
 
     async def _read_balance(
         self, selector: str, *, field: str, account_number: str, operation: str
-    ) -> Optional[Decimal]:
-        """
-        Read one balance of the selected account from the transfer page.
+    ) -> Decimal | None:
+        """Read one balance of the selected account from the transfer page.
 
         Re-reads the cell for up to BALANCE_READ_ATTEMPTS tries until it shows
         an amount, since it may still be filling in after the selection.
@@ -678,11 +637,8 @@ class AsyncAccountModule:
             },
         )
 
-    async def _list_transfer_accounts(
-        self, operation: str
-    ) -> Tuple[Locator, List[_ListedAccount]]:
-        """
-        List the accounts in the transfer page's "From" dropdown.
+    async def _list_transfer_accounts(self, operation: str) -> tuple[Locator, list[_ListedAccount]]:
+        """List the accounts in the transfer page's "From" dropdown.
 
         Navigates to the transfer page and reads the dropdown's options without
         selecting any, so no balance is read.
@@ -697,7 +653,6 @@ class AsyncAccountModule:
             AccountError: If the dropdown has no options, or none of them is
                 an account.
         """
-
         # Navigate to summary page
         await self.browser.goto(config.SUMMARY_URL)
         await self.browser.wait_for_loading()
@@ -705,10 +660,7 @@ class AsyncAccountModule:
         # Navigate to internal transfers page
         await self.browser.goto(config.TRANSFER_URL)
         await self.browser.wait_for_loading()
-        logger.debug(
-            f"{operation}: Current URL after transfer page navigation: "
-            f"{self.browser.url}"
-        )
+        logger.debug(f"{operation}: Current URL after transfer page navigation: {self.browser.url}")
 
         # Get account dropdown options
         account_dropdown = self.browser.get_by_label("From")
@@ -738,26 +690,18 @@ class AsyncAccountModule:
             logger.debug(f"{operation}: Option text: {option_text!r}")
             parsed = self._parse_account_number_and_nickname(option_text)
 
-            if (
-                not parsed
-            ):  # Failed to parse account. Likely a placeholder/"More options"
+            if not parsed:  # Failed to parse account. Likely a placeholder/"More options"
                 skipped.append(("unparsed", " ".join(option_text.split())))
-                logger.debug(
-                    f"{operation}: Could not parse account from: {option_text!r}"
-                )
+                logger.debug(f"{operation}: Could not parse account from: {option_text!r}")
                 continue
 
             account_number, account_name = parsed
 
             option_value = await option.get_attribute("value")
 
-            if (
-                not option_value
-            ):  # If option has no value. Not 100% sure what this does.
+            if not option_value:  # If option has no value. Not 100% sure what this does.
                 skipped.append(("no-value", " ".join(option_text.split())))
-                logger.debug(
-                    f"{operation}: Option has no value attribute: {option_text!r}"
-                )
+                logger.debug(f"{operation}: Option has no value attribute: {option_text!r}")
                 continue
 
             listed.append(_ListedAccount(account_number, account_name, option_value))
@@ -776,16 +720,12 @@ class AsyncAccountModule:
                 },
             )
 
-        logger.debug(
-            f"{operation}: Listed {len(listed)} accounts, "
-            f"skipped {len(skipped)} options"
-        )
+        logger.debug(f"{operation}: Listed {len(listed)} accounts, skipped {len(skipped)} options")
         return account_dropdown, listed
 
     @account_operation("get_account_numbers")
-    async def get_account_numbers(self) -> List[str]:
-        """
-        Get the number of every account, without reading any balance.
+    async def get_account_numbers(self) -> list[str]:
+        """Get the number of every account, without reading any balance.
 
         Returns:
             Account numbers in the transfer page's dropdown order, the same
@@ -801,9 +741,8 @@ class AsyncAccountModule:
     @account_operation("get_simple_accounts")
     async def get_simple_accounts(
         self, *, allow_unreadable_balances: bool = False
-    ) -> List[Account]:
-        """
-        Get list of all accounts with basic information only.
+    ) -> list[Account]:
+        """Get list of all accounts with basic information only.
 
         Retrieves account list with account numbers, names, types, total values,
         and available cash, but without detailed position information. More
@@ -829,9 +768,7 @@ class AsyncAccountModule:
                 finite amount (context: account_number, field, text).
             BrowserError: If browser operations fail.
         """
-        account_dropdown, listed = await self._list_transfer_accounts(
-            "get_simple_accounts"
-        )
+        account_dropdown, listed = await self._list_transfer_accounts("get_simple_accounts")
 
         accounts = []
         balance_selectors = None  # resolved lazily, see _detect_balance_selectors
@@ -881,7 +818,7 @@ class AsyncAccountModule:
                 account_type,
                 balances["total_value"],
                 balances["available_cash"],
-                last_updated=datetime.now(timezone.utc),
+                last_updated=datetime.now(UTC),
                 balance_errors=balance_errors,
             )
 
@@ -892,11 +829,8 @@ class AsyncAccountModule:
         return accounts
 
     @account_operation("get_accounts")
-    async def get_accounts(
-        self, *, allow_unreadable_balances: bool = False
-    ) -> List[Account]:
-        """
-        Get comprehensive list of all accounts with complete position data.
+    async def get_accounts(self, *, allow_unreadable_balances: bool = False) -> list[Account]:
+        """Get comprehensive list of all accounts with complete position data.
 
         Combines basic account information with detailed position data to
         provide complete account overview including holdings, balances,
@@ -914,7 +848,6 @@ class AsyncAccountModule:
                 parsed, as get_simple_accounts() and get_positions() raise it.
             BrowserError: If browser operations fail.
         """
-
         # Use get_simple_accounts to get initial account objects
         accounts = await self.get_simple_accounts(
             allow_unreadable_balances=allow_unreadable_balances
@@ -925,9 +858,7 @@ class AsyncAccountModule:
 
         # Merge position objects into account objects
         for account in accounts:
-            if (
-                account.account_number in positions.keys()
-            ):  # Handles accounts with no positions
+            if account.account_number in positions:  # Handles accounts with no positions
                 account.positions = positions[account.account_number]
 
         return accounts

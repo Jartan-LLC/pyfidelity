@@ -1,5 +1,4 @@
-"""
-Position data models for Fidelity API.
+"""Position data models for Fidelity API.
 
 Defines data structures for representing stock positions and holdings.
 """
@@ -8,7 +7,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from enum import Enum
-from typing import Optional
 
 
 class PositionType(Enum):
@@ -30,21 +28,21 @@ class Position:
     margin: bool
 
     # Optional fields
-    description: Optional[str] = None
-    quantity: Optional[Decimal] = None
-    last_price: Optional[Decimal] = None
-    last_price_change: Optional[Decimal] = None
-    current_value: Optional[Decimal] = None
-    todays_gainloss_dollar: Optional[Decimal] = None
-    todays_gainloss_percent: Optional[Decimal] = None
-    total_gainloss_dollar: Optional[Decimal] = None
-    total_gainloss_percent: Optional[Decimal] = None
-    percent_of_account: Optional[Decimal] = None
-    cost_basis_total: Optional[Decimal] = None
-    average_cost_basis: Optional[Decimal] = None
+    description: str | None = None
+    quantity: Decimal | None = None
+    last_price: Decimal | None = None
+    last_price_change: Decimal | None = None
+    current_value: Decimal | None = None
+    todays_gainloss_dollar: Decimal | None = None
+    todays_gainloss_percent: Decimal | None = None
+    total_gainloss_dollar: Decimal | None = None
+    total_gainloss_percent: Decimal | None = None
+    percent_of_account: Decimal | None = None
+    cost_basis_total: Decimal | None = None
+    average_cost_basis: Decimal | None = None
 
     # Timestamps
-    last_updated: Optional[datetime] = None
+    last_updated: datetime | None = None
 
     # def __post_init__(self):
     #     """Validate and normalize position data after initialization."""

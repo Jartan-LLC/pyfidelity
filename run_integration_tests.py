@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-Integration Test Runner
+"""Integration Test Runner.
 
 This script runs all integration tests in a single pytest session to ensure
 proper session-scoped fixture behavior and single authentication.
@@ -10,10 +9,10 @@ Usage:
 """
 
 import argparse
+import asyncio
 import subprocess
 import sys
 from pathlib import Path
-import asyncio
 
 from tests.integration.conftest import clear_session
 
@@ -24,81 +23,84 @@ sys.path.insert(0, str(project_root))
 
 def get_test_files(test_types):
     """Returns filtered test files based on test types.
-    
+
     Args:
         test_types: List of test types to include ("accounts", "trading")
-        
+
     Returns:
         List of test file paths in execution order
     """
     # Authentication test always runs first
     test_files = ["tests/integration/test_00_authentication.py"]
-    
+
     # Add test files based on requested types
     if "accounts" in test_types:
         test_files.append("tests/integration/test_01_accounts.py")
     if "trading" in test_types:
         test_files.append("tests/integration/test_02_trading.py")
-    
+
     return test_files
 
 
 def confirm_live_trading():
     """Interactive confirmation for live trading mode.
-    
+
     Returns:
         bool: True if user confirms, False otherwise
     """
     print("\nWARNING: Live trading mode enabled!")
     print("This will execute REAL trades with REAL money.")
     print("Make sure you understand the risks involved.")
-    
+
     while True:
         response = input("\nDo you want to proceed with live trading? (yes/no): ").strip().lower()
-        if response in ["yes"]:
+        if response == "yes":
             print("✅ Live trading confirmed. Proceeding...")
             return True
-        elif response in ["no", "n"]:
+        if response in ["no", "n"]:
             print("❌ Live trading cancelled.")
             return False
-        else:
-            print("Please enter 'yes' or 'no'")
+        print("Please enter 'yes' or 'no'")
 
 
 def build_pytest_args(args):
     """Constructs pytest command arguments.
-    
+
     Args:
         args: Parsed command line arguments
-        
+
     Returns:
         List of pytest command arguments
     """
     # Get filtered test files
     test_files = get_test_files(args.test_types)
-    
+
     # Build base command
-    cmd = [sys.executable, "-m", "pytest"] + test_files + [
+    cmd = [
+        sys.executable,
+        "-m",
+        "pytest",
+        *test_files,
         "-v",
         "--capture=no",
         "--junitxml=pytest-results.xml",
-        f"--auth-method={args.auth_method}"
+        f"--auth-method={args.auth_method}",
     ]
-    
+
     # Add test ticker if trading tests are enabled
     if "trading" in args.test_types:
         cmd.append(f"--test-ticker={args.test_ticker}")
-    
+
     # Add penny stock ticker if provided
-    if hasattr(args, 'penny_stock_ticker') and args.penny_stock_ticker:
+    if hasattr(args, "penny_stock_ticker") and args.penny_stock_ticker:
         cmd.append(f"--penny-stock-ticker={args.penny_stock_ticker}")
-    
+
     # Add dry mode setting
     cmd.append(f"--dry={'true' if args.dry else 'false'}")
-    
+
     # Add headless mode setting
     cmd.append(f"--headless={'true' if args.headless else 'false'}")
-    
+
     # Frame arguments and locals would put the password into the output and the JUnit
     # XML. --tb=native prints the full stack without them; pytest's default, auto,
     # prints arguments, so --tb is always set.
@@ -106,55 +108,53 @@ def build_pytest_args(args):
         cmd.append("--tb=native")
     else:
         cmd.append("--tb=short")
-    
+
     return cmd
 
 
 def run_integration_tests(args):
     """Run integration tests based on provided arguments.
-    
+
     Args:
         args: Parsed command line arguments
-        
+
     Returns:
         bool: True if all tests passed, False otherwise
     """
     # Check for live trading confirmation
-    if not args.dry and "trading" in args.test_types:
-        if not confirm_live_trading():
-            return False
-    
+    if not args.dry and "trading" in args.test_types and not confirm_live_trading():
+        return False
+
     # Get filtered test files
     test_files = get_test_files(args.test_types)
-    
-    print(f"\n📊 Running integration tests")
+
+    print("\n📊 Running integration tests")
     print(f"🔐 Authentication method: {args.auth_method}")
     print(f"📁 Test types: {', '.join(args.test_types)}")
     print(f"📁 Test files: {len(test_files)} files")
-    
+
     if "trading" in args.test_types:
         print(f"📈 Test ticker: {args.test_ticker}")
         print(f"💰 Trading mode: {'DRY RUN' if args.dry else 'LIVE TRADING'}")
-    
+
     # Build pytest command using helper function
     cmd = build_pytest_args(args)
-    
+
     if args.verbose:
         print("🔍 Verbose mode enabled")
-    
+
     print(f"\n🚀 Executing: {' '.join(cmd)}")
     print("=" * 80)
-    
+
     # Run pytest with filtered tests
     result = subprocess.run(cmd, cwd=project_root)
-    
+
     print("=" * 80)
     if result.returncode == 0:
-        print(f"✅ All integration tests passed!")
+        print("✅ All integration tests passed!")
         return True
-    else:
-        print(f"❌ Some integration tests failed")
-        return False
+    print("❌ Some integration tests failed")
+    return False
 
 
 def main():
@@ -169,90 +169,85 @@ Examples:
   python run_integration_tests.py --test-ticker AAPL --no-dry        # Run live trading tests
   python run_integration_tests.py --verbose --clear-session          # Verbose with fresh session
   python run_integration_tests.py --no-headless                      # Run with visible browser UI
-        """
+        """,
     )
-    
+
     parser.add_argument(
         "--test-types",
         nargs="+",
         choices=["accounts", "trading"],
         default=["accounts", "trading"],
-        help="Types of tests to run (default: accounts trading)"
+        help="Types of tests to run (default: accounts trading)",
     )
-    
+
     parser.add_argument(
         "--test-ticker",
-        help="Stock ticker symbol for trading tests (required when trading tests enabled)"
+        help="Stock ticker symbol for trading tests (required when trading tests enabled)",
     )
-    
+
     parser.add_argument(
         "--penny-stock-ticker",
-        help="Optional penny stock ticker symbol for penny stock handling tests"
+        help="Optional penny stock ticker symbol for penny stock handling tests",
     )
-    
+
     parser.add_argument(
         "--dry",
         action="store_true",
         default=True,
-        help="Run trading tests in dry mode (default: true)"
-    )
-    
-    parser.add_argument(
-        "--no-dry",
-        dest="dry",
-        action="store_false",
-        help="Disable dry mode to enable live trading"
-    )
-    
-    parser.add_argument(
-        "--auth-method", 
-        choices=["session-restore", "auto"],
-        default="auto",
-        help="Authentication method to use for setup (default: auto)"
+        help="Run trading tests in dry mode (default: true)",
     )
 
     parser.add_argument(
-        "--clear-session", 
-        action="store_true",
-        help="Clear existing session before running tests"
+        "--no-dry", dest="dry", action="store_false", help="Disable dry mode to enable live trading"
     )
-    
+
     parser.add_argument(
-        "--verbose", 
-        action="store_true",
-        help="Run tests in verbose mode with detailed error information"
+        "--auth-method",
+        choices=["session-restore", "auto"],
+        default="auto",
+        help="Authentication method to use for setup (default: auto)",
     )
-    
+
+    parser.add_argument(
+        "--clear-session", action="store_true", help="Clear existing session before running tests"
+    )
+
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="Run tests in verbose mode with detailed error information",
+    )
+
     parser.add_argument(
         "--headless",
         action="store_true",
         default=True,
-        help="Run browser in headless mode (default: true)"
+        help="Run browser in headless mode (default: true)",
     )
-    
+
     parser.add_argument(
         "--no-headless",
         dest="headless",
         action="store_false",
-        help="Disable headless mode to show browser UI"
+        help="Disable headless mode to show browser UI",
     )
-    
+
     args = parser.parse_args()
-    
+
     # Validate arguments
     if "trading" in args.test_types and not args.test_ticker:
         parser.error("--test-ticker is required when trading tests are enabled")
-    
+
     print("🚀 PyFidelity Integration Test Runner")
     print("=" * 50)
-    
+
     # Clear session if requested
     if args.clear_session:
         asyncio.run(clear_session())
-    
+
     # Run integration tests with new parameter system
     success = run_integration_tests(args)
-    
+
     # Final status
     print("\n" + "=" * 50)
     if success:
@@ -263,13 +258,12 @@ Examples:
         print("   - Use --verbose for detailed error information")
         print("   - Use --auth-method to test specific authentication methods")
         return 0
-    else:
-        print("❌ Async integration tests failed")
-        print("\n🔧 Troubleshooting:")
-        print("   - Check your credentials in tests/integration/credentials.py")
-        print("   - Try --clear-session to force fresh authentication")
-        print("   - Use --verbose for detailed error information")
-        return 1
+    print("❌ Async integration tests failed")
+    print("\n🔧 Troubleshooting:")
+    print("   - Check your credentials in tests/integration/credentials.py")
+    print("   - Try --clear-session to force fresh authentication")
+    print("   - Use --verbose for detailed error information")
+    return 1
 
 
 if __name__ == "__main__":
