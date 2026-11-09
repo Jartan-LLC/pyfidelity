@@ -18,6 +18,8 @@ Put a breaking change first under its heading, starting with "Breaking:".
 
 - pyfidelity ships its type annotations (`py.typed`), so type checkers such as pyright and mypy
   check your calls against them.
+- The package declares its license: proprietary, all rights reserved (`LicenseRef-Proprietary`),
+  and the wheel and sdist include `LICENSE`.
 
 ### Changed
 
