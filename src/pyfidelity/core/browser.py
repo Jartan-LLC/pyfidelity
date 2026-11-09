@@ -620,12 +620,17 @@ class AsyncBrowserManager:
 
         await self.page.keyboard.press(key)
 
+    # Type-only declarations of the two ways to call expect_download, so a type
+    # checker knows which one returns a Download. The decorated definition after
+    # them is the one that runs.
     @overload
     async def expect_download(self, callback: Callable[[], Awaitable[object]]) -> Download: ...
+
     @overload
     async def expect_download(
         self, callback: None = None
     ) -> contextlib.AbstractAsyncContextManager[Any]: ...
+
     @browser_operation("expect_download")
     async def expect_download(
         self, callback: Callable[[], Awaitable[object]] | None = None
