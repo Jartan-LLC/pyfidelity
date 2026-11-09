@@ -14,6 +14,15 @@ class FidelityCredentials(NamedTuple):
     password: str
     totp_secret: Optional[str] = None
 
+    def __repr__(self):
+        """Show the username only: a traceback or log that prints this object must
+        not print the password or the TOTP secret."""
+        totp = "None" if self.totp_secret is None else "'***'"
+        return (
+            f"FidelityCredentials(username={self.username!r}, password='***', "
+            f"totp_secret={totp})"
+        )
+
 
 def get_credentials() -> Optional[FidelityCredentials]:
     """

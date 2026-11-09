@@ -1,0 +1,149 @@
+[build-system]
+requires = ["hatchling>=1.33.0,<2"] # latest; >=1.22 is the PEP 639 license-files floor
+build-backend = "hatchling.build"
+
+[project]
+name = "pyfidelity"
+# Read from src/pyfidelity/__init__.py, so `__version__` stays the one source and works
+# where the package metadata isn't shipped (a Nuitka standalone build).
+dynamic = ["version"]
+description = "Modern async library for Fidelity trading automation"
+readme = "README.md"
+requires-python = ">=3.13"
+authors = [{ name = "Jartan", email = "jartanftw@gmail.com" }]
+keywords = ["fidelity", "trading", "api", "automation", "finance", "stocks", "async", "playwright"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Financial and Insurance Industry",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Office/Business :: Financial :: Investment",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+dependencies = [
+    "playwright>=1.40.0",
+    # Camoufox caps playwright to the versions its browser build supports.
+    "camoufox>=0.5.9",
+]
+
+[project.urls]
+"Bug Reports" = "https://github.com/Jartan-LLC/pyfidelity/issues"
+Source = "https://github.com/Jartan-LLC/pyfidelity"
+Documentation = "https://github.com/Jartan-LLC/pyfidelity/wiki"
+
+# Upper bounds stop at each tool's next breaking release, so Dependabot proposes
+# that bump as a PR rather than CI picking it up unannounced.
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0,<10",         # test runner
+    "pytest-asyncio>=1.4.1,<2",  # async tests and fixtures
+    "pyotp>=2.10.0,<3",          # TOTP codes for the integration tests' login
+    "pyright==1.1.414",          # static type checker; every release is 1.1.x
+]
+# Docs site toolchain (Sphinx + MyST + furo).
+docs = [
+    "sphinx>=9.1.1,<10",     # site generator (reads google docstrings via napoleon)
+    "myst-parser>=5.1.0,<6", # author docs in Markdown, not reStructuredText
+    "furo>=2025.12.19",      # theme (CalVer — date floor, no semver major to cap)
+]
+
+[tool.hatch.version]
+path = "src/pyfidelity/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pyfidelity"]
+
+# Keep the sdist to source + tests + the root conftest.py, so the suite and its
+# fixtures ship consistently — not dev tooling like .github/ or .devcontainer/,
+# nor the tests of the scripts in ci/, which need that directory.
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "conftest.py"]
+exclude = ["tests/ci"]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+
+# Comprehensive lint: bugs, security, perf, modernization, imports, naming.
+# `ruff format` owns formatting, so line length (E501) is left to it.
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # isort (import sorting)
+    "N",        # pep8-naming
+    "D",        # pydocstyle (docstring discipline; convention set below)
+    "UP",       # pyupgrade (modern syntax)
+    "B",        # flake8-bugbear (likely bugs)
+    "A",        # flake8-builtins (shadowing builtins)
+    "C4",       # flake8-comprehensions
+    "DTZ",      # flake8-datetimez (tz-aware datetimes)
+    "T20",      # flake8-print (no stray print)
+    "PT",       # flake8-pytest-style
+    "RET",      # flake8-return
+    "SIM",      # flake8-simplify
+    "TID",      # flake8-tidy-imports
+    "PTH",      # flake8-use-pathlib
+    "PERF",     # perflint
+    "FURB",     # refurb (more modernization)
+    "PIE",      # flake8-pie
+    "ARG",      # unused arguments
+    "LOG", "G", # logging correctness
+    "ASYNC",    # async gotchas
+    "S",        # flake8-bandit (security)
+    "PL",       # pylint (C/E/R/W)
+    "RUF",      # ruff-specific
+]
+ignore = [
+    "E501",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]                      # allow re-exports
+"tests/**" = ["S101", "ARG", "PLR2004", "D"]  # asserts, fixtures, magic values, docstrings
+
+[tool.ruff.lint.flake8-tidy-imports]
+# Absolute imports only, so the package keeps one import style.
+ban-relative-imports = "all"
+
+[tool.ruff.lint.pydocstyle]
+# Google-style docstrings; the convention also settles the mutually incompatible
+# D203/D211 and D212/D213 pairs.
+convention = "google"
+
+[tool.pytest.ini_options]
+# `src` is a testpath so `--doctest-modules` runs any docstring example: an example
+# that stops matching its code fails the suite. It also imports every module under
+# `src` on every run — the cost of the gate.
+testpaths = ["tests", "src"]
+addopts = "--strict-markers --strict-config --doctest-modules"
+xfail_strict = true
+asyncio_default_fixture_loop_scope = "function"
+# pyfidelity reuses the session's Camoufox fingerprint on purpose and filters
+# this warning when imported, but pytest drops filters set during collection.
+filterwarnings = [
+    "ignore:Passing your own fingerprint:camoufox._warnings.LeakWarning",
+]
+markers = [
+    "unit: Unit tests (no external dependencies)",
+    "integration: Real integration tests (requires credentials)",
+    "auth: Authentication-related tests",
+    "trading: Trading-related tests",
+    "accounts: Account-related tests",
+]
+
+[tool.pyright]
+include = ["src", "tests", "conftest.py", "ci", "run_integration_tests.py"]
+# The supported floor (requires-python).
+pythonVersion = "3.13"
+# "strict" is the most thorough; drop to "standard" (pyright's default) if
+# untyped third-party deps get noisy.
+typeCheckingMode = "strict"
+
+[tool.codespell]
+# Skip generated/legal/vendored text. Add false positives via:
+#   ignore-words-list = "word1,word2"
+skip = "./.git,./.venv,./node_modules,./dist,./build,./docs/_build,*.egg-info,*.lock,*-lock.json,LICENSE*"

@@ -1,12 +1,25 @@
 """Test package for fidelity-api."""
 
+import os
+
 import pytest
 
 CAMOUFOX_NOT_FETCHED = "Camoufox browser not fetched (python -m camoufox fetch)"
 
 
+def camoufox_not_fetched():
+    """End a test that needs the fetched Camoufox browser (`python -m camoufox fetch`).
+
+    It skips, unless PYFIDELITY_REQUIRE_CAMOUFOX is set: then it fails, so a run that
+    is meant to launch the browser can't pass with its launch tests skipped.
+    """
+    if os.environ.get("PYFIDELITY_REQUIRE_CAMOUFOX"):
+        pytest.fail(CAMOUFOX_NOT_FETCHED)
+    pytest.skip(CAMOUFOX_NOT_FETCHED)
+
+
 def skip_if_camoufox_not_fetched(error):
-    """Skip the test when `error` is start() failing for want of a fetched
-    Camoufox browser (`python -m camoufox fetch`)."""
+    """End the test as `camoufox_not_fetched` does when `error` is start() failing
+    for want of a fetched Camoufox browser."""
     if error.context.get("browser_not_fetched"):
-        pytest.skip(CAMOUFOX_NOT_FETCHED)
+        camoufox_not_fetched()

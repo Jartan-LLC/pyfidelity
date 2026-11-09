@@ -15,41 +15,6 @@ logger = get_logger(__name__)
 SESSION_PATH = Path(__file__).parent / ".session" / "fidelity_session.json"
 
 
-def pytest_addoption(parser):
-    """Add custom command line options."""
-    parser.addoption(
-        "--auth-method",
-        action="store",
-        default="auto",
-        choices=["username-password", "session-restore", "totp-2fa", "auto"],
-        help="Authentication method to use for testing",
-    )
-    parser.addoption(
-        "--test-ticker",
-        action="store",
-        help="Stock ticker symbol to use for trading tests",
-    )
-    parser.addoption(
-        "--dry",
-        action="store",
-        default="true",
-        choices=["true", "false"],
-        help="Whether to run trading tests in dry mode (default: true)",
-    )
-    parser.addoption(
-        "--penny-stock-ticker",
-        action="store",
-        help="Optional penny stock ticker symbol for penny stock handling tests",
-    )
-    parser.addoption(
-        "--headless",
-        action="store",
-        default="true",
-        choices=["true", "false"],
-        help="Whether to run browser in headless mode (default: true)",
-    )
-
-
 def pytest_configure(config):
     """Configure pytest markers."""
     config.addinivalue_line(
