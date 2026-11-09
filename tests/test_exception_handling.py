@@ -12,16 +12,17 @@ import pytest
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import (
     AccountError,
-    AppNotificationRequired,
+    AppNotificationRequiredError,
     AuthenticationError,
     BrowserError,
     FidelityAPIError,
-    SMSCodeRequired,
-    TOTPCodeRequired,
+    SMSCodeRequiredError,
+    TOTPCodeRequiredError,
     TradingError,
-    TwoFactorRequired,
+    TwoFactorRequiredError,
 )
 from pyfidelity.models.order import Order, OrderAction, OrderType
 
@@ -43,20 +44,24 @@ class TestExceptionHierarchy:
         """Test that exception chaining works properly."""
         original = ValueError("Original error")
 
-        try:
-            raise original
-        except ValueError as e:
+        def wrap_original():
             try:
+                raise original
+            except ValueError as e:
                 raise BrowserError(
                     "Browser failed", operation="click", context={"selector": "#button"}
                 ) from e
-            except BrowserError as browser_err:
-                assert browser_err.original_exception == original
-                assert browser_err.__cause__ == original
-                chain = browser_err.get_exception_chain()
-                assert len(chain) == 2
-                assert chain[0] == browser_err
-                assert chain[1] == original
+
+        with pytest.raises(BrowserError) as excinfo:
+            wrap_original()
+
+        browser_err = excinfo.value
+        assert browser_err.original_exception == original
+        assert browser_err.__cause__ == original
+        chain = browser_err.get_exception_chain()
+        assert len(chain) == 2
+        assert chain[0] == browser_err
+        assert chain[1] == original
 
     def test_add_context(self):
         """Test adding context after exception creation."""
@@ -134,50 +139,50 @@ class TestTwoFactorExceptions:
     """Test the 2FA exception hierarchy."""
 
     def test_two_factor_base_class(self):
-        """Test TwoFactorRequired base class."""
-        exc = TwoFactorRequired("2FA required", operation="login")
+        """Test TwoFactorRequiredError base class."""
+        exc = TwoFactorRequiredError("2FA required", operation="login")
 
         assert exc.requires_2fa is True
         assert exc.context["2fa_required"] is True
         assert isinstance(exc, AuthenticationError)
 
     def test_sms_code_required(self):
-        """Test SMSCodeRequired exception."""
-        exc = SMSCodeRequired(operation="login")
+        """Test SMSCodeRequiredError exception."""
+        exc = SMSCodeRequiredError(operation="login")
 
         assert exc.requires_2fa is True
         assert exc.context["2fa_type"] == "sms"
-        assert isinstance(exc, TwoFactorRequired)
+        assert isinstance(exc, TwoFactorRequiredError)
         assert isinstance(exc, AuthenticationError)
 
     def test_totp_code_required(self):
-        """Test TOTPCodeRequired exception."""
-        exc = TOTPCodeRequired(operation="login")
+        """Test TOTPCodeRequiredError exception."""
+        exc = TOTPCodeRequiredError(operation="login")
 
         assert exc.requires_2fa is True
         assert exc.context["2fa_type"] == "totp"
-        assert isinstance(exc, TwoFactorRequired)
+        assert isinstance(exc, TwoFactorRequiredError)
         assert isinstance(exc, AuthenticationError)
 
     def test_app_notification_required(self):
-        """Test AppNotificationRequired exception."""
-        exc = AppNotificationRequired(operation="login")
+        """Test AppNotificationRequiredError exception."""
+        exc = AppNotificationRequiredError(operation="login")
 
         assert exc.requires_2fa is True
         assert exc.context["2fa_type"] == "app_notification"
-        assert isinstance(exc, TwoFactorRequired)
+        assert isinstance(exc, TwoFactorRequiredError)
         assert isinstance(exc, AuthenticationError)
 
     def test_2fa_exception_catching(self):
         """Test that 2FA exceptions can be caught at different levels."""
-        exc = SMSCodeRequired(operation="login")
+        exc = SMSCodeRequiredError(operation="login")
 
-        # Should be catchable as SMSCodeRequired
-        with pytest.raises(SMSCodeRequired):
+        # Should be catchable as SMSCodeRequiredError
+        with pytest.raises(SMSCodeRequiredError):
             raise exc
 
-        # Should be catchable as TwoFactorRequired
-        with pytest.raises(TwoFactorRequired):
+        # Should be catchable as TwoFactorRequiredError
+        with pytest.raises(TwoFactorRequiredError):
             raise exc
 
         # Should be catchable as AuthenticationError
@@ -245,8 +250,6 @@ class TestExceptionWrapping:
     @pytest.mark.asyncio
     async def test_playwright_timeout_wrapped(self):
         """Test that Playwright TimeoutError is wrapped in BrowserError."""
-        from pyfidelity.core.browser import AsyncBrowserManager
-
         browser = AsyncBrowserManager()
 
         # Mock the page to raise Playwright TimeoutError
@@ -265,8 +268,6 @@ class TestExceptionWrapping:
     @pytest.mark.asyncio
     async def test_playwright_error_wrapped(self):
         """Test that generic Playwright Error is wrapped in BrowserError."""
-        from pyfidelity.core.browser import AsyncBrowserManager
-
         browser = AsyncBrowserManager()
 
         # Mock the page to raise Playwright Error
@@ -286,8 +287,6 @@ class TestExceptionWrapping:
     @pytest.mark.asyncio
     async def test_browser_not_initialized_error(self):
         """Test that browser operations fail properly when not initialized."""
-        from pyfidelity.core.browser import AsyncBrowserManager
-
         browser = AsyncBrowserManager()
         # Don't call start(), so browser is not initialized
 
@@ -300,8 +299,6 @@ class TestExceptionWrapping:
     @pytest.mark.asyncio
     async def test_already_wrapped_exception_not_rewrapped(self):
         """Test that already wrapped exceptions are not wrapped again."""
-        from pyfidelity.core.browser import AsyncBrowserManager
-
         browser = AsyncBrowserManager()
 
         # Create a BrowserError

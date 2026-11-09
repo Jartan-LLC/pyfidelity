@@ -5,15 +5,17 @@ This test file MUST run first to establish authenticated sessions for
 async clients that will be used by all other integration tests.
 """
 
+import asyncio
+
 import pyotp
 import pytest
 
 from pyfidelity import (
-    AppNotificationRequired,
+    AppNotificationRequiredError,
     AuthenticationError,
     FidelityAsyncClient,
-    SMSCodeRequired,
-    TOTPCodeRequired,
+    SMSCodeRequiredError,
+    TOTPCodeRequiredError,
 )
 from tests.integration.conftest import SESSION_PATH
 from tests.integration.credentials import get_credentials
@@ -22,7 +24,7 @@ from tests.integration.credentials import get_credentials
 @pytest.mark.integration
 @pytest.mark.auth
 @pytest.mark.asyncio
-async def test_establish_async_authentication_session(request):
+async def test_establish_async_authentication_session(request):  # noqa: PLR0912 -- a branch per 2FA prompt
     """
     Establish authenticated async session using shared session management.
 
@@ -65,31 +67,33 @@ async def test_establish_async_authentication_session(request):
             success = await client.login(
                 credentials.username, credentials.password, save_session=True
             )
-        except AppNotificationRequired:
-            input("Please accept the app notification and press Enter to continue...")
+        except AppNotificationRequiredError:
+            await asyncio.to_thread(
+                input, "Please accept the app notification and press Enter to continue..."
+            )
             try:
                 success = await client.confirm_2fa(save_session=True)
                 if not success:
                     raise AuthenticationError("Async login with Notif 2FA failed")
-            except SMSCodeRequired:
-                code = input("Enter SMS code: ").strip()
+            except SMSCodeRequiredError:
+                code = (await asyncio.to_thread(input, "Enter SMS code: ")).strip()
                 success = await client.submit_2fa(code, save_device=True, save_session=True)
                 if not success:
-                    raise AuthenticationError("Async login with Notif & SMS 2FA failed")
-        except SMSCodeRequired:
-            sms_code = input("Enter SMS code: ").strip()
+                    raise AuthenticationError("Async login with Notif & SMS 2FA failed") from None
+        except SMSCodeRequiredError:
+            sms_code = (await asyncio.to_thread(input, "Enter SMS code: ")).strip()
             success = await client.submit_2fa(sms_code, save_device=True, save_session=True)
             if not success:
-                raise AuthenticationError("Async login with SMS 2FA failed")
-        except TOTPCodeRequired:
+                raise AuthenticationError("Async login with SMS 2FA failed") from None
+        except TOTPCodeRequiredError:
             # Generate TOTP code from credentials secret. If not available, raise error
             if not credentials.totp_secret:
-                raise AuthenticationError("TOTP secret not available for TOTP 2FA")
+                raise AuthenticationError("TOTP secret not available for TOTP 2FA") from None
             totp = pyotp.TOTP(credentials.totp_secret)
             totp_code = totp.now()
             success = await client.submit_2fa(totp_code, save_device=True, save_session=True)
             if not success:
-                raise AuthenticationError("Async login with TOTP 2FA failed")
+                raise AuthenticationError("Async login with TOTP 2FA failed") from None
         except AuthenticationError as e:
             # Check if it's a rate limit error
             if e.context.get("rate_limited"):

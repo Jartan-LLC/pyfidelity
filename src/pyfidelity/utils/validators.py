@@ -5,10 +5,18 @@ the API.
 """
 
 import re
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
 from pyfidelity.exceptions import ValidationError
 from pyfidelity.models import OrderAction, OrderType
+
+MAX_SYMBOL_LENGTH = 10
+MAX_QUANTITY_DECIMALS = 6  # fractional shares
+MAX_PRICE_DECIMALS = 4
+MAX_PERCENTAGE = 100
+US_PHONE_DIGITS = 10
+US_PHONE_DIGITS_WITH_COUNTRY_CODE = 11
 
 
 def validate_symbol(symbol: str) -> str:
@@ -34,7 +42,7 @@ def validate_symbol(symbol: str) -> str:
         raise ValidationError(f"Invalid symbol format: {symbol}")
 
     # Length check (most symbols are 1-5 characters, but some can be longer)
-    if len(symbol) < 1 or len(symbol) > 10:
+    if len(symbol) < 1 or len(symbol) > MAX_SYMBOL_LENGTH:
         raise ValidationError(f"Symbol length must be between 1 and 10 characters: {symbol}")
 
     return symbol
@@ -104,7 +112,7 @@ def validate_quantity(quantity: int | float | str | Decimal) -> Decimal:
         raise ValidationError("Quantity exceeds maximum allowed value")
 
     # Check decimal places (most brokers allow up to 6 decimal places for fractional shares)
-    if decimal_quantity.as_tuple().exponent < -6:
+    if decimal_quantity.as_tuple().exponent < -MAX_QUANTITY_DECIMALS:
         raise ValidationError("Quantity has too many decimal places (max 6)")
 
     return decimal_quantity
@@ -124,18 +132,18 @@ def validate_order_action(action: OrderAction | str) -> OrderAction:
     raise ValidationError(f"Invalid order action: {action}")
 
 
-def validate_order_type(type: OrderType | str) -> OrderType:
+def validate_order_type(order_type: OrderType | str) -> OrderType:
     """Validate order type."""
-    if isinstance(type, OrderType):
-        return type
+    if isinstance(order_type, OrderType):
+        return order_type
 
-    if isinstance(type, str):
-        if type.strip().upper() == "MARKET":
+    if isinstance(order_type, str):
+        if order_type.strip().upper() == "MARKET":
             return OrderType.MARKET
-        if type.strip().upper() == "LIMIT":
+        if order_type.strip().upper() == "LIMIT":
             return OrderType.LIMIT
 
-    raise ValidationError(f"Invalid order type: {type}")
+    raise ValidationError(f"Invalid order type: {order_type}")
 
 
 def validate_price(price: int | float | str | Decimal) -> Decimal:
@@ -173,7 +181,7 @@ def validate_price(price: int | float | str | Decimal) -> Decimal:
         raise ValidationError("Price exceeds maximum allowed value")
 
     # Check decimal places (prices typically have 2-4 decimal places)
-    if decimal_price.as_tuple().exponent < -4:
+    if decimal_price.as_tuple().exponent < -MAX_PRICE_DECIMALS:
         raise ValidationError("Price has too many decimal places (max 4)")
 
     return decimal_price
@@ -209,7 +217,7 @@ def validate_percentage(percentage: int | float | str | Decimal) -> Decimal:
     if 0 <= decimal_percentage <= 1:
         # Assume 0-1 format, convert to 0-100
         decimal_percentage = decimal_percentage * 100
-    elif 0 <= decimal_percentage <= 100:
+    elif 0 <= decimal_percentage <= MAX_PERCENTAGE:
         # Already in 0-100 format
         pass
     else:
@@ -263,10 +271,10 @@ def validate_phone_number(phone: str) -> str:
     digits = re.sub(r"\D", "", phone)
 
     # US phone numbers should have 10 digits (with optional country code)
-    if len(digits) == 10:
+    if len(digits) == US_PHONE_DIGITS:
         # Standard US number
         pass
-    elif len(digits) == 11 and digits.startswith("1"):
+    elif len(digits) == US_PHONE_DIGITS_WITH_COUNTRY_CODE and digits.startswith("1"):
         # US number with country code
         digits = digits[1:]
     else:
@@ -292,9 +300,8 @@ def validate_date_string(date_str: str, format_str: str = "%Y-%m-%d") -> str:
         raise ValidationError("Date must be a non-empty string")
 
     try:
-        from datetime import datetime
-
-        datetime.strptime(date_str, format_str)
+        # Only checks the format; the parsed value is discarded.
+        datetime.strptime(date_str, format_str)  # noqa: DTZ007
         return date_str
     except ValueError as e:
         raise ValidationError(

@@ -7,6 +7,9 @@ categories of errors that can occur during API operations.
 from datetime import UTC, datetime
 from typing import Any
 
+# How many trailing characters of an account number a message may show.
+ACCOUNT_SUFFIX_LENGTH = 4
+
 
 class FidelityAPIError(Exception):
     """Enhanced base exception that automatically captures context.
@@ -22,6 +25,13 @@ class FidelityAPIError(Exception):
         operation: str | None = None,
         context: dict[str, Any] | None = None,
     ):
+        """Create the exception.
+
+        Args:
+            message: What went wrong.
+            operation: The operation that failed.
+            context: Details for the caller to act on; never a secret.
+        """
         # Don't include wrapped exception in message - Python displays it automatically
         super().__init__(message)
         self.message = message
@@ -78,7 +88,7 @@ class AuthenticationError(FidelityAPIError):
         return msg
 
 
-class TwoFactorRequired(AuthenticationError):
+class TwoFactorRequiredError(AuthenticationError):
     """Base for all 2FA exceptions."""
 
     def __init__(
@@ -88,6 +98,7 @@ class TwoFactorRequired(AuthenticationError):
         operation: str | None = None,
         context: dict[str, Any] | None = None,
     ):
+        """Create the exception, marked as requiring 2FA."""
         super().__init__(message, operation=operation, context=context)
         # Ensure 2FA flag is set
         self.context["2fa_required"] = True
@@ -98,7 +109,7 @@ class TwoFactorRequired(AuthenticationError):
         return True
 
 
-class SMSCodeRequired(TwoFactorRequired):
+class SMSCodeRequiredError(TwoFactorRequiredError):
     """SMS 2FA required."""
 
     def __init__(
@@ -108,11 +119,12 @@ class SMSCodeRequired(TwoFactorRequired):
         operation: str | None = None,
         context: dict[str, Any] | None = None,
     ):
+        """Create the exception, with SMS as the 2FA type."""
         super().__init__(message, operation=operation, context=context)
         self.context["2fa_type"] = "sms"
 
 
-class TOTPCodeRequired(TwoFactorRequired):
+class TOTPCodeRequiredError(TwoFactorRequiredError):
     """TOTP 2FA required."""
 
     def __init__(
@@ -122,11 +134,12 @@ class TOTPCodeRequired(TwoFactorRequired):
         operation: str | None = None,
         context: dict[str, Any] | None = None,
     ):
+        """Create the exception, with TOTP as the 2FA type."""
         super().__init__(message, operation=operation, context=context)
         self.context["2fa_type"] = "totp"
 
 
-class AppNotificationRequired(TwoFactorRequired):
+class AppNotificationRequiredError(TwoFactorRequiredError):
     """App notification 2FA required."""
 
     def __init__(
@@ -136,6 +149,7 @@ class AppNotificationRequired(TwoFactorRequired):
         operation: str | None = None,
         context: dict[str, Any] | None = None,
     ):
+        """Create the exception, with app notification as the 2FA type."""
         super().__init__(message, operation=operation, context=context)
         self.context["2fa_type"] = "app_notification"
 
@@ -168,8 +182,8 @@ class AccountError(FidelityAPIError):
         if self.context.get("account_number"):
             # Only show last 4 digits for security
             account = self.context["account_number"]
-            if len(account) > 4:
-                msg += f" (Account: ***{account[-4:]})"
+            if len(account) > ACCOUNT_SUFFIX_LENGTH:
+                msg += f" (Account: ***{account[-ACCOUNT_SUFFIX_LENGTH:]})"
             else:
                 msg += f" (Account: {account})"
         if self.context.get("not_found"):

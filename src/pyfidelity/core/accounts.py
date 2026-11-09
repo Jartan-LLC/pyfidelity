@@ -5,11 +5,11 @@ Handles account listing, details, holdings, and balance information.
 
 import asyncio
 import csv
-import os
 import re
 import tempfile
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import NamedTuple
 
 from playwright.async_api import Locator
@@ -28,6 +28,11 @@ logger = get_logger(__name__)
 # cell that does not show an amount yet: about 2 s in all.
 BALANCE_READ_ATTEMPTS = 10
 BALANCE_READ_INTERVAL = 0.2
+
+# Money market and cash core positions. Base symbols: the positions CSV marks a
+# core position with a trailing "**" (FCASH**, SPAXX**), which is stripped before
+# comparing.
+CASH_SYMBOLS = ("FCASH", "SPAXX", "FDRXX", "FDVXX")
 
 
 class _ListedAccount(NamedTuple):
@@ -98,7 +103,7 @@ class AsyncAccountModule:
             return account_match.group(0), nickname_match.group(0).strip()
         return None
 
-    def _determine_account_type(self, nickname: str) -> AccountType:  # TODO refactor
+    def _determine_account_type(self, nickname: str) -> AccountType:  # noqa: PLR0911 -- a return per account type
         """Determine account type from account nickname.
 
         Analyzes account nickname text to classify account type based on
@@ -225,7 +230,7 @@ class AsyncAccountModule:
         logger.debug("download_positions_csv: Navigating to positions page")
         await self.browser.goto(config.POSITIONS_URL)
         await self.browser.wait_for_loading()
-        logger.debug(f"download_positions_csv: Current URL after navigation: {self.browser.url}")
+        logger.debug("download_positions_csv: Current URL after navigation: %s", self.browser.url)
 
         # Check which UI elements are present (wrapped in try/except for safety)
         try:
@@ -237,13 +242,13 @@ class AsyncAccountModule:
                 "#posweb-grid_top-kebab_popover-button"
             )
             logger.debug(
-                f"download_positions_csv: UI detection - "
-                f"available_actions_button={has_available_actions}, "
-                f"kebab_download={has_kebab_download}, "
-                f"kebab_trigger={has_kebab_trigger}"
+                "download_positions_csv: UI detection - available_actions_button=%s, kebab_download=%s, kebab_trigger=%s",
+                has_available_actions,
+                has_kebab_download,
+                has_kebab_trigger,
             )
         except Exception as e:
-            logger.debug(f"download_positions_csv: UI detection check failed (non-fatal): {e}")
+            logger.debug("download_positions_csv: UI detection check failed (non-fatal): %s", e)
 
         await self.browser.wait_for_selector(config.SELECTORS["available_actions_button"])
         logger.debug("download_positions_csv: available_actions_button selector found")
@@ -256,9 +261,9 @@ class AsyncAccountModule:
             )
         except BrowserError as e:
             logger.debug(
-                f"download_positions_csv: Normal click failed - "
-                f"playwright_error={e.context.get('playwright_error')}, "
-                f"selector={e.context.get('selector')}"
+                "download_positions_csv: Normal click failed - playwright_error=%s, selector=%s",
+                e.context.get("playwright_error"),
+                e.context.get("selector"),
             )
             # Only retry with force click for timeout errors
             if e.context.get("playwright_error") == "TimeoutError":
@@ -274,7 +279,7 @@ class AsyncAccountModule:
         # Check download_menuitem visibility after clicking actions button
         download_visible = await self.browser.is_visible(config.SELECTORS["download_menuitem"])
         logger.debug(
-            f"download_positions_csv: download_menuitem visible after click = {download_visible}"
+            "download_positions_csv: download_menuitem visible after click = %s", download_visible
         )
 
         async def download_callback():
@@ -290,51 +295,40 @@ class AsyncAccountModule:
 
         download = await self.browser.expect_download(download_callback)
         logger.debug(
-            f"download_positions_csv: Download received - "
-            f"suggested_filename={download.suggested_filename}, "
-            f"url={download.url}"
+            "download_positions_csv: Download received - suggested_filename=%s, url=%s",
+            download.suggested_filename,
+            download.url,
         )
 
         # Save to temp file (use tempfile.gettempdir() for cross-platform compatibility)
-        current = tempfile.gettempdir()
-        positions_csv = os.path.join(current, download.suggested_filename)
+        positions_csv = Path(tempfile.gettempdir()) / download.suggested_filename
         await download.save_as(positions_csv)
-        logger.debug(f"download_positions_csv: File saved to {positions_csv}")
+        logger.debug("download_positions_csv: File saved to %s", positions_csv)
 
         try:
-            # Read CSV file content
-            with open(positions_csv, encoding="utf-8-sig") as f:
-                csv_content = f.read()
+            # Read CSV file content off the event loop
+            csv_content = await asyncio.to_thread(positions_csv.read_text, encoding="utf-8-sig")
 
             # Log CSV details for debugging
             csv_lines = csv_content.splitlines()
             logger.debug(
-                f"download_positions_csv: CSV content - "
-                f"total_length={len(csv_content)}, "
-                f"total_lines={len(csv_lines)}, "
-                f"first_line={csv_lines[0][:200] if csv_lines else 'EMPTY'}"
+                "download_positions_csv: CSV content - total_length=%s, total_lines=%s, first_line=%s",
+                len(csv_content),
+                len(csv_lines),
+                csv_lines[0][:200] if csv_lines else "EMPTY",
             )
             if len(csv_lines) > 1:
                 logger.debug(
-                    f"download_positions_csv: CSV second line (first 200 chars): {csv_lines[1][:200]}"
+                    "download_positions_csv: CSV second line (first 200 chars): %s",
+                    csv_lines[1][:200],
                 )
         finally:
             # Clean up the downloaded file
-            if os.path.exists(positions_csv):
-                os.remove(positions_csv)
+            await asyncio.to_thread(positions_csv.unlink, missing_ok=True)
 
         return csv_content
 
-        """ OLD UI DETAILS:
-
-        # Fall back to old UI
-                async with self.browser.page.expect_download() as download_info:
-                    await self.browser.click(
-                        'button[aria-label="Download Positions"]', timeout=8000
-                    )
-                download = await download_info.value"""
-
-    def _parse_positions_csv(self, csv_content: str) -> dict[str, list[Position]]:
+    def _parse_positions_csv(self, csv_content: str) -> dict[str, list[Position]]:  # noqa: PLR0912, PLR0915 -- one pass over the CSV rows
         """Parse positions data from CSV content into structured objects.
 
         Processes CSV data to create Position objects with complete financial
@@ -379,17 +373,13 @@ class AsyncAccountModule:
             "Type",
         ]
 
-        # Base symbols: the CSV marks a core position with a trailing "**"
-        # (FCASH**, SPAXX**), which is stripped before comparing.
-        CASH_SYMBOLS = ["FCASH", "SPAXX", "FDRXX", "FDVXX"]
-
         # Check if fieldnames exist
         if not csv_reader.fieldnames:
             logger.debug("_parse_positions_csv: CSV has no fieldnames at all")
             raise AccountError("CSV has no fieldnames", operation="parse_positions_csv")
 
         # Log actual fieldnames for debugging
-        logger.debug(f"_parse_positions_csv: CSV fieldnames found = {list(csv_reader.fieldnames)}")
+        logger.debug("_parse_positions_csv: CSV fieldnames found = %s", list(csv_reader.fieldnames))
 
         # Build case-insensitive field name mapping (handles Fidelity changing casing)
         actual_fields_lower = {f.lower(): f for f in csv_reader.fieldnames}
@@ -401,13 +391,15 @@ class AsyncAccountModule:
             elif required.lower() in actual_fields_lower:
                 field_map[required] = actual_fields_lower[required.lower()]
                 logger.debug(
-                    f"_parse_positions_csv: Mapped '{required}' -> '{field_map[required]}' (case mismatch)"
+                    "_parse_positions_csv: Mapped '%s' -> '%s' (case mismatch)",
+                    required,
+                    field_map[required],
                 )
             else:
                 missing_fields.append(required)
 
         if missing_fields:
-            logger.debug(f"_parse_positions_csv: Missing fields = {missing_fields}")
+            logger.debug("_parse_positions_csv: Missing fields = %s", missing_fields)
             raise AccountError(
                 f"CSV missing required fields: {', '.join(missing_fields)}",
                 operation="parse_positions_csv",
@@ -419,7 +411,7 @@ class AsyncAccountModule:
             return row[field_map[name]]
 
         # Gather row data
-        for row in csv_reader:
+        for row in csv_reader:  # noqa: B007 -- f() above reads `row`
             # Skip blank rows
             if not f("Account Number"):
                 continue
@@ -576,7 +568,7 @@ class AsyncAccountModule:
 
         for variant, total_key, cash_key in variants:
             if await self.browser.is_visible(config.SELECTORS[total_key]):
-                logger.debug(f"_detect_balance_selectors: using {variant} markup")
+                logger.debug("_detect_balance_selectors: using %s markup", variant)
                 return config.SELECTORS[total_key], config.SELECTORS[cash_key]
 
         # Matched during the wait, then re-rendered away before the check.
@@ -620,8 +612,10 @@ class AsyncAccountModule:
         shows_placeholder = value is None and bool(text.strip())
         if shows_placeholder:
             logger.warning(
-                f"{operation}: Fidelity shows no {field} for an account "
-                f"({text!r}); reporting it as None"
+                "%s: Fidelity shows no %s for an account (%r); reporting it as None",
+                operation,
+                field,
+                text,
             )
             return None
 
@@ -660,7 +654,9 @@ class AsyncAccountModule:
         # Navigate to internal transfers page
         await self.browser.goto(config.TRANSFER_URL)
         await self.browser.wait_for_loading()
-        logger.debug(f"{operation}: Current URL after transfer page navigation: {self.browser.url}")
+        logger.debug(
+            "%s: Current URL after transfer page navigation: %s", operation, self.browser.url
+        )
 
         # Get account dropdown options
         account_dropdown = self.browser.get_by_label("From")
@@ -668,7 +664,7 @@ class AsyncAccountModule:
         # Get all options from the dropdown
         options = account_dropdown.locator("option")
         options = await options.all()
-        logger.debug(f"{operation}: Found {len(options)} options in 'From' dropdown")
+        logger.debug("%s: Found %s options in 'From' dropdown", operation, len(options))
 
         # An empty dropdown means the transfer page changed shape (renamed label,
         # replaced control, or a redirect). Fail loudly instead of returning [].
@@ -687,12 +683,12 @@ class AsyncAccountModule:
         skipped = []  # (reason, option_text) for options we could not list
         for option in options:
             option_text = await option.inner_text()
-            logger.debug(f"{operation}: Option text: {option_text!r}")
+            logger.debug("%s: Option text: %r", operation, option_text)
             parsed = self._parse_account_number_and_nickname(option_text)
 
             if not parsed:  # Failed to parse account. Likely a placeholder/"More options"
                 skipped.append(("unparsed", " ".join(option_text.split())))
-                logger.debug(f"{operation}: Could not parse account from: {option_text!r}")
+                logger.debug("%s: Could not parse account from: %r", operation, option_text)
                 continue
 
             account_number, account_name = parsed
@@ -701,7 +697,7 @@ class AsyncAccountModule:
 
             if not option_value:  # If option has no value. Not 100% sure what this does.
                 skipped.append(("no-value", " ".join(option_text.split())))
-                logger.debug(f"{operation}: Option has no value attribute: {option_text!r}")
+                logger.debug("%s: Option has no value attribute: %r", operation, option_text)
                 continue
 
             listed.append(_ListedAccount(account_number, account_name, option_value))
@@ -720,7 +716,9 @@ class AsyncAccountModule:
                 },
             )
 
-        logger.debug(f"{operation}: Listed {len(listed)} accounts, skipped {len(skipped)} options")
+        logger.debug(
+            "%s: Listed %s accounts, skipped %s options", operation, len(listed), len(skipped)
+        )
         return account_dropdown, listed
 
     @account_operation("get_account_numbers")
@@ -805,8 +803,9 @@ class AsyncAccountModule:
                     if not allow_unreadable_balances:
                         raise
                     logger.warning(
-                        f"get_simple_accounts: could not read {field} for an "
-                        f"account ({e.context['text']!r}); reporting it as None"
+                        "get_simple_accounts: could not read %s for an account (%r); reporting it as None",
+                        field,
+                        e.context["text"],
                     )
                     balances[field] = None
                     balance_errors[field] = e

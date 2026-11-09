@@ -25,23 +25,23 @@ except FidelityAPIError as e:
 ```python
 from pyfidelity import (
     AuthenticationError,
-    TwoFactorRequired,
-    SMSCodeRequired,
-    TOTPCodeRequired,
-    AppNotificationRequired,
+    TwoFactorRequiredError,
+    SMSCodeRequiredError,
+    TOTPCodeRequiredError,
+    AppNotificationRequiredError,
 )
 
 try:
     await client.login("username", "password")
-except SMSCodeRequired:
+except SMSCodeRequiredError:
     # SMS verification needed
     code = input("Enter SMS code: ")
     await client.submit_2fa(code)
-except TOTPCodeRequired:
+except TOTPCodeRequiredError:
     # TOTP app code needed
     code = input("Enter TOTP code: ")
     await client.submit_2fa(code)
-except AppNotificationRequired:
+except AppNotificationRequiredError:
     # App notification sent
     print("Please approve the notification on your device")
     await asyncio.sleep(10)
@@ -57,11 +57,13 @@ except AuthenticationError as e:
 ### Trading Exceptions
 
 ```python
-from pyfidelity import TradingError
+from pyfidelity import Order, TradingError
 
 try:
     order = await client.place_order(
-        account_number="123456", symbol="AAPL", quantity=10, action="buy", order_type="market"
+        Order(
+            account_number="123456", symbol="AAPL", quantity=10, action="buy", order_type="market"
+        )
     )
 except TradingError as e:
     # Check specific error conditions via context
@@ -123,15 +125,17 @@ except BrowserError as e:
 ### Validation Exceptions
 
 ```python
-from pyfidelity import ValidationError
+from pyfidelity import Order, ValidationError
 
 try:
     order = await client.place_order(
-        account_number="invalid",
-        symbol="",  # Empty symbol
-        quantity=-10,  # Negative quantity
-        action="buy",
-        order_type="market",
+        Order(
+            account_number="invalid",
+            symbol="",  # Empty symbol
+            quantity=-10,  # Negative quantity
+            action="buy",
+            order_type="market",
+        )
     )
 except ValidationError as e:
     print(f"Invalid input: {e}")
@@ -145,7 +149,7 @@ All exceptions include a `context` dictionary with additional information:
 
 ```python
 try:
-    await client.place_order(...)
+    await client.place_order(order)
 except TradingError as e:
     # Access exception details
     print(f"Message: {e.message}")
@@ -186,10 +190,10 @@ except FidelityAPIError as e:
 # Good - handles specific 2FA scenarios
 try:
     await client.login(username, password)
-except SMSCodeRequired:
+except SMSCodeRequiredError:
     code = get_sms_code()
     await client.submit_2fa(code)
-except TOTPCodeRequired:
+except TOTPCodeRequiredError:
     code = get_totp_code()
     await client.submit_2fa(code)
 except AuthenticationError as e:
@@ -205,10 +209,10 @@ except FidelityAPIError as e:
 ### 2. Use Context for Error Recovery
 
 ```python
-async def place_order_with_retry(client, order_params, max_retries=3):
+async def place_order_with_retry(client, order, max_retries=3):
     for attempt in range(max_retries):
         try:
-            return await client.place_order(**order_params)
+            return await client.place_order(order)
         except TradingError as e:
             if e.context.get("insufficient_funds"):
                 # Can't retry this
@@ -227,7 +231,7 @@ async def place_order_with_retry(client, order_params, max_retries=3):
 import logging
 
 try:
-    await client.place_order(...)
+    await client.place_order(order)
 except TradingError as e:
     # Log with full context for debugging
     logging.error(
@@ -249,19 +253,19 @@ async def login_with_2fa(client, username, password):
     try:
         await client.login(username, password)
         return True
-    except AppNotificationRequired:
+    except AppNotificationRequiredError:
         print("Please approve the notification on your device...")
         await asyncio.sleep(10)
         
         try:
             await client.confirm_2fa()
             return True
-        except SMSCodeRequired:
+        except SMSCodeRequiredError:
             # Fallback to SMS if app notification times out
             code = input("Enter SMS code: ")
             await client.submit_2fa(code)
             return True
-    except (SMSCodeRequired, TOTPCodeRequired) as e:
+    except (SMSCodeRequiredError, TOTPCodeRequiredError) as e:
         code = input(f"Enter {e.context.get('2fa_type', '2FA')} code: ")
         await client.submit_2fa(code)
         return True
@@ -313,12 +317,14 @@ except AuthenticationError as e:
 ```python
 try:
     order = await client.place_order(
-        account_number=account,
-        symbol=symbol,
-        quantity=qty,
-        action="buy",
-        order_type="limit",
-        limit_price=None,  # Oops, forgot price
+        Order(
+            account_number=account,
+            symbol=symbol,
+            quantity=qty,
+            action="buy",
+            order_type="limit",
+            limit_price=None,  # Oops, forgot price
+        )
     )
 except TradingError as e:
     if e.context.get("invalid_order"):
@@ -326,12 +332,14 @@ except TradingError as e:
         if reason == "missing_limit_price":
             # Retry with price
             order = await client.place_order(
-                account_number=account,
-                symbol=symbol,
-                quantity=qty,
-                action="buy",
-                order_type="limit",
-                limit_price=100.00,
+                Order(
+                    account_number=account,
+                    symbol=symbol,
+                    quantity=qty,
+                    action="buy",
+                    order_type="limit",
+                    limit_price=100.00,
+                )
             )
 ```
 
@@ -340,10 +348,10 @@ except TradingError as e:
 | Exception | When Raised | Key Context Fields |
 |-----------|------------|-------------------|
 | **AuthenticationError** | Login failures, session issues | `invalid_credentials`, `rate_limited`, `session_validation_error` |
-| **TwoFactorRequired** | 2FA needed (base class) | `2fa_required`, `2fa_type` |
-| **SMSCodeRequired** | SMS verification needed | `2fa_type: "sms"` |
-| **TOTPCodeRequired** | TOTP app code needed | `2fa_type: "totp"` |
-| **AppNotificationRequired** | App approval needed | `2fa_type: "app_notification"` |
+| **TwoFactorRequiredError** | 2FA needed (base class) | `2fa_required`, `2fa_type` |
+| **SMSCodeRequiredError** | SMS verification needed | `2fa_type: "sms"` |
+| **TOTPCodeRequiredError** | TOTP app code needed | `2fa_type: "totp"` |
+| **AppNotificationRequiredError** | App approval needed | `2fa_type: "app_notification"` |
 | **TradingError** | Order/trading failures | `insufficient_funds`, `position_not_owned`, `account_restricted`, `invalid_order` |
 | **AccountError** | Account data retrieval issues, unreadable balances | `account_number`, `not_found`, `access_denied`, `field`, `text` |
 | **BrowserError** | Browser automation failures, including no usable Camoufox browser fetched (none, or an outdated one) | `url`, `selector`, `timeout`, `not_initialized`, `already_open`, `browser_not_fetched` |

@@ -140,7 +140,7 @@ async def test_auth_login_starts_browser_as_the_given_device():
     browser = Mock(start=AsyncMock(), goto=AsyncMock(side_effect=RuntimeError("stop")))
     auth = AsyncAuthModule(browser)
 
-    with pytest.raises(Exception):
+    with pytest.raises(AuthenticationError):
         await auth.login("user", "password", browser_state=state, fingerprint=FINGERPRINT)
 
     browser.start.assert_awaited_once_with(browser_state=state, fingerprint=FINGERPRINT)

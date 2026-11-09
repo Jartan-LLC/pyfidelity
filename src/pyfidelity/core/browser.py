@@ -77,8 +77,9 @@ def require_fetched_browser(executable_path: str | Path | None) -> None:
     if os.environ.get("CAMOUFOX_EXECUTABLE_PATH", "").strip():
         return
 
-    from camoufox.exceptions import CamoufoxNotInstalled, UnsupportedVersion
-    from camoufox.pkgman import camoufox_path
+    # Not at the top of the module: see the docstring.
+    from camoufox.exceptions import CamoufoxNotInstalled, UnsupportedVersion  # noqa: PLC0415
+    from camoufox.pkgman import camoufox_path  # noqa: PLC0415
 
     try:
         camoufox_path(download_if_missing=False)
@@ -168,10 +169,12 @@ class AsyncBrowserManager:
         self.page: Page | None = None
 
     async def __aenter__(self):
+        """Start the browser for an `async with` block."""
         await self.start()
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
+        """Close the browser when the `async with` block exits."""
         await self.close()
 
     @browser_operation("start")
@@ -268,7 +271,7 @@ class AsyncBrowserManager:
                 self.playwright = None
 
     @browser_operation("goto")
-    async def goto(self, url: str, timeout: int | None = None, wait_until: str = "load") -> None:
+    async def goto(self, url: str, timeout_ms: int | None = None, wait_until: str = "load") -> None:
         """Navigate to a URL with loading state management.
 
         Navigates to the specified URL and waits for page load completion,
@@ -276,7 +279,9 @@ class AsyncBrowserManager:
 
         Args:
             url: Target URL to navigate to.
-            timeout: Page load timeout in milliseconds. Uses config default if None.
+            timeout_ms: Page load timeout in milliseconds. Uses config default if None.
+            wait_until: Page load state to wait for ('load', 'domcontentloaded',
+                'networkidle', 'commit').
 
         Raises:
             BrowserError: If browser is not initialized, navigation fails, or timeout occurs.
@@ -288,19 +293,19 @@ class AsyncBrowserManager:
                 context={"not_initialized": True},
             )
 
-        timeout = timeout or config.timeouts.page_load
+        timeout_ms = timeout_ms or config.timeouts.page_load
 
-        await self.page.goto(url, timeout=timeout, wait_until=wait_until)
-        await self.wait_for_loading(state=wait_until, timeout=timeout)
+        await self.page.goto(url, timeout=timeout_ms, wait_until=wait_until)
+        await self.wait_for_loading(state=wait_until, timeout_ms=timeout_ms)
 
-    async def _wait_for_fidelity_loading(self, timeout: int | None = None) -> None:
+    async def _wait_for_fidelity_loading(self, timeout_ms: int | None = None) -> None:
         """Wait for common Fidelity loading indicators to disappear.
 
         Checks for known Fidelity loading selectors and waits for them to become
         hidden before proceeding.
 
         Args:
-            timeout: Wait timeout in milliseconds. Uses config default if None.
+            timeout_ms: Wait timeout in milliseconds. Uses config default if None.
 
         Raises:
             BrowserError: If browser is not initialized.
@@ -312,15 +317,15 @@ class AsyncBrowserManager:
                 context={"not_initialized": True},
             )
 
-        timeout = timeout or config.timeouts.element_wait
+        timeout_ms = timeout_ms or config.timeouts.element_wait
         loading_selectors = config.SELECTORS["fidelity_loading"]
 
         for selector in loading_selectors:
             if await self.is_visible(selector):
-                await self.wait_for_selector(selector, timeout=timeout, state="hidden")
+                await self.wait_for_selector(selector, timeout_ms=timeout_ms, state="hidden")
 
     @browser_operation("wait_for_loading")
-    async def wait_for_loading(self, state: str = "load", timeout: int | None = None) -> None:
+    async def wait_for_loading(self, state: str = "load", timeout_ms: int | None = None) -> None:
         """Wait for page load state and Fidelity-specific loading completion.
 
         Waits for the specified page load state, then waits for Fidelity loading
@@ -328,7 +333,7 @@ class AsyncBrowserManager:
 
         Args:
             state: Page load state to wait for ('load', 'domcontentloaded', 'networkidle').
-            timeout: Wait timeout in milliseconds. Uses config default if None.
+            timeout_ms: Wait timeout in milliseconds. Uses config default if None.
 
         Raises:
             BrowserError: If browser is not initialized or wait times out.
@@ -340,21 +345,21 @@ class AsyncBrowserManager:
                 context={"not_initialized": True},
             )
 
-        timeout = timeout or config.timeouts.page_load
+        timeout_ms = timeout_ms or config.timeouts.page_load
 
-        await self.page.wait_for_load_state(state, timeout=timeout)
+        await self.page.wait_for_load_state(state, timeout=timeout_ms)
         await self._wait_for_fidelity_loading()
         await asyncio.sleep(3)
 
     @browser_operation("wait_for_selector")
     async def wait_for_selector(
-        self, selector: str, timeout: int | None = None, state: str = "visible"
+        self, selector: str, timeout_ms: int | None = None, state: str = "visible"
     ) -> None:
         """Wait for an element to reach the specified state.
 
         Args:
             selector: CSS selector or XPath for the target element.
-            timeout: Wait timeout in milliseconds. Uses config default if None.
+            timeout_ms: Wait timeout in milliseconds. Uses config default if None.
             state: Element state to wait for ('visible', 'hidden', 'attached', 'detached').
 
         Raises:
@@ -367,17 +372,21 @@ class AsyncBrowserManager:
                 context={"not_initialized": True},
             )
 
-        timeout = timeout or config.timeouts.element_wait
+        timeout_ms = timeout_ms or config.timeouts.element_wait
 
-        await self.page.wait_for_selector(selector, timeout=timeout, state=state)
+        await self.page.wait_for_selector(selector, timeout=timeout_ms, state=state)
 
     @browser_operation("click")
-    async def click(self, selector: str, timeout: int | None = None, force: bool = False) -> None:
+    async def click(
+        self, selector: str, timeout_ms: int | None = None, force: bool = False
+    ) -> None:
         """Click an element identified by selector.
 
         Args:
             selector: CSS selector or XPath for the target element.
-            timeout: Click timeout in milliseconds. Uses config default if None.
+            timeout_ms: Click timeout in milliseconds. Uses config default if None.
+            force: Click even if Playwright's actionability checks (visible, stable,
+                enabled, receiving events) don't pass.
 
         Raises:
             BrowserError: If browser is not initialized, element not found, element not clickable, or timeout occurs.
@@ -389,12 +398,12 @@ class AsyncBrowserManager:
                 context={"not_initialized": True},
             )
 
-        timeout = timeout or config.timeouts.element_wait
+        timeout_ms = timeout_ms or config.timeouts.element_wait
 
-        await self.page.click(selector, timeout=timeout, force=force)
+        await self.page.click(selector, timeout=timeout_ms, force=force)
 
     @browser_operation("fill")
-    async def fill(self, selector: str, value: str, timeout: int | None = None) -> None:
+    async def fill(self, selector: str, value: str, timeout_ms: int | None = None) -> None:
         """Fill an input field with the specified value.
 
         Clears existing content and types the new value into the input field.
@@ -402,7 +411,7 @@ class AsyncBrowserManager:
         Args:
             selector: CSS selector or XPath for the input element.
             value: Text value to enter into the field.
-            timeout: Fill timeout in milliseconds. Uses config default if None.
+            timeout_ms: Fill timeout in milliseconds. Uses config default if None.
 
         Raises:
             BrowserError: If browser is not initialized, element not found, element not fillable, or timeout occurs.
@@ -414,12 +423,12 @@ class AsyncBrowserManager:
                 context={"not_initialized": True},
             )
 
-        timeout = timeout or config.timeouts.element_wait
+        timeout_ms = timeout_ms or config.timeouts.element_wait
 
-        await self.page.fill(selector, value, timeout=timeout)
+        await self.page.fill(selector, value, timeout=timeout_ms)
 
     @browser_operation("type_text")
-    async def type_text(self, selector: str, text: str, timeout: int | None = None) -> None:
+    async def type_text(self, selector: str, text: str, timeout_ms: int | None = None) -> None:
         """Type into an input field one key at a time, with human-like gaps.
 
         Unlike fill(), which inserts the whole value at once, this sends a key
@@ -431,7 +440,7 @@ class AsyncBrowserManager:
         Args:
             selector: CSS selector or XPath for the input element.
             text: Text to type. Never logged.
-            timeout: Wait timeout for the field in milliseconds. Uses config
+            timeout_ms: Wait timeout for the field in milliseconds. Uses config
                 default if None.
 
         Raises:
@@ -445,21 +454,21 @@ class AsyncBrowserManager:
                 context={"not_initialized": True},
             )
 
-        timeout = timeout or config.timeouts.element_wait
+        timeout_ms = timeout_ms or config.timeouts.element_wait
 
-        await self.page.click(selector, timeout=timeout)
-        await self.page.fill(selector, "", timeout=timeout)
+        await self.page.click(selector, timeout=timeout_ms)
+        await self.page.fill(selector, "", timeout=timeout_ms)
         for char in text:
             await self.page.keyboard.type(char)
-            await asyncio.sleep(random.uniform(0.06, 0.22))
+            await asyncio.sleep(random.uniform(0.06, 0.22))  # noqa: S311 -- typing jitter, not security
 
     @browser_operation("get_text")
-    async def get_text(self, selector: str, timeout: int | None = None) -> str:
+    async def get_text(self, selector: str, timeout_ms: int | None = None) -> str:
         """Get text content of an element.
 
         Args:
             selector: CSS selector or XPath for the target element.
-            timeout: Wait timeout in milliseconds. Uses config default if None.
+            timeout_ms: Wait timeout in milliseconds. Uses config default if None.
 
         Returns:
             Text content of the element, or empty string if no content.
@@ -474,18 +483,18 @@ class AsyncBrowserManager:
                 context={"not_initialized": True},
             )
 
-        timeout = timeout or config.timeouts.element_wait
+        timeout_ms = timeout_ms or config.timeouts.element_wait
 
         return await self.page.text_content(selector) or ""
 
     @browser_operation("select_option")
-    async def select_option(self, selector: str, value: str, timeout: int | None = None) -> None:
+    async def select_option(self, selector: str, value: str, timeout_ms: int | None = None) -> None:
         """Select an option from a dropdown element.
 
         Args:
             selector: CSS selector or XPath for the select element.
             value: Value of the option to select.
-            timeout: Selection timeout in milliseconds. Uses config default if None.
+            timeout_ms: Selection timeout in milliseconds. Uses config default if None.
 
         Raises:
             BrowserError: If browser is not initialized, element not found, option not found, or timeout occurs.
@@ -497,9 +506,9 @@ class AsyncBrowserManager:
                 context={"not_initialized": True},
             )
 
-        timeout = timeout or config.timeouts.element_wait
+        timeout_ms = timeout_ms or config.timeouts.element_wait
 
-        await self.page.select_option(selector, value, timeout=timeout)
+        await self.page.select_option(selector, value, timeout=timeout_ms)
 
     @browser_operation("locator")
     async def locator(self, selector: str) -> Locator:

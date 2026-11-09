@@ -16,10 +16,10 @@ The exception handling system follows these principles:
 ```
 FidelityAPIError (base)
 ├── AuthenticationError
-│   └── TwoFactorRequired
-│       ├── SMSCodeRequired
-│       ├── TOTPCodeRequired
-│       └── AppNotificationRequired
+│   └── TwoFactorRequiredError
+│       ├── SMSCodeRequiredError
+│       ├── TOTPCodeRequiredError
+│       └── AppNotificationRequiredError
 ├── TradingError
 ├── AccountError
 ├── BrowserError
