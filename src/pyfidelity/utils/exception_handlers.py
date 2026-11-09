@@ -6,7 +6,8 @@ Provides decorators and utilities for consistent exception wrapping at module bo
 import contextlib
 import functools
 import inspect
-from typing import Any
+from collections.abc import Awaitable, Callable
+from typing import Any, Concatenate
 
 from playwright.async_api import Error as PlaywrightError
 
@@ -44,9 +45,9 @@ def wrap_exceptions(exception_class: type[FidelityAPIError], operation: str):
         Decorated function that wraps external exceptions
     """
 
-    def decorator(func):
+    def decorator[**P](func: Callable[P, Any]) -> Callable[P, Awaitable[Any]]:
         @functools.wraps(func)
-        async def wrapper(*args, **kwargs):
+        async def wrapper(*args: P.args, **kwargs: P.kwargs) -> Any:
             logger = get_logger(func.__module__)
 
             try:
@@ -55,7 +56,7 @@ def wrap_exceptions(exception_class: type[FidelityAPIError], operation: str):
                 return func(*args, **kwargs)
             except (FidelityAPIError, exception_class) as exc:
                 # Check if this was wrapped by a decorator
-                if hasattr(exc, "_decorator_wrapped") and exc._decorator_wrapped:
+                if exc.decorator_wrapped:
                     # Already wrapped and logged - just re-raise
                     raise
                 # Not yet logged: log it
@@ -80,7 +81,7 @@ def wrap_exceptions(exception_class: type[FidelityAPIError], operation: str):
                     context=context,
                 )
                 # Mark as decorator-wrapped to prevent re-logging
-                wrapped._decorator_wrapped = True
+                wrapped.decorator_wrapped = True
                 # Use 'raise from' for proper exception chaining
                 raise wrapped from e
 
@@ -102,16 +103,18 @@ def browser_operation(operation: str):
         Decorated function that wraps Playwright exceptions with BrowserError
     """
 
-    def decorator(func):
+    def decorator[S, **P, R](
+        func: Callable[Concatenate[S, P], Awaitable[R]],
+    ) -> Callable[Concatenate[S, P], Awaitable[R]]:
         @functools.wraps(func)
-        async def wrapper(self, *args, **kwargs):
+        async def wrapper(self: S, *args: P.args, **kwargs: P.kwargs) -> R:
             logger = get_logger("pyfidelity.browser")
 
             try:
                 return await func(self, *args, **kwargs)
             except (FidelityAPIError, BrowserError) as exc:
                 # Check if this was wrapped by a decorator
-                if hasattr(exc, "_decorator_wrapped") and exc._decorator_wrapped:
+                if exc.decorator_wrapped:
                     # Already wrapped and logged - just re-raise
                     raise
                 # Not yet logged: log it
@@ -124,15 +127,16 @@ def browser_operation(operation: str):
                 raise
             except Exception as e:
                 # Create rich context for browser errors
-                context = {
+                context: dict[str, Any] = {
                     "operation": operation,
                 }
 
                 # Add URL if page is available
-                if hasattr(self, "page") and self.page:
+                page = getattr(self, "page", None)
+                if page:
                     # The page might be closed or invalid.
                     with contextlib.suppress(Exception):
-                        context["url"] = self.page.url
+                        context["url"] = page.url
 
                 # Add selector if it's the first argument
                 if args and isinstance(args[0], str):
@@ -152,7 +156,7 @@ def browser_operation(operation: str):
                     context=context,
                 )
                 # Mark as decorator-wrapped to prevent re-logging
-                browser_error._decorator_wrapped = True
+                browser_error.decorator_wrapped = True
                 # Proper chaining with 'from'
                 raise browser_error from e
 
@@ -161,7 +165,9 @@ def browser_operation(operation: str):
     return decorator
 
 
-def _build_safe_context(func, args, kwargs) -> dict[str, Any]:
+def _build_safe_context(
+    func: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str, Any]
+) -> dict[str, Any]:
     """Build context using explicit sanitization methods when available.
 
     Args:
@@ -172,7 +178,7 @@ def _build_safe_context(func, args, kwargs) -> dict[str, Any]:
     Returns:
         Dictionary of sanitized context data
     """
-    context = {}
+    context: dict[str, Any] = {}
 
     # If context building fails, return what was built rather than failing.
     with contextlib.suppress(Exception):
@@ -215,16 +221,18 @@ def auth_operation(operation: str):
         Decorated function that wraps exceptions with AuthenticationError
     """
 
-    def decorator(func):
+    def decorator[S, **P, R](
+        func: Callable[Concatenate[S, P], Awaitable[R]],
+    ) -> Callable[Concatenate[S, P], Awaitable[R]]:
         @functools.wraps(func)
-        async def wrapper(self, *args, **kwargs):
+        async def wrapper(self: S, *args: P.args, **kwargs: P.kwargs) -> R:
             logger = get_logger("pyfidelity.auth")
 
             try:
                 return await func(self, *args, **kwargs)
             except (FidelityAPIError, AuthenticationError) as exc:
                 # Check if this was wrapped by a decorator
-                if hasattr(exc, "_decorator_wrapped") and exc._decorator_wrapped:
+                if exc.decorator_wrapped:
                     # Already wrapped and logged - just re-raise
                     raise
                 # Not yet logged: log it
@@ -250,7 +258,7 @@ def auth_operation(operation: str):
                     context=context,
                 )
                 # Mark as decorator-wrapped to prevent re-logging
-                auth_error._decorator_wrapped = True
+                auth_error.decorator_wrapped = True
                 raise auth_error from e
 
         return wrapper
@@ -270,16 +278,18 @@ def trading_operation(operation: str):
         Decorated function that wraps exceptions with TradingError
     """
 
-    def decorator(func):
+    def decorator[S, **P, R](
+        func: Callable[Concatenate[S, P], Awaitable[R]],
+    ) -> Callable[Concatenate[S, P], Awaitable[R]]:
         @functools.wraps(func)
-        async def wrapper(self, *args, **kwargs):
+        async def wrapper(self: S, *args: P.args, **kwargs: P.kwargs) -> R:
             logger = get_logger("pyfidelity.trading")
 
             try:
                 return await func(self, *args, **kwargs)
             except (FidelityAPIError, TradingError) as exc:
                 # Check if this was wrapped by a decorator
-                if hasattr(exc, "_decorator_wrapped") and exc._decorator_wrapped:
+                if exc.decorator_wrapped:
                     # Already wrapped and logged - just re-raise
                     raise
                 # Not yet logged: log it
@@ -305,7 +315,7 @@ def trading_operation(operation: str):
                     context=context,
                 )
                 # Mark as decorator-wrapped to prevent re-logging
-                trading_error._decorator_wrapped = True
+                trading_error.decorator_wrapped = True
                 raise trading_error from e
 
         return wrapper
@@ -325,16 +335,18 @@ def account_operation(operation: str):
         Decorated function that wraps exceptions with AccountError
     """
 
-    def decorator(func):
+    def decorator[S, **P, R](
+        func: Callable[Concatenate[S, P], Awaitable[R]],
+    ) -> Callable[Concatenate[S, P], Awaitable[R]]:
         @functools.wraps(func)
-        async def wrapper(self, *args, **kwargs):
+        async def wrapper(self: S, *args: P.args, **kwargs: P.kwargs) -> R:
             logger = get_logger("pyfidelity.accounts")
 
             try:
                 return await func(self, *args, **kwargs)
             except (FidelityAPIError, AccountError) as exc:
                 # Check if this was wrapped by a decorator
-                if hasattr(exc, "_decorator_wrapped") and exc._decorator_wrapped:
+                if exc.decorator_wrapped:
                     # Already wrapped and logged - just re-raise
                     raise
                 # Not yet logged: log it
@@ -360,7 +372,7 @@ def account_operation(operation: str):
                     context=context,
                 )
                 # Mark as decorator-wrapped to prevent re-logging
-                account_error._decorator_wrapped = True
+                account_error.decorator_wrapped = True
                 raise account_error from e
 
         return wrapper

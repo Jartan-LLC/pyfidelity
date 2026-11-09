@@ -45,14 +45,14 @@ class Account:
     available_cash: Decimal | None
 
     # Optional fields
-    positions: list[Position] = field(default_factory=list)
+    positions: list[Position] = field(default_factory=list[Position])
     last_updated: datetime | None = None
     # Field name ("total_value", "available_cash") -> the error that left it
     # None. Filled only by get_accounts(allow_unreadable_balances=True) and
     # get_simple_accounts(allow_unreadable_balances=True). An AccountError
     # compares by identity, so Accounts from separate reads compare unequal
     # while either holds one.
-    balance_errors: dict[str, AccountError] = field(default_factory=dict)
+    balance_errors: dict[str, AccountError] = field(default_factory=dict[str, AccountError])
 
     # def __post_init__(self):
     #     """Validate and normalize account data after initialization."""

@@ -9,17 +9,23 @@ import os
 import platform
 import random
 import warnings
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
+from types import TracebackType
+from typing import Any, Literal, Self, cast, overload
 
-from camoufox import AsyncNewBrowser
+# camoufox's own annotation leaves AsyncNewBrowser's **kwargs untyped.
+from camoufox import AsyncNewBrowser  # pyright: ignore[reportUnknownVariableType]
 from camoufox._warnings import LeakWarning
 from camoufox.fingerprints import generate_fingerprint
 from playwright.async_api import (
     Browser,
     BrowserContext,
+    Cookie,
+    Download,
     Locator,
     Page,
+    StorageState,
     async_playwright,
 )
 
@@ -161,25 +167,32 @@ class AsyncBrowserManager:
         self.headless = headless if headless is not None else config.browser.headless
         self.timezone_id = timezone_id
         self.executable_path = unset_if_blank(executable_path)
-        self.fingerprint: dict | None = None
+        self.fingerprint: dict[str, Any] | None = None
 
         self.playwright = None
         self.browser: Browser | None = None
         self.context: BrowserContext | None = None
         self.page: Page | None = None
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> Self:
         """Start the browser for an `async with` block."""
         await self.start()
         return self
 
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
         """Close the browser when the `async with` block exits."""
         await self.close()
 
     @browser_operation("start")
     async def start(
-        self, browser_state: dict | None = None, fingerprint: dict | None = None
+        self,
+        browser_state: dict[str, Any] | None = None,
+        fingerprint: dict[str, Any] | None = None,
     ) -> None:
         """Start Camoufox and create a context with optional state restoration.
 
@@ -227,7 +240,8 @@ class AsyncBrowserManager:
             # Set on the context, not in AsyncNewBrowser's config, where a
             # timezone raises Camoufox's geolocation LeakWarning.
             self.context = await self.browser.new_context(
-                storage_state=browser_state, timezone_id=self.timezone_id
+                storage_state=cast("StorageState | None", browser_state),
+                timezone_id=self.timezone_id,
             )
             self.page = await self.context.new_page()
         except BaseException:
@@ -271,7 +285,12 @@ class AsyncBrowserManager:
                 self.playwright = None
 
     @browser_operation("goto")
-    async def goto(self, url: str, timeout_ms: int | None = None, wait_until: str = "load") -> None:
+    async def goto(
+        self,
+        url: str,
+        timeout_ms: int | None = None,
+        wait_until: Literal["domcontentloaded", "load", "networkidle"] = "load",
+    ) -> None:
         """Navigate to a URL with loading state management.
 
         Navigates to the specified URL and waits for page load completion,
@@ -281,7 +300,7 @@ class AsyncBrowserManager:
             url: Target URL to navigate to.
             timeout_ms: Page load timeout in milliseconds. Uses config default if None.
             wait_until: Page load state to wait for ('load', 'domcontentloaded',
-                'networkidle', 'commit').
+                'networkidle'); wait_for_loading() waits for it again.
 
         Raises:
             BrowserError: If browser is not initialized, navigation fails, or timeout occurs.
@@ -318,14 +337,17 @@ class AsyncBrowserManager:
             )
 
         timeout_ms = timeout_ms or config.timeouts.element_wait
-        loading_selectors = config.SELECTORS["fidelity_loading"]
 
-        for selector in loading_selectors:
+        for selector in config.LOADING_SELECTORS:
             if await self.is_visible(selector):
                 await self.wait_for_selector(selector, timeout_ms=timeout_ms, state="hidden")
 
     @browser_operation("wait_for_loading")
-    async def wait_for_loading(self, state: str = "load", timeout_ms: int | None = None) -> None:
+    async def wait_for_loading(
+        self,
+        state: Literal["domcontentloaded", "load", "networkidle"] = "load",
+        timeout_ms: int | None = None,
+    ) -> None:
         """Wait for page load state and Fidelity-specific loading completion.
 
         Waits for the specified page load state, then waits for Fidelity loading
@@ -353,7 +375,10 @@ class AsyncBrowserManager:
 
     @browser_operation("wait_for_selector")
     async def wait_for_selector(
-        self, selector: str, timeout_ms: int | None = None, state: str = "visible"
+        self,
+        selector: str,
+        timeout_ms: int | None = None,
+        state: Literal["attached", "detached", "hidden", "visible"] = "visible",
     ) -> None:
         """Wait for an element to reach the specified state.
 
@@ -595,8 +620,21 @@ class AsyncBrowserManager:
 
         await self.page.keyboard.press(key)
 
+    # Type-only declarations of the two ways to call expect_download, so a type
+    # checker knows which one returns a Download. The decorated definition after
+    # them is the one that runs.
+    @overload
+    async def expect_download(self, callback: Callable[[], Awaitable[object]]) -> Download: ...
+
+    @overload
+    async def expect_download(
+        self, callback: None = None
+    ) -> contextlib.AbstractAsyncContextManager[Any]: ...
+
     @browser_operation("expect_download")
-    async def expect_download(self, callback=None):
+    async def expect_download(
+        self, callback: Callable[[], Awaitable[object]] | None = None
+    ) -> Download | contextlib.AbstractAsyncContextManager[Any]:
         """Handle download operations with callback or async context manager.
 
         Args:
@@ -748,7 +786,7 @@ class AsyncBrowserManager:
         return self.page.get_by_text(text, exact=exact)
 
     @browser_operation("get_cookies")
-    async def get_cookies(self) -> list[dict[str, Any]]:
+    async def get_cookies(self) -> list[Cookie]:
         """Get all cookies from the current browser context.
 
         Returns:
@@ -767,7 +805,7 @@ class AsyncBrowserManager:
         return await self.context.cookies()
 
     @browser_operation("get_state")
-    async def get_state(self) -> dict:
+    async def get_state(self) -> dict[str, Any]:
         """Extract current browser state for session saving.
 
         Captures browser context state including cookies, local storage,
@@ -786,7 +824,8 @@ class AsyncBrowserManager:
                 context={"not_initialized": True},
             )
 
-        return await self.context.storage_state()
+        # Saved to the session file as JSON, so callers handle it as a plain dict.
+        return cast("dict[str, Any]", await self.context.storage_state())
 
     @property
     def url(self) -> str:

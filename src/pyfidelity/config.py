@@ -5,7 +5,7 @@ Centralizes URLs, selectors, timeouts, and other configuration settings.
 
 import os
 from dataclasses import dataclass, field
-from typing import ClassVar
+from typing import Any, ClassVar
 
 
 @dataclass
@@ -46,8 +46,15 @@ class FidelityConfig:
     TRADE_URL = f"{BASE_URL}/ftgw/digital/trade-equity/index/orderEntry"
     TRANSFER_URL = f"{BASE_URL}/ftgw/digital/transfer/?quicktransfer=cash-shares"
 
+    # Fidelity's loading spinners; the browser waits for each to be hidden.
+    LOADING_SELECTORS: ClassVar[tuple[str, ...]] = (
+        ".pvd-spinner__mask-inner",
+        ".loading-spinner-mask-after",
+        "pvd-loading-spinner",
+    )
+
     # CSS Selectors
-    SELECTORS: ClassVar[dict[str, str | list[str]]] = {
+    SELECTORS: ClassVar[dict[str, str]] = {
         # Login page
         "username_input": "#dom-username-input",
         "password_input": "#dom-pswd-input",
@@ -73,12 +80,6 @@ class FidelityConfig:
         "try_another_way_link": 'a:has-text("Try another way")',
         "text_me_button": 'button:has-text("Text me the code")',
         "sms_code_input": 'input[placeholder="XXXXXX"]',
-        # Navigation
-        "fidelity_loading": [
-            ".pvd-spinner__mask-inner",
-            ".loading-spinner-mask-after",
-            "pvd-loading-spinner",
-        ],
         # Account page
         "account_dropdown": "#eq-ticket-account-label",
         "available_actions_button": 'button:has-text("Available Actions")',
@@ -157,7 +158,7 @@ class FidelityConfig:
         config.timeouts.page_load = 15000
         return config
 
-    def update(self, **kwargs) -> None:
+    def update(self, **kwargs: Any) -> None:
         """Update configuration with provided values."""
         for key, value in kwargs.items():
             if hasattr(self, key):

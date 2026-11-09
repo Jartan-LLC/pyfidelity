@@ -182,8 +182,9 @@ class AsyncTradingModule:
         # Validate type
         order.order_type = validate_order_type(order.order_type)
 
-        # Validate dry
-        if not isinstance(order.dry, bool):
+        # Validate dry at runtime too: a truthy non-bool (e.g. "false") must not
+        # reach a live order.
+        if not isinstance(order.dry, bool):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise ValidationError(f"Invalid dry: {order.dry}")
 
         # Check limit price provided if type is limit order

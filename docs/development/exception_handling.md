@@ -77,22 +77,22 @@ async def fetch_data(url: str):
 2. **Already-wrapped exceptions pass through** - Prevents double-wrapping
 3. **Full logging at boundaries** - Includes traceback via `exc_info=True`
 4. **Automatic context building** - Extracts safe parameter data
-5. **Business logic exceptions are logged** - Uses `_decorator_wrapped` marker to distinguish
+5. **Business logic exceptions are logged** - Uses `decorator_wrapped` marker to distinguish
 
 ### How Decorators Handle Exceptions
 
-The decorators use a `_decorator_wrapped` marker to distinguish between:
+The decorators use a `decorator_wrapped` marker to distinguish between:
 - **Business logic exceptions**: Raised intentionally in our code (logged)
 - **Decorator-wrapped exceptions**: Already wrapped by a decorator (not re-logged)
 
 ```python
 # When a decorator wraps an external exception:
 wrapped = BrowserError("Browser operation failed")
-wrapped._decorator_wrapped = True  # Marked as decorator-created
+wrapped.decorator_wrapped = True  # Marked as decorator-created
 
 # When checking if we should log:
 except BrowserError as exc:
-    if hasattr(exc, '_decorator_wrapped') and exc._decorator_wrapped:
+    if exc.decorator_wrapped:
         # Already wrapped and logged - just re-raise
         raise
     else:

@@ -14,6 +14,11 @@ Say what they must do to upgrade, if anything.
 Put a breaking change first under its heading, starting with "Breaking:".
 -->
 
+### Added
+
+- pyfidelity ships its type annotations (`py.typed`), so type checkers such as pyright and mypy
+  check your calls against them.
+
 ### Changed
 
 - Breaking: pyfidelity requires Python 3.13 or later; Python 3.10, 3.11 and 3.12 are no longer
@@ -29,6 +34,8 @@ Put a breaking change first under its heading, starting with "Breaking:".
 - Breaking: `AsyncBrowserManager`'s methods take `timeout_ms` instead of `timeout` (still in
   milliseconds).
 - Breaking: `validate_order_type()` takes `order_type` instead of `type`.
+- Breaking: the loading-spinner selectors moved from `FidelityConfig.SELECTORS["fidelity_loading"]`
+  to `FidelityConfig.LOADING_SELECTORS`, a tuple.
 
 ### Removed
 
@@ -43,5 +50,8 @@ Put a breaking change first under its heading, starting with "Breaking:".
 
 - `FidelityConfig.for_testing()` no longer raises `AttributeError`, and neither it nor
   `FidelityConfig.from_env()` changes the browser and timeout settings of other configs.
+- A NaN quantity, price, percentage or number raises `ValidationError` instead of
+  `decimal.InvalidOperation`, and `validate_positive_number()` and `validate_range()` reject
+  Infinity.
 
 [Unreleased]: https://github.com/Jartan-LLC/pyfidelity/commits/main

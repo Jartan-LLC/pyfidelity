@@ -4,6 +4,10 @@ Provides input validation functions for common data types used throughout
 the API.
 """
 
+# The validators check their input's type at runtime for callers without a type
+# checker, so checks their annotations already promise are deliberate here.
+# pyright: reportUnnecessaryIsInstance=false, reportUnnecessaryComparison=false
+
 import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -17,6 +21,16 @@ MAX_PRICE_DECIMALS = 4
 MAX_PERCENTAGE = 100
 US_PHONE_DIGITS = 10
 US_PHONE_DIGITS_WITH_COUNTRY_CODE = 11
+
+
+def _require_finite(value: Decimal, name: str) -> None:
+    """Raise ValidationError for NaN or Infinity.
+
+    NaN fails every ordering comparison with decimal.InvalidOperation, so this
+    runs before a validator compares the value.
+    """
+    if not value.is_finite():
+        raise ValidationError(f"{name} must be a finite number")
 
 
 def validate_symbol(symbol: str) -> str:
@@ -102,6 +116,7 @@ def validate_quantity(quantity: int | float | str | Decimal) -> Decimal:
             decimal_quantity = Decimal(str(quantity))
     except (InvalidOperation, ValueError) as e:
         raise ValidationError(f"Invalid quantity format: {quantity}") from e
+    _require_finite(decimal_quantity, "Quantity")
 
     # Validate range
     if decimal_quantity <= 0:
@@ -112,7 +127,8 @@ def validate_quantity(quantity: int | float | str | Decimal) -> Decimal:
         raise ValidationError("Quantity exceeds maximum allowed value")
 
     # Check decimal places (most brokers allow up to 6 decimal places for fractional shares)
-    if decimal_quantity.as_tuple().exponent < -MAX_QUANTITY_DECIMALS:
+    exponent = decimal_quantity.as_tuple().exponent
+    if isinstance(exponent, int) and exponent < -MAX_QUANTITY_DECIMALS:
         raise ValidationError("Quantity has too many decimal places (max 6)")
 
     return decimal_quantity
@@ -171,6 +187,7 @@ def validate_price(price: int | float | str | Decimal) -> Decimal:
             decimal_price = Decimal(str(price))
     except (InvalidOperation, ValueError) as e:
         raise ValidationError(f"Invalid price format: {price}") from e
+    _require_finite(decimal_price, "Price")
 
     # Validate range
     if decimal_price <= 0:
@@ -181,7 +198,8 @@ def validate_price(price: int | float | str | Decimal) -> Decimal:
         raise ValidationError("Price exceeds maximum allowed value")
 
     # Check decimal places (prices typically have 2-4 decimal places)
-    if decimal_price.as_tuple().exponent < -MAX_PRICE_DECIMALS:
+    exponent = decimal_price.as_tuple().exponent
+    if isinstance(exponent, int) and exponent < -MAX_PRICE_DECIMALS:
         raise ValidationError("Price has too many decimal places (max 4)")
 
     return decimal_price
@@ -212,6 +230,7 @@ def validate_percentage(percentage: int | float | str | Decimal) -> Decimal:
             decimal_percentage = Decimal(str(percentage))
     except (InvalidOperation, ValueError) as e:
         raise ValidationError(f"Invalid percentage format: {percentage}") from e
+    _require_finite(decimal_percentage, "Percentage")
 
     # Auto-detect format and normalize to 0-100
     if 0 <= decimal_percentage <= 1:
@@ -358,6 +377,7 @@ def validate_positive_number(
             decimal_value = Decimal(str(value))
     except (InvalidOperation, ValueError) as e:
         raise ValidationError(f"Invalid {field_name.lower()} format: {value}") from e
+    _require_finite(decimal_value, field_name)
 
     if decimal_value <= 0:
         raise ValidationError(f"{field_name} must be positive")
@@ -396,6 +416,7 @@ def validate_range(
             decimal_value = Decimal(str(value))
     except (InvalidOperation, ValueError) as e:
         raise ValidationError(f"Invalid {field_name.lower()} format: {value}") from e
+    _require_finite(decimal_value, field_name)
 
     if min_value is not None:
         min_decimal = Decimal(str(min_value))

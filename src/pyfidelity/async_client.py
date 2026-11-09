@@ -13,6 +13,8 @@ import tempfile
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from types import TracebackType
+from typing import Any, Self
 
 from pyfidelity.core.accounts import AsyncAccountModule
 from pyfidelity.core.auth import FINGERPRINT_METADATA_KEY, AsyncAuthModule
@@ -107,7 +109,7 @@ class FidelityAsyncClient:
         self.accounts = AsyncAccountModule(self.browser)
         self.trading = AsyncTradingModule(self.browser)
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> Self:
         """Async context manager entry.
 
         Returns:
@@ -115,7 +117,12 @@ class FidelityAsyncClient:
         """
         return self
 
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
         """Async context manager exit with automatic cleanup.
 
         Args:
@@ -323,7 +330,7 @@ class FidelityAsyncClient:
 
     # Session management methods
 
-    def _saved_device(self) -> tuple[dict | None, dict | None]:
+    def _saved_device(self) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
         """Get the device a fresh login should present: its cookies and fingerprint.
 
         A real browser keeps its persistent cookies after a session ends, so
@@ -356,7 +363,8 @@ class FidelityAsyncClient:
                 ],
                 "origins": state.get("origins", []),
             }
-            fingerprint = (saved.get("metadata") or {}).get(FINGERPRINT_METADATA_KEY)
+            metadata: dict[str, Any] = saved.get("metadata") or {}
+            fingerprint = metadata.get(FINGERPRINT_METADATA_KEY)
             return browser_state, fingerprint
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
             logger.warning("Ignoring unreadable session file %s: %r", self.session_file_path, e)
@@ -384,7 +392,7 @@ class FidelityAsyncClient:
         session_data = await self.auth.get_current_session_data()
 
         # Convert SessionData to dict for JSON serialization (dynamic)
-        session_dict = {}
+        session_dict: dict[str, Any] = {}
         for field_name, field_value in session_data.__dict__.items():
             if isinstance(field_value, datetime):
                 # Convert datetime objects to ISO format strings
@@ -396,28 +404,29 @@ class FidelityAsyncClient:
                 # All other types (str, bool, dict, etc.)
                 session_dict[field_name] = field_value
 
-        await asyncio.to_thread(self._write_session_file, session_dict)
+        await asyncio.to_thread(self._write_session_file, self.session_file_path, session_dict)
 
         self._session_file_in_use = True
         return True
 
-    def _write_session_file(self, session_dict: dict) -> None:
-        """Write `session_dict` to the session file, creating its directory.
+    @staticmethod
+    def _write_session_file(path: Path, session_dict: dict[str, Any]) -> None:
+        """Write `session_dict` to `path`, creating its directory.
 
         Writes a temporary file and swaps it in, so a crash mid-write leaves the
         previous session intact instead of a truncated file that breaks
         load_session() on every later run.
         """
-        self.session_file_path.parent.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp_path = tempfile.mkstemp(
-            dir=self.session_file_path.parent,
-            prefix=f".{self.session_file_path.name}.",
+            dir=path.parent,
+            prefix=f".{path.name}.",
             suffix=".tmp",
         )
         try:
             with os.fdopen(fd, "w") as f:
                 json.dump(session_dict, f, indent=2)
-            Path(tmp_path).replace(self.session_file_path)
+            Path(tmp_path).replace(path)
         except BaseException:
             # Keep the original error, not a cleanup failure
             with contextlib.suppress(OSError):
@@ -455,7 +464,7 @@ class FidelityAsyncClient:
         session_dict = json.loads(await asyncio.to_thread(self.session_file_path.read_text))
 
         # Convert dict back to SessionData (dynamic)
-        session_kwargs = {}
+        session_kwargs: dict[str, Any] = {}
         for field_name, field_value in session_dict.items():
             if (
                 field_name in ["created_at", "last_validated_at", "expires_at"]
