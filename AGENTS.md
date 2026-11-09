@@ -24,12 +24,12 @@ heading is what prompts adding one. -->
 
 ## Verify
 
-Run `make check` before declaring work done — it runs CI's typecheck, test and build
+Run `make check` before declaring work done — it runs CI's lint, typecheck, test and build
 checks, and the advisory dependency audit:
 
 ```bash
 make check
 ```
 
-Individual targets (`make typecheck`, `make test`) speed up the inner loop; `make help`
-lists them.
+Individual targets (`make lint`, `make typecheck`, `make test`) speed up the inner loop;
+`make help` lists them.

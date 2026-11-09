@@ -38,7 +38,8 @@ liza tui
 ```
 
 `--post-worktree-cmd` gives each task worktree its own `.venv`, which every `make` target
-there uses, and runs `make install` in it. Liza's
+there uses, and runs `make install` in it. That install skips the git hook: Liza sets the
+worktree's `core.hooksPath`, and `pre-commit install` refuses to run with it set. Liza's
 [Getting Started](https://github.com/liza-mas/liza/blob/main/GETTING_STARTED.md) covers
 the rest of the run: checkpoints, the operator session, logs.
 

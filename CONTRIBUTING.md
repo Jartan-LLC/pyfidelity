@@ -7,11 +7,13 @@ uv venv        # skip with an environment already active
 make install
 ```
 
-`make install` installs the project's dependencies and the gate tools; rerun it after
-dependencies change. Make targets find the environment themselves; activate `.venv` only if
-you want `pytest` directly on your shell's PATH.
+`make install` installs the project's dependencies and the gate tools, and wires the
+pre-commit hook; rerun it after dependencies change. Make targets find the environment
+themselves; activate `.venv` only if you want `pytest` directly on your shell's PATH.
 
 Requires Python 3.13+ and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+`make lint` runs the [pre-commit](https://pre-commit.com/) hooks; actionlint and lychee run
+in Docker.
 
 ## Verify before opening a PR
 
@@ -19,7 +21,7 @@ Requires Python 3.13+ and [uv](https://docs.astral.sh/uv/getting-started/install
 make check
 ```
 
-Runs CI's typecheck, test and build checks, which must pass before merge. It also runs the
+Runs CI's lint, typecheck, test and build checks, which must pass before merge. It also runs the
 dependency audit, which is advisory. CI alone runs the tests on each supported Python.
 
 `make check` doesn't run the integration tests: they log in to a real Fidelity account, so
