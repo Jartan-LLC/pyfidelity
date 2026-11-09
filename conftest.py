@@ -6,8 +6,10 @@ root one always, `tests/integration/conftest.py` only when a path on the command
 leads to it. Here, `pytest -m integration --auth-method …` accepts the options.
 """
 
+import pytest
 
-def pytest_addoption(parser):
+
+def pytest_addoption(parser: pytest.Parser) -> None:
     """Add custom command line options."""
     parser.addoption(
         "--auth-method",

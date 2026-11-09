@@ -147,6 +147,16 @@ pythonVersion = "3.13"
 # untyped third-party deps get noisy.
 typeCheckingMode = "strict"
 
+# Tests exercise internals and check at runtime what the annotations promise.
+# extraPaths keeps the repo root importable: an environment's root is also its
+# import root, which would hide the `tests` package from its own modules.
+[[tool.pyright.executionEnvironments]]
+root = "tests"
+extraPaths = ["."]
+reportPrivateUsage = false
+reportUnnecessaryIsInstance = false
+reportUnnecessaryComparison = false
+
 [tool.codespell]
 # Skip generated/legal/vendored text. Add false positives via:
 #   ignore-words-list = "word1,word2"

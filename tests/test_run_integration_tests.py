@@ -14,7 +14,7 @@ from run_integration_tests import build_pytest_args
 pytestmark = pytest.mark.unit
 
 
-def runner_args(verbose):
+def runner_args(verbose: bool) -> Namespace:
     return Namespace(
         test_types=["accounts", "trading"],
         auth_method="auto",
@@ -27,7 +27,7 @@ def runner_args(verbose):
 
 
 @pytest.mark.parametrize(("verbose", "tb"), [(True, "--tb=native"), (False, "--tb=short")])
-def test_traceback_style_never_prints_frame_arguments_or_locals(verbose, tb):
+def test_traceback_style_never_prints_frame_arguments_or_locals(verbose: bool, tb: str) -> None:
     cmd = build_pytest_args(runner_args(verbose))
 
     assert [arg for arg in cmd if arg.startswith("--tb")] == [tb]

@@ -17,8 +17,8 @@ install:  ## Install the project, its dev and docs groups, and the gate tools in
 	uv sync --locked --all-groups --inexact
 	uv pip install --python .venv -r ci/requirements.txt
 
-typecheck:  ## Static type check of src (pyright, strict)
-	pyright src
+typecheck:  ## Static type check (pyright, strict)
+	pyright
 
 test:  ## Run the unit suite (matches CI: excludes integration-marked tests)
 	pytest -m "not integration"

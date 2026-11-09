@@ -21,7 +21,7 @@ project_root = Path(__file__).parent
 sys.path.insert(0, str(project_root))
 
 
-def get_test_files(test_types):
+def get_test_files(test_types: list[str]) -> list[str]:
     """Returns filtered test files based on test types.
 
     Args:
@@ -42,7 +42,7 @@ def get_test_files(test_types):
     return test_files
 
 
-def confirm_live_trading():
+def confirm_live_trading() -> bool:
     """Interactive confirmation for live trading mode.
 
     Returns:
@@ -63,7 +63,7 @@ def confirm_live_trading():
         print("Please enter 'yes' or 'no'")
 
 
-def build_pytest_args(args):
+def build_pytest_args(args: argparse.Namespace) -> list[str]:
     """Constructs pytest command arguments.
 
     Args:
@@ -112,7 +112,7 @@ def build_pytest_args(args):
     return cmd
 
 
-def run_integration_tests(args):
+def run_integration_tests(args: argparse.Namespace) -> bool:
     """Run integration tests based on provided arguments.
 
     Args:
@@ -158,7 +158,7 @@ def run_integration_tests(args):
     return False
 
 
-def main():
+def main() -> int:
     """Parse the command line, run the integration tests and return the exit status."""
     parser = argparse.ArgumentParser(
         description="Run integration tests with session management",

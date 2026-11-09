@@ -22,7 +22,7 @@ from pyfidelity import (
 
 def validate_order_data(order: Order) -> list[str]:  # noqa: PLR0912 -- a check per field
     """Validate basic order data structure and return any errors."""
-    errors = []
+    errors: list[str] = []
 
     # Check required fields exist and are not None
     if not order.account_number:
@@ -268,8 +268,9 @@ async def test_place_order_with_string_parameters(
             account_number=test_account_number,
             symbol=test_ticker,
             quantity=Decimal(1),
-            action="buy",  # String instead of enum
-            order_type="market",  # String instead of enum
+            # Strings instead of enums: the validators normalize them at runtime.
+            action="buy",  # pyright: ignore[reportArgumentType]
+            order_type="market",  # pyright: ignore[reportArgumentType]
             dry=True,
             push_penny=True,
         )
@@ -316,8 +317,8 @@ async def test_place_order_extended_hours(
 async def test_place_order_penny_stock_handling(
     client: FidelityAsyncClient,
     test_account_number: str,
-    penny_stock_ticker,
-    penny_stock_price,
+    penny_stock_ticker: str,
+    penny_stock_price: Decimal,
 ):
     """Test placing an order with penny stock handling enabled. (Dry mode only)"""
     # This test only runs in dry mode for safety
@@ -490,12 +491,13 @@ async def test_limit_order_requires_price(
 @pytest.mark.integration
 @pytest.mark.trading
 @pytest.mark.asyncio
-async def test_authentication_required(request, test_account_number: str, test_ticker: str):
+async def test_authentication_required(
+    request: pytest.FixtureRequest, test_account_number: str, test_ticker: str
+):
     """Test that trading operations require authentication."""
 
     # Get headless mode from pytest command line
-    headless_str = request.config.getoption("--headless")
-    headless = headless_str.lower() == "true"
+    headless = request.config.getoption("--headless") == "true"
 
     # Create a new unauthenticated client
     async with FidelityAsyncClient(headless=headless) as unauthenticated_client:

@@ -19,12 +19,12 @@ import pytest
 from pyfidelity.config import config
 from pyfidelity.core.accounts import AsyncAccountModule
 from pyfidelity.exceptions import AccountError, BrowserError
-from pyfidelity.models.position import PositionType
+from pyfidelity.models.position import Position, PositionType
 
 
-def parse(text):
-    """Call the parser as an unbound helper (it touches no instance state)."""
-    return AsyncAccountModule._parse_account_number_and_nickname(None, text)
+def parse(text: str) -> tuple[str, str] | None:
+    """Call the parser on a module with a stub browser (it touches no browser state)."""
+    return AsyncAccountModule(Mock())._parse_account_number_and_nickname(text)
 
 
 # Whitespace captured from the pvd-select shadow DOM on the "Move money" page;
@@ -58,7 +58,7 @@ NON_ACCOUNT_OPTIONS = [
 @pytest.mark.unit
 @pytest.mark.accounts
 @pytest.mark.parametrize(("text", "expected"), SHADOW_DOM_OPTIONS)
-def test_parses_shadow_dom_option_text(text, expected):
+def test_parses_shadow_dom_option_text(text: str, expected: tuple[str, str]):
     """Option text wrapped in newlines and indentation still parses."""
     assert parse(text) == expected
 
@@ -66,7 +66,7 @@ def test_parses_shadow_dom_option_text(text, expected):
 @pytest.mark.unit
 @pytest.mark.accounts
 @pytest.mark.parametrize(("text", "expected"), LEGACY_OPTIONS)
-def test_parses_legacy_option_text(text, expected):
+def test_parses_legacy_option_text(text: str, expected: tuple[str, str]):
     """The pre-redesign single-line format is unaffected."""
     assert parse(text) == expected
 
@@ -74,7 +74,7 @@ def test_parses_legacy_option_text(text, expected):
 @pytest.mark.unit
 @pytest.mark.accounts
 @pytest.mark.parametrize("text", NON_ACCOUNT_OPTIONS)
-def test_rejects_non_account_options(text):
+def test_rejects_non_account_options(text: str):
     """Placeholders, linked banks and action entries are not accounts."""
     assert parse(text) is None
 
@@ -82,9 +82,10 @@ def test_rejects_non_account_options(text):
 @pytest.mark.unit
 @pytest.mark.accounts
 @pytest.mark.parametrize("text", ["", None])
-def test_rejects_empty_option_text(text):
+def test_rejects_empty_option_text(text: str | None):
     """Empty or missing option text is rejected rather than raising."""
-    assert parse(text) is None
+    # None is outside the annotation: the test checks the runtime guard.
+    assert parse(text) is None  # pyright: ignore[reportArgumentType]
 
 
 @pytest.mark.unit
@@ -105,13 +106,13 @@ def test_legacy_balance_selectors_retained():
         assert "pvd-table" in config.SELECTORS[key]
 
 
-def module_showing(visible_keys):
+def module_showing(visible_keys: list[str]) -> tuple[AsyncAccountModule, Mock]:
     """An account module whose browser renders only the given balance markup."""
     visible = {config.SELECTORS[key] for key in visible_keys}
     browser = Mock(url="https://example.test/transfer")
     browser.wait_for_selector = AsyncMock()
-    browser.is_visible = AsyncMock(side_effect=lambda selector: selector in visible)
-    return AsyncAccountModule(browser)
+    browser.is_visible = AsyncMock(side_effect=visible.__contains__)
+    return AsyncAccountModule(browser), browser
 
 
 @pytest.mark.unit
@@ -119,7 +120,7 @@ def module_showing(visible_keys):
 @pytest.mark.asyncio
 async def test_detects_description_list_balances():
     """The current layout resolves to the description-list selectors."""
-    module = module_showing(["total_account_value"])
+    module, _ = module_showing(["total_account_value"])
 
     assert await module._detect_balance_selectors() == (
         config.SELECTORS["total_account_value"],
@@ -132,13 +133,13 @@ async def test_detects_description_list_balances():
 @pytest.mark.asyncio
 async def test_detects_legacy_table_balances_with_a_single_wait():
     """The legacy layout resolves without first timing out on the current one."""
-    module = module_showing(["total_account_value_legacy"])
+    module, browser = module_showing(["total_account_value_legacy"])
 
     assert await module._detect_balance_selectors() == (
         config.SELECTORS["total_account_value_legacy"],
         config.SELECTORS["cash_available_withdraw_legacy"],
     )
-    module.browser.wait_for_selector.assert_awaited_once_with(
+    browser.wait_for_selector.assert_awaited_once_with(
         f"{config.SELECTORS['total_account_value']}, "
         f"{config.SELECTORS['total_account_value_legacy']}"
     )
@@ -149,9 +150,9 @@ async def test_detects_legacy_table_balances_with_a_single_wait():
 @pytest.mark.asyncio
 async def test_missing_balances_raise_account_error():
     """When no known layout renders, the wait failure surfaces as AccountError."""
-    module = module_showing([])
+    module, browser = module_showing([])
     timeout = BrowserError("Browser operation 'wait_for_selector' failed")
-    module.browser.wait_for_selector = AsyncMock(side_effect=timeout)
+    browser.wait_for_selector = AsyncMock(side_effect=timeout)
 
     with pytest.raises(AccountError) as excinfo:
         await module._detect_balance_selectors()
@@ -168,12 +169,12 @@ POSITIONS_HEADER = (
 )
 
 
-def core_row(symbol, value="$62.90"):
+def core_row(symbol: str, value: str = "$62.90") -> str:
     """A core position row: Fidelity leaves Quantity and Last Price blank."""
     return f"Z12345678,Individual,{symbol},HELD IN MONEY MARKET,,,,{value},,,,,1.00%,,,Cash"
 
 
-def parse_positions(*rows):
+def parse_positions(*rows: str) -> list[Position]:
     """The positions parsed from a CSV of the given rows, for one fake account."""
     module = AsyncAccountModule(Mock())
     csv_content = "\n".join([POSITIONS_HEADER, *rows])
@@ -193,7 +194,7 @@ def parse_positions(*rows):
         "SPAXX",
     ],
 )
-def test_core_and_money_market_positions_are_cash(symbol):
+def test_core_and_money_market_positions_are_cash(symbol: str):
     """Core positions, money-market cores included, are typed as cash."""
     (position,) = parse_positions(core_row(symbol))
 
