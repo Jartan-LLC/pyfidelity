@@ -1,28 +1,23 @@
-"""
-Authentication module for Fidelity API.
+"""Authentication module for Fidelity API.
 
 Handles login, 2FA, session management, and authentication state.
 """
 
-import json
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import Optional, Tuple
+from datetime import UTC, datetime
 
-from ..config import config
-from ..exceptions import (
+from pyfidelity.config import config
+from pyfidelity.core.browser import AsyncBrowserManager
+from pyfidelity.exceptions import (
     AppNotificationRequired,
     AuthenticationError,
-    BrowserError,
     SMSCodeRequired,
     TOTPCodeRequired,
     TwoFactorRequired,
 )
-from ..models.session import SessionData
-from ..utils.exception_handlers import auth_operation
-from ..utils.logging import get_logger
-from ..utils.validators import validate_non_empty_string
-from .browser import AsyncBrowserManager
+from pyfidelity.models.session import SessionData
+from pyfidelity.utils.exception_handlers import auth_operation
+from pyfidelity.utils.logging import get_logger
+from pyfidelity.utils.validators import validate_non_empty_string
 
 logger = get_logger(__name__)
 
@@ -32,8 +27,7 @@ FINGERPRINT_METADATA_KEY = "camoufox_fingerprint"
 
 
 class AsyncAuthModule:
-    """
-    Async authentication module for Fidelity login and session management.
+    """Async authentication module for Fidelity login and session management.
 
     Handles complete authentication flow including login, 2FA verification,
     session validation, and session persistence. Manages authentication state
@@ -54,8 +48,7 @@ class AsyncAuthModule:
     """
 
     def __init__(self, browser_manager: AsyncBrowserManager):
-        """
-        Initialize the authentication module.
+        """Initialize the authentication module.
 
         Args:
             browser_manager: AsyncBrowserManager instance for browser operations.
@@ -65,8 +58,7 @@ class AsyncAuthModule:
 
     @property
     def is_authenticated(self) -> bool:
-        """
-        Check if currently authenticated with valid session.
+        """Check if currently authenticated with valid session.
 
         Verifies authentication status and checks session expiration.
         Automatically clears authentication if session has expired.
@@ -80,7 +72,7 @@ class AsyncAuthModule:
         # Check session expiration
         if self._session_data.expires_at:
             # Ensure we compare UTC to UTC
-            now_utc = datetime.now(timezone.utc)
+            now_utc = datetime.now(UTC)
             if now_utc >= self._session_data.expires_at:
                 self._clear_authentication()
                 return False
@@ -88,9 +80,8 @@ class AsyncAuthModule:
         return True
 
     @property
-    def username(self) -> Optional[str]:
-        """
-        Get the authenticated username.
+    def username(self) -> str | None:
+        """Get the authenticated username.
 
         Returns:
             Username if authenticated, None otherwise.
@@ -98,13 +89,12 @@ class AsyncAuthModule:
         return self._session_data.username if self.is_authenticated else None
 
     def _create_blank_session_data(self) -> SessionData:
-        """
-        Create a blank/unauthenticated session data object.
+        """Create a blank/unauthenticated session data object.
 
         Returns:
             SessionData object with default unauthenticated state.
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         return SessionData(
             username="",
             created_at=now,
@@ -116,17 +106,15 @@ class AsyncAuthModule:
         )
 
     def _clear_authentication(self) -> None:
-        """
-        Clear authentication state and reset to unauthenticated.
+        """Clear authentication state and reset to unauthenticated.
 
         Resets session data to blank state, clearing all authentication
         information and session metadata.
         """
         self._session_data = self._create_blank_session_data()
 
-    def _validate_login_params(self, username: str, password: str) -> Tuple[str, str]:
-        """
-        Validate and sanitize login parameters.
+    def _validate_login_params(self, username: str, password: str) -> tuple[str, str]:
+        """Validate and sanitize login parameters.
 
         Args:
             username: Raw username input.
@@ -148,11 +136,10 @@ class AsyncAuthModule:
         username: str,
         password: str,
         save_device: bool = True,
-        browser_state: Optional[dict] = None,
-        fingerprint: Optional[dict] = None,
+        browser_state: dict | None = None,
+        fingerprint: dict | None = None,
     ) -> bool:
-        """
-        Login to Fidelity with comprehensive 2FA handling.
+        """Login to Fidelity with comprehensive 2FA handling.
 
         Performs complete login flow including credential validation,
         2FA detection and handling, and session establishment. Automatically
@@ -183,9 +170,7 @@ class AsyncAuthModule:
             username, password = self._validate_login_params(username, password)
 
             # Start browser
-            await self.browser.start(
-                browser_state=browser_state, fingerprint=fingerprint
-            )
+            await self.browser.start(browser_state=browser_state, fingerprint=fingerprint)
 
             # Start with base Fidelity page
             await self.browser.goto(config.BASE_URL)
@@ -233,13 +218,12 @@ class AsyncAuthModule:
         except (AppNotificationRequired, TOTPCodeRequired, TwoFactorRequired):
             # 2FA exceptions should bubble up
             raise
-        except Exception as e:
+        except Exception:
             await self.browser.close()
             raise
 
     async def _handle_2fa(self, save_device: bool) -> bool:
-        """
-        Handle 2FA authentication flow detection and routing.
+        """Handle 2FA authentication flow detection and routing.
 
         Analyzes the current page state to determine 2FA requirements and
         routes to appropriate 2FA method (TOTP, SMS, app notification).
@@ -302,8 +286,7 @@ class AsyncAuthModule:
 
     @auth_operation("confirm_2fa")
     async def confirm_2fa(self) -> bool:
-        """
-        Confirm login completion after app notification approval.
+        """Confirm login completion after app notification approval.
 
         Checks if app notification was approved and login completed.
         If notification timed out or failed, falls back to SMS code method.
@@ -335,8 +318,7 @@ class AsyncAuthModule:
 
     @auth_operation("submit_2fa")
     async def submit_2fa(self, code: str, save_device: bool = True) -> bool:
-        """
-        Complete login with 2FA verification code.
+        """Complete login with 2FA verification code.
 
         Submits SMS or TOTP verification code to complete the authentication
         process and establish authenticated session.
@@ -364,8 +346,7 @@ class AsyncAuthModule:
         return await self.validate_session()
 
     async def _submit_2fa_code(self, code: str) -> None:
-        """
-        Submit 2FA code through the web interface.
+        """Submit 2FA code through the web interface.
 
         Fills the 2FA code input field and submits the form to complete
         the authentication process.
@@ -386,8 +367,7 @@ class AsyncAuthModule:
         await self.browser.wait_for_loading()
 
     async def _save_device(self) -> None:
-        """
-        Tick the 2FA page's remember-this-device checkbox, if it is shown.
+        """Tick the 2FA page's remember-this-device checkbox, if it is shown.
 
         A remembered device skips 2FA on later logins and is one Fidelity
         trusts. Safe to call more than once: the SMS path calls it from both
@@ -410,8 +390,7 @@ class AsyncAuthModule:
 
     @auth_operation("logout")
     async def logout(self) -> None:
-        """
-        Logout and cleanup authentication state.
+        """Logout and cleanup authentication state.
 
         Clears authentication state and closes browser session.
         Does not perform actual logout navigation on Fidelity site.
@@ -425,8 +404,7 @@ class AsyncAuthModule:
 
     @auth_operation("get_session_data")
     async def get_current_session_data(self) -> SessionData:
-        """
-        Extract current authentication state for session persistence.
+        """Extract current authentication state for session persistence.
 
         Captures complete session state including browser cookies, storage,
         and authentication metadata for later restoration.
@@ -455,8 +433,7 @@ class AsyncAuthModule:
 
     @auth_operation("validate_session")
     async def validate_session(self) -> bool:
-        """
-        Validate current session by checking authentication indicators.
+        """Validate current session by checking authentication indicators.
 
         Performs comprehensive session validation by navigating to protected
         page, checking for login redirects, and validating session cookies.
@@ -504,7 +481,7 @@ class AsyncAuthModule:
 
             # Cookie exists and is valid - update session data
             self._session_data.is_authenticated = True
-            self._session_data.last_validated_at = datetime.now(timezone.utc)
+            self._session_data.last_validated_at = datetime.now(UTC)
 
             return True
         except AuthenticationError as e:
@@ -515,8 +492,7 @@ class AsyncAuthModule:
 
     @auth_operation("restore_session")
     async def restore_from_session(self, session_data: SessionData) -> bool:
-        """
-        Restore and validate authentication state from saved session data.
+        """Restore and validate authentication state from saved session data.
 
         Restores browser state from saved session data and validates that
         the restored session is still valid and authenticated.
@@ -543,6 +519,6 @@ class AsyncAuthModule:
 
             # Validate the restored session
             return await self.validate_session()
-        except Exception as e:
+        except Exception:
             await self.browser.close()
             raise

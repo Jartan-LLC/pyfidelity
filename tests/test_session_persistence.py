@@ -11,7 +11,7 @@ These tests run offline - mocked browser and auth module, no credentials.
 
 import json
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -141,9 +141,7 @@ async def test_auth_login_starts_browser_as_the_given_device():
     auth = AsyncAuthModule(browser)
 
     with pytest.raises(Exception):
-        await auth.login(
-            "user", "password", browser_state=state, fingerprint=FINGERPRINT
-        )
+        await auth.login("user", "password", browser_state=state, fingerprint=FINGERPRINT)
 
     browser.start.assert_awaited_once_with(browser_state=state, fingerprint=FINGERPRINT)
 
@@ -154,9 +152,7 @@ async def test_auth_login_starts_browser_as_the_given_device():
 async def test_login_reuses_saved_fingerprint(tmp_path):
     """A fresh login presents the fingerprint saved with the session."""
     session_file = tmp_path / "session.json"
-    write_session_file(
-        session_file, {"cookies": [DEVICE_COOKIE], "origins": []}, FINGERPRINT
-    )
+    write_session_file(session_file, {"cookies": [DEVICE_COOKIE], "origins": []}, FINGERPRINT)
     client = client_with_mock_auth(session_file)
 
     await client.login("user", "password")
@@ -214,7 +210,7 @@ async def test_session_data_records_running_fingerprint():
 
 
 def session_data(browser_state):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return SessionData(
         username="user",
         created_at=now,

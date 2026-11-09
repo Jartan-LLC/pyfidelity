@@ -28,7 +28,7 @@ from pyfidelity import (
     TwoFactorRequired,
     SMSCodeRequired,
     TOTPCodeRequired,
-    AppNotificationRequired
+    AppNotificationRequired,
 )
 
 try:
@@ -61,11 +61,7 @@ from pyfidelity import TradingError
 
 try:
     order = await client.place_order(
-        account_number="123456",
-        symbol="AAPL",
-        quantity=10,
-        action="buy",
-        order_type="market"
+        account_number="123456", symbol="AAPL", quantity=10, action="buy", order_type="market"
     )
 except TradingError as e:
     # Check specific error conditions via context
@@ -135,7 +131,7 @@ try:
         symbol="",  # Empty symbol
         quantity=-10,  # Negative quantity
         action="buy",
-        order_type="market"
+        order_type="market",
     )
 except ValidationError as e:
     print(f"Invalid input: {e}")
@@ -220,7 +216,7 @@ async def place_order_with_retry(client, order_params, max_retries=3):
             elif e.context.get("timeout"):
                 # Retry on timeout
                 if attempt < max_retries - 1:
-                    await asyncio.sleep(2 ** attempt)
+                    await asyncio.sleep(2**attempt)
                     continue
             raise
 ```
@@ -239,9 +235,9 @@ except TradingError as e:
         extra={
             "operation": e.operation,
             "context": e.context,
-            "timestamp": e.timestamp.isoformat()
+            "timestamp": e.timestamp.isoformat(),
         },
-        exc_info=True  # Include full traceback
+        exc_info=True,  # Include full traceback
     )
 ```
 
@@ -322,7 +318,7 @@ try:
         quantity=qty,
         action="buy",
         order_type="limit",
-        limit_price=None  # Oops, forgot price
+        limit_price=None,  # Oops, forgot price
     )
 except TradingError as e:
     if e.context.get("invalid_order"):
@@ -335,7 +331,7 @@ except TradingError as e:
                 quantity=qty,
                 action="buy",
                 order_type="limit",
-                limit_price=100.00
+                limit_price=100.00,
             )
 ```
 
@@ -360,6 +356,7 @@ except TradingError as e:
 1. **Enable debug logging** to see full exception details:
    ```python
    import logging
+
    logging.basicConfig(level=logging.DEBUG)
    ```
 

@@ -1,16 +1,15 @@
-"""
-Utility modules for Fidelity API.
+"""Utility modules for Fidelity API.
 
 Provides common utilities for retry logic, logging, validation, and other
 shared functionality used throughout the API.
 """
 
-from .logging import get_logger
-from .validators import validate_account_number, validate_quantity, validate_symbol
+from pyfidelity.utils.logging import get_logger
+from pyfidelity.utils.validators import validate_account_number, validate_quantity, validate_symbol
 
 __all__ = [
     "get_logger",
-    "validate_symbol",
     "validate_account_number",
     "validate_quantity",
+    "validate_symbol",
 ]

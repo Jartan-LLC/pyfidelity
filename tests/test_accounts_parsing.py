@@ -57,7 +57,7 @@ NON_ACCOUNT_OPTIONS = [
 
 @pytest.mark.unit
 @pytest.mark.accounts
-@pytest.mark.parametrize("text,expected", SHADOW_DOM_OPTIONS)
+@pytest.mark.parametrize(("text", "expected"), SHADOW_DOM_OPTIONS)
 def test_parses_shadow_dom_option_text(text, expected):
     """Option text wrapped in newlines and indentation still parses."""
     assert parse(text) == expected
@@ -65,7 +65,7 @@ def test_parses_shadow_dom_option_text(text, expected):
 
 @pytest.mark.unit
 @pytest.mark.accounts
-@pytest.mark.parametrize("text,expected", LEGACY_OPTIONS)
+@pytest.mark.parametrize(("text", "expected"), LEGACY_OPTIONS)
 def test_parses_legacy_option_text(text, expected):
     """The pre-redesign single-line format is unaffected."""
     assert parse(text) == expected
@@ -170,10 +170,7 @@ POSITIONS_HEADER = (
 
 def core_row(symbol, value="$62.90"):
     """A core position row: Fidelity leaves Quantity and Last Price blank."""
-    return (
-        f"Z12345678,Individual,{symbol},HELD IN MONEY MARKET,,,,{value},"
-        ",,,,1.00%,,,Cash"
-    )
+    return f"Z12345678,Individual,{symbol},HELD IN MONEY MARKET,,,,{value},,,,,1.00%,,,Cash"
 
 
 def parse_positions(*rows):

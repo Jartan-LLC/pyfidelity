@@ -1,5 +1,4 @@
-"""
-Validation utilities for Fidelity API.
+"""Validation utilities for Fidelity API.
 
 Provides input validation functions for common data types used throughout
 the API.
@@ -7,15 +6,13 @@ the API.
 
 import re
 from decimal import Decimal, InvalidOperation
-from typing import Optional, Union
 
-from ..exceptions import ValidationError
-from ..models import OrderAction, OrderType
+from pyfidelity.exceptions import ValidationError
+from pyfidelity.models import OrderAction, OrderType
 
 
 def validate_symbol(symbol: str) -> str:
-    """
-    Validate and normalize a stock symbol.
+    """Validate and normalize a stock symbol.
 
     Args:
         symbol: Stock symbol to validate
@@ -38,16 +35,13 @@ def validate_symbol(symbol: str) -> str:
 
     # Length check (most symbols are 1-5 characters, but some can be longer)
     if len(symbol) < 1 or len(symbol) > 10:
-        raise ValidationError(
-            f"Symbol length must be between 1 and 10 characters: {symbol}"
-        )
+        raise ValidationError(f"Symbol length must be between 1 and 10 characters: {symbol}")
 
     return symbol
 
 
 def validate_account_number(account_number: str) -> str:
-    """
-    Validate and normalize a Fidelity account number.
+    """Validate and normalize a Fidelity account number.
 
     Args:
         account_number: Account number to validate
@@ -75,9 +69,8 @@ def validate_account_number(account_number: str) -> str:
     return account_number
 
 
-def validate_quantity(quantity: Union[int, float, str, Decimal]) -> Decimal:
-    """
-    Validate and normalize a quantity value.
+def validate_quantity(quantity: int | float | str | Decimal) -> Decimal:
+    """Validate and normalize a quantity value.
 
     Args:
         quantity: Quantity to validate
@@ -107,7 +100,7 @@ def validate_quantity(quantity: Union[int, float, str, Decimal]) -> Decimal:
         raise ValidationError("Quantity must be positive")
 
     # Check for reasonable upper bound (prevent obvious errors)
-    if decimal_quantity > Decimal("1000000"):
+    if decimal_quantity > Decimal(1000000):
         raise ValidationError("Quantity exceeds maximum allowed value")
 
     # Check decimal places (most brokers allow up to 6 decimal places for fractional shares)
@@ -117,11 +110,8 @@ def validate_quantity(quantity: Union[int, float, str, Decimal]) -> Decimal:
     return decimal_quantity
 
 
-def validate_order_action(action: Union[OrderAction, str]) -> OrderAction:
-    """
-    Validate order action.
-    """
-
+def validate_order_action(action: OrderAction | str) -> OrderAction:
+    """Validate order action."""
     if isinstance(action, OrderAction):
         return action
 
@@ -134,11 +124,8 @@ def validate_order_action(action: Union[OrderAction, str]) -> OrderAction:
     raise ValidationError(f"Invalid order action: {action}")
 
 
-def validate_order_type(type: Union[OrderType, str]) -> OrderType:
-    """
-    Validate order type.
-    """
-
+def validate_order_type(type: OrderType | str) -> OrderType:
+    """Validate order type."""
     if isinstance(type, OrderType):
         return type
 
@@ -151,9 +138,8 @@ def validate_order_type(type: Union[OrderType, str]) -> OrderType:
     raise ValidationError(f"Invalid order type: {type}")
 
 
-def validate_price(price: Union[int, float, str, Decimal]) -> Decimal:
-    """
-    Validate and normalize a price value.
+def validate_price(price: int | float | str | Decimal) -> Decimal:
+    """Validate and normalize a price value.
 
     Args:
         price: Price to validate
@@ -183,7 +169,7 @@ def validate_price(price: Union[int, float, str, Decimal]) -> Decimal:
         raise ValidationError("Price cannot be negative or 0")
 
     # Check for reasonable upper bound
-    if decimal_price > Decimal("100000"):
+    if decimal_price > Decimal(100000):
         raise ValidationError("Price exceeds maximum allowed value")
 
     # Check decimal places (prices typically have 2-4 decimal places)
@@ -193,9 +179,8 @@ def validate_price(price: Union[int, float, str, Decimal]) -> Decimal:
     return decimal_price
 
 
-def validate_percentage(percentage: Union[int, float, str, Decimal]) -> Decimal:
-    """
-    Validate and normalize a percentage value.
+def validate_percentage(percentage: int | float | str | Decimal) -> Decimal:
+    """Validate and normalize a percentage value.
 
     Args:
         percentage: Percentage to validate (can be 0-100 or 0-1 format)
@@ -234,8 +219,7 @@ def validate_percentage(percentage: Union[int, float, str, Decimal]) -> Decimal:
 
 
 def validate_email(email: str) -> str:
-    """
-    Validate an email address.
+    """Validate an email address.
 
     Args:
         email: Email address to validate
@@ -261,8 +245,7 @@ def validate_email(email: str) -> str:
 
 
 def validate_phone_number(phone: str) -> str:
-    """
-    Validate and normalize a phone number.
+    """Validate and normalize a phone number.
 
     Args:
         phone: Phone number to validate
@@ -293,8 +276,7 @@ def validate_phone_number(phone: str) -> str:
 
 
 def validate_date_string(date_str: str, format_str: str = "%Y-%m-%d") -> str:
-    """
-    Validate a date string format.
+    """Validate a date string format.
 
     Args:
         date_str: Date string to validate
@@ -321,8 +303,7 @@ def validate_date_string(date_str: str, format_str: str = "%Y-%m-%d") -> str:
 
 
 def validate_non_empty_string(value: str, field_name: str = "Field") -> str:
-    """
-    Validate that a string is non-empty.
+    """Validate that a string is non-empty.
 
     Args:
         value: String to validate
@@ -345,10 +326,9 @@ def validate_non_empty_string(value: str, field_name: str = "Field") -> str:
 
 
 def validate_positive_number(
-    value: Union[int, float, str, Decimal], field_name: str = "Value"
+    value: int | float | str | Decimal, field_name: str = "Value"
 ) -> Decimal:
-    """
-    Validate that a number is positive.
+    """Validate that a number is positive.
 
     Args:
         value: Number to validate
@@ -379,13 +359,12 @@ def validate_positive_number(
 
 
 def validate_range(
-    value: Union[int, float, str, Decimal],
-    min_value: Optional[Union[int, float, Decimal]] = None,
-    max_value: Optional[Union[int, float, Decimal]] = None,
+    value: int | float | str | Decimal,
+    min_value: int | float | Decimal | None = None,
+    max_value: int | float | Decimal | None = None,
     field_name: str = "Value",
 ) -> Decimal:
-    """
-    Validate that a number is within a specified range.
+    """Validate that a number is within a specified range.
 
     Args:
         value: Number to validate

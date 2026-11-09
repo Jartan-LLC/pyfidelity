@@ -1,17 +1,15 @@
-"""
-Custom exception hierarchy for Fidelity API.
+"""Custom exception hierarchy for Fidelity API.
 
 Provides structured error handling with specific exception types for different
 categories of errors that can occur during API operations.
 """
 
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 
 class FidelityAPIError(Exception):
-    """
-    Enhanced base exception that automatically captures context.
+    """Enhanced base exception that automatically captures context.
 
     IMPORTANT: Never manually set __cause__ - always use 'raise ... from' syntax
     to properly chain exceptions. Python handles __cause__ and __context__ automatically.
@@ -21,37 +19,35 @@ class FidelityAPIError(Exception):
         self,
         message: str,
         *,  # Force keyword args for clarity
-        operation: Optional[str] = None,
-        context: Optional[Dict[str, Any]] = None,
+        operation: str | None = None,
+        context: dict[str, Any] | None = None,
     ):
         # Don't include wrapped exception in message - Python displays it automatically
         super().__init__(message)
         self.message = message
         self.operation = operation
         self.context = context or {}
-        self.timestamp = datetime.now(timezone.utc)
+        self.timestamp = datetime.now(UTC)
 
     def add_context(self, key: str, value: Any) -> None:
         """Add context after exception creation."""
         self.context[key] = value
 
     @property
-    def original_exception(self) -> Optional[Exception]:
+    def original_exception(self) -> Exception | None:
         """Get the original wrapped exception if any.
 
         Returns __cause__ (explicit chaining via 'from') or __context__ (implicit chaining).
         """
         return self.__cause__ or self.__context__
 
-    def get_exception_chain(self) -> List[Exception]:
+    def get_exception_chain(self) -> list[Exception]:
         """Get all exceptions in the chain."""
         chain = []
         current = self
         while current is not None:
             chain.append(current)
-            current = getattr(current, "__cause__", None) or getattr(
-                current, "__context__", None
-            )
+            current = getattr(current, "__cause__", None) or getattr(current, "__context__", None)
         return chain
 
     def __str__(self) -> str:
@@ -68,7 +64,7 @@ class AuthenticationError(FidelityAPIError):
         return self.context.get("2fa_required", False)
 
     @property
-    def twofa_type(self) -> Optional[str]:
+    def twofa_type(self) -> str | None:
         """Get 2FA type if required."""
         return self.context.get("2fa_type")
 
@@ -89,8 +85,8 @@ class TwoFactorRequired(AuthenticationError):
         self,
         message: str,
         *,
-        operation: Optional[str] = None,
-        context: Optional[Dict[str, Any]] = None,
+        operation: str | None = None,
+        context: dict[str, Any] | None = None,
     ):
         super().__init__(message, operation=operation, context=context)
         # Ensure 2FA flag is set
@@ -109,8 +105,8 @@ class SMSCodeRequired(TwoFactorRequired):
         self,
         message: str = "SMS verification code required",
         *,
-        operation: Optional[str] = None,
-        context: Optional[Dict[str, Any]] = None,
+        operation: str | None = None,
+        context: dict[str, Any] | None = None,
     ):
         super().__init__(message, operation=operation, context=context)
         self.context["2fa_type"] = "sms"
@@ -123,8 +119,8 @@ class TOTPCodeRequired(TwoFactorRequired):
         self,
         message: str = "TOTP verification code required",
         *,
-        operation: Optional[str] = None,
-        context: Optional[Dict[str, Any]] = None,
+        operation: str | None = None,
+        context: dict[str, Any] | None = None,
     ):
         super().__init__(message, operation=operation, context=context)
         self.context["2fa_type"] = "totp"
@@ -137,8 +133,8 @@ class AppNotificationRequired(TwoFactorRequired):
         self,
         message: str = "App notification approval required",
         *,
-        operation: Optional[str] = None,
-        context: Optional[Dict[str, Any]] = None,
+        operation: str | None = None,
+        context: dict[str, Any] | None = None,
     ):
         super().__init__(message, operation=operation, context=context)
         self.context["2fa_type"] = "app_notification"
@@ -228,5 +224,3 @@ class ValidationError(FidelityAPIError):
 
 class ConfigurationError(FidelityAPIError):
     """Raised when configuration is invalid or missing."""
-
-    pass

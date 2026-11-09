@@ -54,16 +54,13 @@ from pyfidelity import (
     SMSCodeRequired,
     TOTPCodeRequired,
     OrderAction,
-    OrderType
+    OrderType,
 )
+
 
 async def main():
     # Initialize client with session persistence
-    async with FidelityAsyncClient(
-        headless=True,
-        session_file_path=Path("session.json")
-    ) as client:
-        
+    async with FidelityAsyncClient(headless=True, session_file_path=Path("session.json")) as client:
         # Try to restore session, otherwise login
         try:
             await client.load_session()
@@ -81,17 +78,17 @@ async def main():
             except TOTPCodeRequired:
                 code = input("Enter TOTP code: ")
                 await client.submit_2fa(code, save_session=True)
-        
+
         # Get accounts
         accounts = await client.get_accounts()
         print(f"Found {len(accounts)} accounts")
-        
+
         # Display account information
         for account in accounts:
             # None when Fidelity shows no amount for the account (e.g. "--")
             total = "not shown" if account.total_value is None else f"${account.total_value}"
             print(f"  {account.account_name}: {total}")
-        
+
         # Place a trade (dry run for safety)
         if accounts:
             order = await client.place_order(
@@ -100,9 +97,10 @@ async def main():
                 quantity=Decimal("1"),
                 action=OrderAction.BUY,
                 order_type=OrderType.MARKET,
-                dry=True  # Set to False for real trades
+                dry=True,  # Set to False for real trades
             )
             print(f"Order {'executed' if order.executed else 'failed'}")
+
 
 if __name__ == "__main__":
     asyncio.run(main())

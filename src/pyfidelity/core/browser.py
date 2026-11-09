@@ -1,5 +1,4 @@
-"""
-Browser management utilities for Fidelity API.
+"""Browser management utilities for Fidelity API.
 
 Provides async browser automation functionality used across all modules.
 """
@@ -11,7 +10,7 @@ import platform
 import random
 import warnings
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any
 
 from camoufox import AsyncNewBrowser
 from camoufox._warnings import LeakWarning
@@ -24,19 +23,17 @@ from playwright.async_api import (
     async_playwright,
 )
 
-from ..config import config
-from ..exceptions import BrowserError
-from ..utils.exception_handlers import browser_operation
-from ..utils.logging import get_logger
+from pyfidelity.config import config
+from pyfidelity.exceptions import BrowserError
+from pyfidelity.utils.exception_handlers import browser_operation
+from pyfidelity.utils.logging import get_logger
 
 logger = get_logger(__name__)
 
 # Reusing the fingerprint saved with a session is how pyfidelity stays the same
 # device across runs; Camoufox warns on every launch that passes one. Its other
 # leak warnings stay on.
-warnings.filterwarnings(
-    "ignore", message="Passing your own fingerprint", category=LeakWarning
-)
+warnings.filterwarnings("ignore", message="Passing your own fingerprint", category=LeakWarning)
 
 
 def host_os() -> str:
@@ -49,8 +46,8 @@ def host_os() -> str:
 
 
 def unset_if_blank(
-    executable_path: Optional[Union[str, Path]],
-) -> Optional[Union[str, Path]]:
+    executable_path: str | Path | None,
+) -> str | Path | None:
     """`executable_path`, or None when it is a blank string.
 
     Camoufox would launch "" as the working directory, and skip
@@ -62,7 +59,7 @@ def unset_if_blank(
     return executable_path
 
 
-def require_fetched_browser(executable_path: Optional[Union[str, Path]]) -> None:
+def require_fetched_browser(executable_path: str | Path | None) -> None:
     """Raise BrowserError where launching would make Camoufox download a browser.
 
     Camoufox looks in its cache folder only when neither `executable_path` nor a
@@ -95,8 +92,7 @@ def require_fetched_browser(executable_path: Optional[Union[str, Path]]) -> None
 
 
 class AsyncBrowserManager:
-    """
-    Async browser manager for Playwright automation of Camoufox.
+    """Async browser manager for Playwright automation of Camoufox.
 
     Camoufox is a Firefox build that hides automation inside the browser:
     Fidelity flags Playwright's own Firefox, and script-level stealth patches are
@@ -139,12 +135,11 @@ class AsyncBrowserManager:
 
     def __init__(
         self,
-        headless: Optional[bool] = None,
-        timezone_id: Optional[str] = None,
-        executable_path: Optional[Union[str, Path]] = None,
+        headless: bool | None = None,
+        timezone_id: str | None = None,
+        executable_path: str | Path | None = None,
     ):
-        """
-        Initialize the async browser manager.
+        """Initialize the async browser manager.
 
         Args:
             headless: Whether to run browser in headless mode. If None, uses config default.
@@ -165,12 +160,12 @@ class AsyncBrowserManager:
         self.headless = headless if headless is not None else config.browser.headless
         self.timezone_id = timezone_id
         self.executable_path = unset_if_blank(executable_path)
-        self.fingerprint: Optional[dict] = None
+        self.fingerprint: dict | None = None
 
         self.playwright = None
-        self.browser: Optional[Browser] = None
-        self.context: Optional[BrowserContext] = None
-        self.page: Optional[Page] = None
+        self.browser: Browser | None = None
+        self.context: BrowserContext | None = None
+        self.page: Page | None = None
 
     async def __aenter__(self):
         await self.start()
@@ -181,10 +176,9 @@ class AsyncBrowserManager:
 
     @browser_operation("start")
     async def start(
-        self, browser_state: Optional[dict] = None, fingerprint: Optional[dict] = None
+        self, browser_state: dict | None = None, fingerprint: dict | None = None
     ) -> None:
-        """
-        Start Camoufox and create a context with optional state restoration.
+        """Start Camoufox and create a context with optional state restoration.
 
         Args:
             browser_state: Optional Playwright storage state (cookies, local
@@ -244,8 +238,7 @@ class AsyncBrowserManager:
 
     @browser_operation("close")
     async def close(self) -> None:
-        """
-        Close the browser and cleanup all resources.
+        """Close the browser and cleanup all resources.
 
         Performs complete cleanup by closing page, context, browser, and Playwright
         instances in proper order. Playwright is stopped and all instance
@@ -275,11 +268,8 @@ class AsyncBrowserManager:
                 self.playwright = None
 
     @browser_operation("goto")
-    async def goto(
-        self, url: str, timeout: Optional[int] = None, wait_until: str = "load"
-    ) -> None:
-        """
-        Navigate to a URL with loading state management.
+    async def goto(self, url: str, timeout: int | None = None, wait_until: str = "load") -> None:
+        """Navigate to a URL with loading state management.
 
         Navigates to the specified URL and waits for page load completion,
         including custom Fidelity loading indicators.
@@ -303,9 +293,8 @@ class AsyncBrowserManager:
         await self.page.goto(url, timeout=timeout, wait_until=wait_until)
         await self.wait_for_loading(state=wait_until, timeout=timeout)
 
-    async def _wait_for_fidelity_loading(self, timeout: Optional[int] = None) -> None:
-        """
-        Wait for common Fidelity loading indicators to disappear.
+    async def _wait_for_fidelity_loading(self, timeout: int | None = None) -> None:
+        """Wait for common Fidelity loading indicators to disappear.
 
         Checks for known Fidelity loading selectors and waits for them to become
         hidden before proceeding.
@@ -331,11 +320,8 @@ class AsyncBrowserManager:
                 await self.wait_for_selector(selector, timeout=timeout, state="hidden")
 
     @browser_operation("wait_for_loading")
-    async def wait_for_loading(
-        self, state: str = "load", timeout: Optional[int] = None
-    ) -> None:
-        """
-        Wait for page load state and Fidelity-specific loading completion.
+    async def wait_for_loading(self, state: str = "load", timeout: int | None = None) -> None:
+        """Wait for page load state and Fidelity-specific loading completion.
 
         Waits for the specified page load state, then waits for Fidelity loading
         indicators to disappear, and adds a brief delay for stability.
@@ -362,10 +348,9 @@ class AsyncBrowserManager:
 
     @browser_operation("wait_for_selector")
     async def wait_for_selector(
-        self, selector: str, timeout: Optional[int] = None, state: str = "visible"
+        self, selector: str, timeout: int | None = None, state: str = "visible"
     ) -> None:
-        """
-        Wait for an element to reach the specified state.
+        """Wait for an element to reach the specified state.
 
         Args:
             selector: CSS selector or XPath for the target element.
@@ -387,11 +372,8 @@ class AsyncBrowserManager:
         await self.page.wait_for_selector(selector, timeout=timeout, state=state)
 
     @browser_operation("click")
-    async def click(
-        self, selector: str, timeout: Optional[int] = None, force: bool = False
-    ) -> None:
-        """
-        Click an element identified by selector.
+    async def click(self, selector: str, timeout: int | None = None, force: bool = False) -> None:
+        """Click an element identified by selector.
 
         Args:
             selector: CSS selector or XPath for the target element.
@@ -412,11 +394,8 @@ class AsyncBrowserManager:
         await self.page.click(selector, timeout=timeout, force=force)
 
     @browser_operation("fill")
-    async def fill(
-        self, selector: str, value: str, timeout: Optional[int] = None
-    ) -> None:
-        """
-        Fill an input field with the specified value.
+    async def fill(self, selector: str, value: str, timeout: int | None = None) -> None:
+        """Fill an input field with the specified value.
 
         Clears existing content and types the new value into the input field.
 
@@ -440,11 +419,8 @@ class AsyncBrowserManager:
         await self.page.fill(selector, value, timeout=timeout)
 
     @browser_operation("type_text")
-    async def type_text(
-        self, selector: str, text: str, timeout: Optional[int] = None
-    ) -> None:
-        """
-        Type into an input field one key at a time, with human-like gaps.
+    async def type_text(self, selector: str, text: str, timeout: int | None = None) -> None:
+        """Type into an input field one key at a time, with human-like gaps.
 
         Unlike fill(), which inserts the whole value at once, this sends a key
         event per character. Bot detection on the login page records keystroke
@@ -478,9 +454,8 @@ class AsyncBrowserManager:
             await asyncio.sleep(random.uniform(0.06, 0.22))
 
     @browser_operation("get_text")
-    async def get_text(self, selector: str, timeout: Optional[int] = None) -> str:
-        """
-        Get text content of an element.
+    async def get_text(self, selector: str, timeout: int | None = None) -> str:
+        """Get text content of an element.
 
         Args:
             selector: CSS selector or XPath for the target element.
@@ -504,11 +479,8 @@ class AsyncBrowserManager:
         return await self.page.text_content(selector) or ""
 
     @browser_operation("select_option")
-    async def select_option(
-        self, selector: str, value: str, timeout: Optional[int] = None
-    ) -> None:
-        """
-        Select an option from a dropdown element.
+    async def select_option(self, selector: str, value: str, timeout: int | None = None) -> None:
+        """Select an option from a dropdown element.
 
         Args:
             selector: CSS selector or XPath for the select element.
@@ -531,8 +503,7 @@ class AsyncBrowserManager:
 
     @browser_operation("locator")
     async def locator(self, selector: str) -> Locator:
-        """
-        Create a locator for an element.
+        """Create a locator for an element.
 
         Args:
             selector: CSS selector or XPath for the target element.
@@ -554,8 +525,7 @@ class AsyncBrowserManager:
 
     @browser_operation("select")
     async def select(self, selector: str):
-        """
-        Select and return the first matching element.
+        """Select and return the first matching element.
 
         Args:
             selector: CSS selector or XPath for the target element.
@@ -577,8 +547,7 @@ class AsyncBrowserManager:
 
     @browser_operation("select_all")
     async def select_all(self, selector: str):
-        """
-        Select and return all matching elements.
+        """Select and return all matching elements.
 
         Args:
             selector: CSS selector or XPath for the target elements.
@@ -600,8 +569,7 @@ class AsyncBrowserManager:
 
     @browser_operation("press_key")
     async def press_key(self, key: str) -> None:
-        """
-        Press a keyboard key.
+        """Press a keyboard key.
 
         Args:
             key: Key name to press (e.g., 'Enter', 'Escape', 'ArrowDown').
@@ -620,8 +588,7 @@ class AsyncBrowserManager:
 
     @browser_operation("expect_download")
     async def expect_download(self, callback=None):
-        """
-        Handle download operations with callback or async context manager.
+        """Handle download operations with callback or async context manager.
 
         Args:
             callback: Optional async function to execute that triggers download.
@@ -642,17 +609,14 @@ class AsyncBrowserManager:
         if callback:
             # Callback pattern
             async with self.page.expect_download() as download_info:
-                result = await callback()
-            download = await download_info.value
-            return download
-        else:
-            # Async context manager pattern # TODO UNTESTED
-            return self.page.expect_download()
+                await callback()
+            return await download_info.value
+        # Async context manager pattern # TODO UNTESTED
+        return self.page.expect_download()
 
     @browser_operation("is_checked")
     async def is_checked(self, selector: str) -> bool:
-        """
-        Check if a checkbox or radio button is checked.
+        """Check if a checkbox or radio button is checked.
 
         Args:
             selector: CSS selector or XPath for the checkbox/radio element.
@@ -674,8 +638,7 @@ class AsyncBrowserManager:
 
     @browser_operation("is_visible")
     async def is_visible(self, selector: str) -> bool:
-        """
-        Check if an element is visible on the page.
+        """Check if an element is visible on the page.
 
         Args:
             selector: CSS selector or XPath for the target element.
@@ -697,8 +660,7 @@ class AsyncBrowserManager:
 
     @browser_operation("reload_page")
     async def reload_page(self) -> None:
-        """
-        Reload the current page and wait for loading completion.
+        """Reload the current page and wait for loading completion.
 
         Raises:
             BrowserError: If browser is not initialized or reload fails.
@@ -715,8 +677,7 @@ class AsyncBrowserManager:
 
     @browser_operation("get_page_content")
     async def get_page_content(self) -> str:
-        """
-        Get the full HTML content of the current page.
+        """Get the full HTML content of the current page.
 
         Returns:
             Complete HTML source of the current page.
@@ -733,9 +694,8 @@ class AsyncBrowserManager:
 
         return await self.page.content()
 
-    def get_by_label(self, text: str, exact: bool = None) -> Locator:
-        """
-        Create a locator for an element by its associated label text.
+    def get_by_label(self, text: str, exact: bool | None = None) -> Locator:
+        """Create a locator for an element by its associated label text.
 
         Args:
             text: Label text to search for.
@@ -756,9 +716,8 @@ class AsyncBrowserManager:
 
         return self.page.get_by_label(text, exact=exact)
 
-    def get_by_text(self, text: str, exact: bool = None) -> Locator:
-        """
-        Create a locator for an element containing the specified text.
+    def get_by_text(self, text: str, exact: bool | None = None) -> Locator:
+        """Create a locator for an element containing the specified text.
 
         Args:
             text: Text content to search for.
@@ -780,9 +739,8 @@ class AsyncBrowserManager:
         return self.page.get_by_text(text, exact=exact)
 
     @browser_operation("get_cookies")
-    async def get_cookies(self) -> List[Dict[str, Any]]:
-        """
-        Get all cookies from the current browser context.
+    async def get_cookies(self) -> list[dict[str, Any]]:
+        """Get all cookies from the current browser context.
 
         Returns:
             List of cookie dictionaries with keys like 'name', 'value', 'domain', 'expires', etc.
@@ -801,8 +759,7 @@ class AsyncBrowserManager:
 
     @browser_operation("get_state")
     async def get_state(self) -> dict:
-        """
-        Extract current browser state for session saving.
+        """Extract current browser state for session saving.
 
         Captures browser context state including cookies, local storage,
         and session storage for later restoration.
@@ -824,8 +781,7 @@ class AsyncBrowserManager:
 
     @property
     def url(self) -> str:
-        """
-        Get current page URL.
+        """Get current page URL.
 
         Returns:
             Current page URL as string.

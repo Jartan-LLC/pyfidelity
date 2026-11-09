@@ -1,20 +1,18 @@
-"""
-Exception handling utilities for Pyfidelity.
+"""Exception handling utilities for Pyfidelity.
 
 Provides decorators and utilities for consistent exception wrapping at module boundaries.
 """
 
 import functools
 import inspect
-from typing import Any, Dict, Type
+from typing import Any
 
-from ..exceptions import BrowserError, FidelityAPIError
-from ..utils.logging import get_logger
+from pyfidelity.exceptions import BrowserError, FidelityAPIError
+from pyfidelity.utils.logging import get_logger
 
 
-def wrap_exceptions(exception_class: Type[FidelityAPIError], operation: str):
-    """
-    Decorator for PUBLIC API methods to wrap exceptions at module boundaries.
+def wrap_exceptions(exception_class: type[FidelityAPIError], operation: str):
+    """Decorator for PUBLIC API methods to wrap exceptions at module boundaries.
     Includes full logging with complete tracebacks for debugging integrity.
 
     IMPORTANT: Only apply to public methods, not internal helpers.
@@ -44,21 +42,19 @@ def wrap_exceptions(exception_class: Type[FidelityAPIError], operation: str):
             try:
                 if inspect.iscoroutinefunction(func):
                     return await func(*args, **kwargs)
-                else:
-                    return func(*args, **kwargs)
+                return func(*args, **kwargs)
             except (FidelityAPIError, exception_class) as exc:
                 # Check if this was wrapped by a decorator
                 if hasattr(exc, "_decorator_wrapped") and exc._decorator_wrapped:
                     # Already wrapped and logged - just re-raise
                     raise
-                else:
-                    # Not yet logged: log it
-                    logger.error(
-                        f"Exception in {operation}: {exc}",
-                        extra={"context": getattr(exc, "context", {})},
-                        exc_info=True,
-                    )
-                    raise
+                # Not yet logged: log it
+                logger.error(
+                    f"Exception in {operation}: {exc}",
+                    extra={"context": getattr(exc, "context", {})},
+                    exc_info=True,
+                )
+                raise
             except Exception as e:
                 # Build context with sanitized data
                 context = _build_safe_context(func, args, kwargs)
@@ -87,8 +83,7 @@ def wrap_exceptions(exception_class: Type[FidelityAPIError], operation: str):
 
 
 def browser_operation(operation: str):
-    """
-    Specialized decorator for browser operations that wraps Playwright exceptions.
+    """Specialized decorator for browser operations that wraps Playwright exceptions.
 
     Why this exists: Browser automation needs rich context for debugging.
     NO automatic retry - applications should control their own retry strategy.
@@ -112,14 +107,13 @@ def browser_operation(operation: str):
                 if hasattr(exc, "_decorator_wrapped") and exc._decorator_wrapped:
                     # Already wrapped and logged - just re-raise
                     raise
-                else:
-                    # Not yet logged: log it
-                    logger.error(
-                        f"Exception in {operation}: {exc}",
-                        extra={"context": getattr(exc, "context", {})},
-                        exc_info=True,
-                    )
-                    raise
+                # Not yet logged: log it
+                logger.error(
+                    f"Exception in {operation}: {exc}",
+                    extra={"context": getattr(exc, "context", {})},
+                    exc_info=True,
+                )
+                raise
             except Exception as e:
                 # Import here to avoid circular dependency
                 from playwright._impl._errors import Error as PlaywrightError
@@ -167,9 +161,8 @@ def browser_operation(operation: str):
     return decorator
 
 
-def _build_safe_context(func, args, kwargs) -> Dict[str, Any]:
-    """
-    Build context using explicit sanitization methods when available.
+def _build_safe_context(func, args, kwargs) -> dict[str, Any]:
+    """Build context using explicit sanitization methods when available.
 
     Args:
         func: The function being wrapped
@@ -217,8 +210,7 @@ def _build_safe_context(func, args, kwargs) -> Dict[str, Any]:
 
 
 def auth_operation(operation: str):
-    """
-    Specialized decorator for authentication operations.
+    """Specialized decorator for authentication operations.
 
     Wraps exceptions with AuthenticationError and adds auth-specific context.
 
@@ -228,7 +220,7 @@ def auth_operation(operation: str):
     Returns:
         Decorated function that wraps exceptions with AuthenticationError
     """
-    from ..exceptions import AuthenticationError
+    from pyfidelity.exceptions import AuthenticationError
 
     def decorator(func):
         @functools.wraps(func)
@@ -242,23 +234,20 @@ def auth_operation(operation: str):
                 if hasattr(exc, "_decorator_wrapped") and exc._decorator_wrapped:
                     # Already wrapped and logged - just re-raise
                     raise
-                else:
-                    # Not yet logged: log it
-                    logger.error(
-                        f"Exception in {operation}: {exc}",
-                        extra={"context": getattr(exc, "context", {})},
-                        exc_info=True,
-                    )
-                    raise
+                # Not yet logged: log it
+                logger.error(
+                    f"Exception in {operation}: {exc}",
+                    extra={"context": getattr(exc, "context", {})},
+                    exc_info=True,
+                )
+                raise
             except Exception as e:
                 # Build context
                 context = _build_safe_context(func, args, kwargs)
                 context["operation"] = operation
 
                 # Log with full traceback
-                logger.error(
-                    f"Authentication error in {operation}", extra=context, exc_info=True
-                )
+                logger.error(f"Authentication error in {operation}", extra=context, exc_info=True)
 
                 # Create wrapped exception
                 auth_error = AuthenticationError(
@@ -276,8 +265,7 @@ def auth_operation(operation: str):
 
 
 def trading_operation(operation: str):
-    """
-    Specialized decorator for trading operations.
+    """Specialized decorator for trading operations.
 
     Wraps exceptions with TradingError and adds trading-specific context.
 
@@ -287,7 +275,7 @@ def trading_operation(operation: str):
     Returns:
         Decorated function that wraps exceptions with TradingError
     """
-    from ..exceptions import TradingError
+    from pyfidelity.exceptions import TradingError
 
     def decorator(func):
         @functools.wraps(func)
@@ -301,23 +289,20 @@ def trading_operation(operation: str):
                 if hasattr(exc, "_decorator_wrapped") and exc._decorator_wrapped:
                     # Already wrapped and logged - just re-raise
                     raise
-                else:
-                    # Not yet logged: log it
-                    logger.error(
-                        f"Exception in {operation}: {exc}",
-                        extra={"context": getattr(exc, "context", {})},
-                        exc_info=True,
-                    )
-                    raise
+                # Not yet logged: log it
+                logger.error(
+                    f"Exception in {operation}: {exc}",
+                    extra={"context": getattr(exc, "context", {})},
+                    exc_info=True,
+                )
+                raise
             except Exception as e:
                 # Build context with sanitized order data
                 context = _build_safe_context(func, args, kwargs)
                 context["operation"] = operation
 
                 # Log with full traceback
-                logger.error(
-                    f"Trading error in {operation}", extra=context, exc_info=True
-                )
+                logger.error(f"Trading error in {operation}", extra=context, exc_info=True)
 
                 # Create wrapped exception
                 trading_error = TradingError(
@@ -335,8 +320,7 @@ def trading_operation(operation: str):
 
 
 def account_operation(operation: str):
-    """
-    Specialized decorator for account operations.
+    """Specialized decorator for account operations.
 
     Wraps exceptions with AccountError and adds account-specific context.
 
@@ -346,7 +330,7 @@ def account_operation(operation: str):
     Returns:
         Decorated function that wraps exceptions with AccountError
     """
-    from ..exceptions import AccountError
+    from pyfidelity.exceptions import AccountError
 
     def decorator(func):
         @functools.wraps(func)
@@ -360,23 +344,20 @@ def account_operation(operation: str):
                 if hasattr(exc, "_decorator_wrapped") and exc._decorator_wrapped:
                     # Already wrapped and logged - just re-raise
                     raise
-                else:
-                    # Not yet logged: log it
-                    logger.error(
-                        f"Exception in {operation}: {exc}",
-                        extra={"context": getattr(exc, "context", {})},
-                        exc_info=True,
-                    )
-                    raise
+                # Not yet logged: log it
+                logger.error(
+                    f"Exception in {operation}: {exc}",
+                    extra={"context": getattr(exc, "context", {})},
+                    exc_info=True,
+                )
+                raise
             except Exception as e:
                 # Build context
                 context = _build_safe_context(func, args, kwargs)
                 context["operation"] = operation
 
                 # Log with full traceback
-                logger.error(
-                    f"Account error in {operation}", extra=context, exc_info=True
-                )
+                logger.error(f"Account error in {operation}", extra=context, exc_info=True)
 
                 # Create wrapped exception
                 account_error = AccountError(

@@ -5,23 +5,19 @@ Tests account functionality using the top-level FidelityAsyncClient methods.
 """
 
 from decimal import Decimal
-from typing import List
 
 import pytest
 
 from pyfidelity import (
     Account,
-    AccountError,
     AccountType,
     FidelityAsyncClient,
     Position,
     PositionType,
 )
 
-from .conftest import client
 
-
-def validate_account_data(account: Account) -> List[str]:
+def validate_account_data(account: Account) -> list[str]:
     """Validate basic account data structure and return any errors."""
     errors = []
 
@@ -53,7 +49,7 @@ def validate_account_data(account: Account) -> List[str]:
     return errors
 
 
-def validate_position_data(position: Position) -> List[str]:
+def validate_position_data(position: Position) -> list[str]:
     """Validate basic position data structure and return any errors."""
     errors = []
 
@@ -120,28 +116,26 @@ async def test_get_positions(client: FidelityAsyncClient):
 
     # Validate each account's positions
     for account_number, account_positions in positions.items():
-        assert isinstance(
-            account_number, str
-        ), f"Account number {account_number} should be string"
-        assert isinstance(
-            account_positions, list
-        ), f"Positions for {account_number} should be a list"
+        assert isinstance(account_number, str), f"Account number {account_number} should be string"
+        assert isinstance(account_positions, list), (
+            f"Positions for {account_number} should be a list"
+        )
 
         # Validate each position
         for i, position in enumerate(account_positions):
-            assert isinstance(
-                position, Position
-            ), f"Position {i} in {account_number} should be Position instance"
+            assert isinstance(position, Position), (
+                f"Position {i} in {account_number} should be Position instance"
+            )
 
             errors = validate_position_data(position)
-            assert (
-                not errors
-            ), f"Position {i} in {account_number} validation errors: {', '.join(errors)}"
+            assert not errors, (
+                f"Position {i} in {account_number} validation errors: {', '.join(errors)}"
+            )
 
             # Position should belong to the correct account
-            assert (
-                position.account_number == account_number
-            ), f"Position {i} account_number mismatch"
+            assert position.account_number == account_number, (
+                f"Position {i} account_number mismatch"
+            )
 
 
 @pytest.mark.integration
@@ -153,30 +147,26 @@ async def test_account_data_structure(client: FidelityAsyncClient):
 
     for account in accounts:
         # Test account number format (should be alphanumeric)
-        assert account.account_number.replace(
-            "-", ""
-        ).isalnum(), f"Invalid account number format: {account.account_number}"
+        assert account.account_number.replace("-", "").isalnum(), (
+            f"Invalid account number format: {account.account_number}"
+        )
 
         # Test that total_value and available_cash, where shown, are non-negative
-        assert (
-            account.total_value is None or account.total_value >= 0
-        ), f"Total value should be non-negative: {account.total_value}"
-        assert (
-            account.available_cash is None or account.available_cash >= 0
-        ), f"Available cash should be non-negative: {account.available_cash}"
+        assert account.total_value is None or account.total_value >= 0, (
+            f"Total value should be non-negative: {account.total_value}"
+        )
+        assert account.available_cash is None or account.available_cash >= 0, (
+            f"Available cash should be non-negative: {account.available_cash}"
+        )
 
         # Test that account_type is a valid enum value
-        assert (
-            account.account_type in AccountType
-        ), f"Invalid account type: {account.account_type}"
+        assert account.account_type in AccountType, f"Invalid account type: {account.account_type}"
 
         # Test that last_updated is set if present
         if account.last_updated:
             from datetime import datetime
 
-            assert isinstance(
-                account.last_updated, datetime
-            ), "last_updated should be datetime"
+            assert isinstance(account.last_updated, datetime), "last_updated should be datetime"
 
 
 @pytest.mark.integration
@@ -186,20 +176,16 @@ async def test_position_data_structure(client: FidelityAsyncClient):
     """Validate returned position objects have required fields."""
     positions = await client.get_positions()
 
-    for account_number, account_positions in positions.items():
+    for account_positions in positions.values():
         for position in account_positions:
             # Test symbol format (should be uppercase letters/numbers)
-            assert (
-                position.symbol.isupper()
-            ), f"Symbol should be uppercase: {position.symbol}"
-            assert position.symbol.replace(
-                "*", ""
-            ).isalnum(), f"Invalid symbol format: {position.symbol}"
+            assert position.symbol.isupper(), f"Symbol should be uppercase: {position.symbol}"
+            assert position.symbol.replace("*", "").isalnum(), (
+                f"Invalid symbol format: {position.symbol}"
+            )
 
             # Test position type is valid
-            assert (
-                position.type in PositionType
-            ), f"Invalid position type: {position.type}"
+            assert position.type in PositionType, f"Invalid position type: {position.type}"
 
             # Test numeric fields are Decimal if present
             numeric_fields = [
@@ -212,9 +198,9 @@ async def test_position_data_structure(client: FidelityAsyncClient):
             for field_name in numeric_fields:
                 field_value = getattr(position, field_name)
                 if field_value is not None:
-                    assert isinstance(
-                        field_value, Decimal
-                    ), f"{field_name} should be Decimal: {field_value}"
+                    assert isinstance(field_value, Decimal), (
+                        f"{field_name} should be Decimal: {field_value}"
+                    )
 
             # Test percentage fields are Decimal if present
             percent_fields = [
@@ -225,9 +211,9 @@ async def test_position_data_structure(client: FidelityAsyncClient):
             for field_name in percent_fields:
                 field_value = getattr(position, field_name)
                 if field_value is not None:
-                    assert isinstance(
-                        field_value, Decimal
-                    ), f"{field_name} should be Decimal: {field_value}"
+                    assert isinstance(field_value, Decimal), (
+                        f"{field_name} should be Decimal: {field_value}"
+                    )
 
 
 @pytest.mark.integration
@@ -242,29 +228,29 @@ async def test_accounts_have_positions(client: FidelityAsyncClient):
     account_numbers = {account.account_number for account in accounts}
 
     # Verify that positions dict contains data for accounts we retrieved
-    for account_number in positions.keys():
-        assert (
-            account_number in account_numbers
-        ), f"Position data for unknown account: {account_number}"
+    for account_number in positions:
+        assert account_number in account_numbers, (
+            f"Position data for unknown account: {account_number}"
+        )
 
     # Verify that accounts have their positions populated
     for account in accounts:
         if account.account_number in positions:
             expected_positions = positions[account.account_number]
-            assert len(account.positions) == len(
-                expected_positions
-            ), f"Account {account.account_number} position count mismatch"
+            assert len(account.positions) == len(expected_positions), (
+                f"Account {account.account_number} position count mismatch"
+            )
 
             # Verify positions match
             for i, (account_pos, expected_pos) in enumerate(
-                zip(account.positions, expected_positions)
+                zip(account.positions, expected_positions, strict=False)
             ):
-                assert (
-                    account_pos.symbol == expected_pos.symbol
-                ), f"Position {i} symbol mismatch in {account.account_number}"
-                assert (
-                    account_pos.account_number == account.account_number
-                ), f"Position {i} account_number mismatch"
+                assert account_pos.symbol == expected_pos.symbol, (
+                    f"Position {i} symbol mismatch in {account.account_number}"
+                )
+                assert account_pos.account_number == account.account_number, (
+                    f"Position {i} account_number mismatch"
+                )
 
 
 @pytest.mark.integration
@@ -286,12 +272,10 @@ async def test_account_consistency(client: FidelityAsyncClient):
 
     # Account types should be the same
     for acc1 in accounts1:
-        acc2 = next(
-            acc for acc in accounts2 if acc.account_number == acc1.account_number
+        acc2 = next(acc for acc in accounts2 if acc.account_number == acc1.account_number)
+        assert acc1.account_type == acc2.account_type, (
+            f"Account type changed for {acc1.account_number}"
         )
-        assert (
-            acc1.account_type == acc2.account_type
-        ), f"Account type changed for {acc1.account_number}"
-        assert (
-            acc1.account_name == acc2.account_name
-        ), f"Account name changed for {acc1.account_number}"
+        assert acc1.account_name == acc2.account_name, (
+            f"Account name changed for {acc1.account_number}"
+        )

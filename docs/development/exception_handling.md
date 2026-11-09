@@ -37,6 +37,7 @@ Exception decorators automatically wrap external exceptions at module boundaries
 ```python
 from pyfidelity.utils.exception_handlers import browser_operation
 
+
 class AsyncBrowserManager:
     @browser_operation("navigate")
     async def goto(self, url: str) -> None:
@@ -54,6 +55,7 @@ Generic decorator for any module:
 ```python
 from pyfidelity.utils.exception_handlers import wrap_exceptions
 from pyfidelity.exceptions import NetworkError
+
 
 @wrap_exceptions(NetworkError, "fetch_data")
 async def fetch_data(url: str):
@@ -115,18 +117,16 @@ Instead of creating many specific exception classes, use context:
 class InsufficientFundsError(TradingError):
     pass
 
+
 class RestrictedAccountError(TradingError):
     pass
+
 
 # DO this:
 raise TradingError(
     "Order failed: insufficient funds",
     operation="place_order",
-    context={
-        "insufficient_funds": True,
-        "account_number": account,
-        "required_amount": amount
-    }
+    context={"insufficient_funds": True, "account_number": account, "required_amount": amount},
 )
 ```
 
@@ -145,10 +145,7 @@ except ExternalError as e:
 try:
     result = await external_api_call()
 except ExternalError as e:
-    raise OurError(
-        "Operation failed",
-        operation="api_call"
-    ) from e  # Preserves chain!
+    raise OurError("Operation failed", operation="api_call") from e  # Preserves chain!
 ```
 
 ### 3. Data Sanitization
@@ -166,14 +163,15 @@ class Order:
             # Don't include: passwords, full account numbers, etc.
         }
 
+
 # Use in exception handlers
 def _build_safe_context(func, args, kwargs) -> Dict[str, Any]:
     context = {}
     for param_name, param_value in bound.arguments.items():
-        if hasattr(param_value, 'to_safe_dict'):
+        if hasattr(param_value, "to_safe_dict"):
             context[param_name] = param_value.to_safe_dict()
         # Skip sensitive parameter names
-        elif param_name.lower() not in ['password', 'token', 'secret']:
+        elif param_name.lower() not in ["password", "token", "secret"]:
             context[param_name] = param_value
     return context
 ```
@@ -186,11 +184,12 @@ Here's a complete example showing proper boundary enforcement:
 # browser.py - Low level module
 from pyfidelity.utils.exception_handlers import browser_operation
 
+
 class AsyncBrowserManager:
     @browser_operation("navigate")
     async def goto(self, url: str) -> None:
         """Navigate to URL.
-        
+
         Raises:
             BrowserError: If navigation fails or times out.
         """
@@ -198,34 +197,34 @@ class AsyncBrowserManager:
         await self.page.goto(url)
         await self.wait_for_loading()
 
+
 # auth.py - Higher level module using browser
 from pyfidelity.utils.exception_handlers import auth_operation
+
 
 class AsyncAuthModule:
     @auth_operation("login")
     async def login(self, username: str, password: str) -> bool:
         """Login to Fidelity.
-        
+
         Raises:
             AuthenticationError: If login fails.
             BrowserError: If browser operations fail.
         """
         # Decorator handles ALL exception wrapping
         # - BrowserError passes through unchanged
-        # - AuthenticationError passes through unchanged  
+        # - AuthenticationError passes through unchanged
         # - Any other exceptions get wrapped as AuthenticationError
-        
+
         await self.browser.goto(LOGIN_URL)  # May raise BrowserError
-        
+
         # Our logic that might fail
         if invalid_credentials:
             # Raise our own exception type
             raise AuthenticationError(
-                "Invalid credentials",
-                operation="login",
-                context={"invalid_credentials": True}
+                "Invalid credentials", operation="login", context={"invalid_credentials": True}
             )
-        
+
         # No try/except needed! The decorator handles it all
 ```
 
@@ -237,15 +236,13 @@ class AsyncAuthModule:
 @pytest.mark.asyncio
 async def test_playwright_timeout_wrapped():
     browser = AsyncBrowserManager()
-    
-    with patch.object(browser, 'page') as mock_page:
-        mock_page.goto = AsyncMock(
-            side_effect=PlaywrightTimeoutError("Timeout")
-        )
-        
+
+    with patch.object(browser, "page") as mock_page:
+        mock_page.goto = AsyncMock(side_effect=PlaywrightTimeoutError("Timeout"))
+
         with pytest.raises(BrowserError) as exc_info:
             await browser.goto("https://example.com")
-        
+
         # Verify wrapping
         assert exc_info.value.operation == "navigate"
         assert isinstance(exc_info.value.__cause__, PlaywrightTimeoutError)
@@ -258,13 +255,9 @@ def test_trading_error_context():
     exc = TradingError(
         "Order failed",
         operation="place_order",
-        context={
-            "insufficient_funds": True,
-            "account_number": "123456789",
-            "symbol": "AAPL"
-        }
+        context={"insufficient_funds": True, "account_number": "123456789", "symbol": "AAPL"},
     )
-    
+
     assert exc.context["insufficient_funds"] is True
     assert exc.operation == "place_order"
     assert "Insufficient funds" in str(exc)
@@ -292,15 +285,10 @@ def test_exception_chaining():
 
 ```python
 def test_order_sanitization():
-    order = Order(
-        account_number="123456789012",
-        symbol="AAPL",
-        quantity=10,
-        action=OrderAction.BUY
-    )
-    
+    order = Order(account_number="123456789012", symbol="AAPL", quantity=10, action=OrderAction.BUY)
+
     safe_dict = order.to_safe_dict()
-    
+
     # Only last 4 digits shown
     assert safe_dict["account_suffix"] == "9012"
     assert "account_number" not in safe_dict
@@ -337,6 +325,7 @@ When adding a new exception type:
    ```python
    def new_module_operation(operation: str):
        from ..exceptions import NewModuleError
+
        return functools.wraps(wrap_exceptions(NewModuleError, operation))
    ```
 
@@ -354,18 +343,17 @@ async def login(self, username: str, password: str):
         # DON'T DO THIS! Decorator already wraps exceptions!
         raise AuthenticationError("Login failed") from e
 
+
 # RIGHT - Let the decorator handle wrapping
 @auth_operation("login")
 async def login(self, username: str, password: str):
     # Decorator handles all wrapping automatically
     await self.browser.goto(LOGIN_URL)
-    
+
     # Only manually raise for business logic errors
     if invalid_credentials:
         raise AuthenticationError(
-            "Invalid credentials",
-            operation="login",
-            context={"invalid_credentials": True}
+            "Invalid credentials", operation="login", context={"invalid_credentials": True}
         )
 ```
 
@@ -395,15 +383,20 @@ context = {"account_suffix": "6789"}
 
 ```python
 # WRONG - Too many exception classes
-class InvalidSymbolError(TradingError): pass
-class InvalidQuantityError(TradingError): pass
-class InvalidPriceError(TradingError): pass
+class InvalidSymbolError(TradingError):
+    pass
+
+
+class InvalidQuantityError(TradingError):
+    pass
+
+
+class InvalidPriceError(TradingError):
+    pass
+
 
 # RIGHT - Use ValidationError with context
-raise ValidationError(
-    "Invalid input",
-    context={"field": "symbol", "value": symbol}
-)
+raise ValidationError("Invalid input", context={"field": "symbol", "value": symbol})
 ```
 
 ## Logging Best Practices
@@ -425,9 +418,9 @@ logger.error(
     extra={
         "operation": exc.operation,
         "context": exc.context,
-        "timestamp": exc.timestamp.isoformat()
+        "timestamp": exc.timestamp.isoformat(),
     },
-    exc_info=True  # Full traceback
+    exc_info=True,  # Full traceback
 )
 ```
 
@@ -466,6 +459,7 @@ from ..utils.logging import get_logger
 
 logger = get_logger(__name__)
 
+
 # Create module-specific decorator
 def example_operation(operation: str):
     return wrap_exceptions(ExampleError, operation)
@@ -473,21 +467,21 @@ def example_operation(operation: str):
 
 class AsyncExampleModule:
     """Example module with proper exception handling."""
-    
+
     def __init__(self, browser_manager):
         self.browser = browser_manager
-    
+
     @example_operation("public_method")
     async def public_method(self, param: str) -> str:
         """
         Public API method with exception wrapping.
-        
+
         Args:
             param: Example parameter.
-            
+
         Returns:
             Processed result.
-            
+
         Raises:
             ExampleError: If operation fails.
             ValidationError: If param is invalid.
@@ -495,39 +489,38 @@ class AsyncExampleModule:
         """
         # Validation can raise ValidationError
         self._validate_param(param)
-        
+
         # Browser operations can raise BrowserError
         await self.browser.goto(f"https://example.com/{param}")
-        
+
         # Internal processing
         result = await self._internal_helper(param)
-        
+
         # Business logic errors
         if not result:
             raise ExampleError(
                 "Operation failed: no result",
                 operation="public_method",
-                context={"param": param, "no_result": True}
+                context={"param": param, "no_result": True},
             )
-        
+
         return result
-    
+
     async def _internal_helper(self, param: str) -> str:
         """
         Internal helper - NO decorator.
-        
+
         Internal methods don't need decorators since they're
         not part of the public API boundary.
         """
         # Do internal processing
         return param.upper()
-    
+
     def _validate_param(self, param: str) -> None:
         """Validate parameter - can raise ValidationError."""
         if not param:
             raise ValidationError(
-                "Parameter cannot be empty",
-                context={"field": "param", "requirement": "non-empty"}
+                "Parameter cannot be empty", context={"field": "param", "requirement": "non-empty"}
             )
 ```
 

@@ -1,5 +1,4 @@
-"""
-Account data models for Fidelity API.
+"""Account data models for Fidelity API.
 
 Defines data structures for representing Fidelity accounts and related information.
 """
@@ -8,10 +7,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from enum import Enum
-from typing import Dict, List, Optional
 
-from ..exceptions import AccountError
-from .position import Position
+from pyfidelity.exceptions import AccountError
+from pyfidelity.models.position import Position
 
 
 class AccountType(Enum):
@@ -43,18 +41,18 @@ class Account:
     account_type: AccountType
     # None, never 0, when Fidelity shows no amount for the balance (e.g. "--"),
     # or when it could not be read and balance_errors has its field name.
-    total_value: Optional[Decimal]
-    available_cash: Optional[Decimal]
+    total_value: Decimal | None
+    available_cash: Decimal | None
 
     # Optional fields
-    positions: List[Position] = field(default_factory=list)
-    last_updated: Optional[datetime] = None
+    positions: list[Position] = field(default_factory=list)
+    last_updated: datetime | None = None
     # Field name ("total_value", "available_cash") -> the error that left it
     # None. Filled only by get_accounts(allow_unreadable_balances=True) and
     # get_simple_accounts(allow_unreadable_balances=True). An AccountError
     # compares by identity, so Accounts from separate reads compare unequal
     # while either holds one.
-    balance_errors: Dict[str, AccountError] = field(default_factory=dict)
+    balance_errors: dict[str, AccountError] = field(default_factory=dict)
 
     # def __post_init__(self):
     #     """Validate and normalize account data after initialization."""
