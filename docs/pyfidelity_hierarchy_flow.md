@@ -7,37 +7,45 @@ The PyFidelity library is structured as an async-first client library for intera
 ## Architecture Layers
 
 ### 1. Client Layer
+
 - **FidelityAsyncClient** (`async_client.py`) - Main entry point and orchestrator
 
 ### 2. Core Layer
+
 - **AsyncAuthModule** (`core/auth.py`) - Session management and login flows
 - **AsyncBrowserManager** (`core/browser.py`) - Playwright browser automation
 - **AsyncAccountModule** (`core/accounts.py`) - Account data retrieval and processing
 
 ### 3. Model Layer
+
 - **Data Models** (`models/`) - Structured data representations
 - **SessionData** (`models/session.py`) - Session state persistence
 
 ### 4. Utility Layer
+
 - **Retry Logic** (`utils/retry.py`) - Robust error handling and retries
 - **Logging** (`utils/logging.py`) - Centralized logging configuration
 - **Validators** (`utils/validators.py`) - Input validation utilities
 
 ### 5. Configuration Layer
+
 - **FidelityConfig** (`config.py`) - Centralized configuration management
 
 ## Detailed Component Analysis
 
 ### FidelityAsyncClient (Entry Point)
+
 **File**: `src/pyfidelity/async_client.py`
 
 **Primary Responsibilities**:
+
 - Main client interface for all library operations
 - Session lifecycle management through JSON file persistence
 - Coordination between core modules
 - High-level convenience methods for common operations
 
 **Key Methods**:
+
 - `__init__()` - Initialize client with browser and session configuration
 - `__aenter__()/__aexit__()` - Async context manager for resource cleanup
 - `login()` - Authenticate and establish session
@@ -52,6 +60,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - `close()` - Clean up resources
 
 **Dependencies**:
+
 - `core.browser.AsyncBrowserManager` - For browser automation
 - `core.auth.AsyncAuthModule` - For authentication operations
 - `core.accounts.AsyncAccountModule` - For account operations
@@ -63,15 +72,18 @@ The PyFidelity library is structured as an async-first client library for intera
 ### Core Modules
 
 #### AsyncAuthModule
+
 **File**: `src/pyfidelity/core/auth.py`
 
 **Primary Responsibilities**:
+
 - Handle login flow automation with username/password
 - Manage 2FA flows (app notifications, SMS, TOTP)
 - Session validation and expiration checking
 - Browser state management for session persistence
 
 **Key Methods**:
+
 - `login()` - Execute login sequence with credentials
 - `_handle_2fa()` - Detect and initiate 2FA flows
 - `confirm_2fa()` - Complete app notification flow
@@ -82,6 +94,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - `logout()` - Clean logout and resource cleanup
 
 **Dependencies**:
+
 - `core.browser.AsyncBrowserManager` - For web automation
 - `models.session.SessionData` - For session state persistence
 - `config.FidelityConfig` - For selectors and URLs
@@ -89,15 +102,18 @@ The PyFidelity library is structured as an async-first client library for intera
 - `exceptions` - For authentication-specific errors
 
 #### AsyncBrowserManager
+
 **File**: `src/pyfidelity/core/browser.py`
 
 **Primary Responsibilities**:
+
 - Playwright browser lifecycle management (Camoufox, with the session's fingerprint)
 - Page navigation and interaction utilities
 - Cookie and session state extraction/restoration
 - Fidelity-specific loading detection and waiting
 
 **Key Methods**:
+
 - `start()` - Initialize browser with optional state restoration
 - `close()` - Clean browser shutdown and resource cleanup
 - `goto()` - Navigate to URLs with loading detection
@@ -108,21 +124,25 @@ The PyFidelity library is structured as an async-first client library for intera
 - `is_visible()` - Element visibility checking
 
 **Dependencies**:
+
 - `playwright` - Browser automation framework
 - `camoufox` - Firefox build that hides automation inside the browser; its fingerprint is saved with the session
 - `config.FidelityConfig` - For browser settings and selectors
 - `exceptions` - For browser-specific errors
 
 #### AsyncAccountModule
+
 **File**: `src/pyfidelity/core/accounts.py`
 
 **Primary Responsibilities**:
+
 - Account data extraction from transfer page dropdowns
 - Position data retrieval via CSV download
 - Data parsing and transformation to model objects
 - Account balance and metadata extraction
 
 **Key Methods**:
+
 - `get_accounts()` - Retrieve all accounts with positions
 - `get_simple_accounts()` - Get accounts without positions (faster)
 - `get_account_numbers()` - Get account numbers only, reading no balance
@@ -133,6 +153,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - `_determine_account_type()` - Classify account types from names
 
 **Dependencies**:
+
 - `core.browser.AsyncBrowserManager` - For web scraping
 - `models.account.Account` - For account data structure
 - `models.position.Position` - For position data structure
@@ -143,71 +164,87 @@ The PyFidelity library is structured as an async-first client library for intera
 ### Model Layer
 
 #### Account Model
+
 **File**: `src/pyfidelity/models/account.py`
 
 **Primary Responsibilities**:
+
 - Account data structure definition with required fields
 - Account type enumeration (IRA, Individual, Joint, etc.)
 - Container for position data
 
 **Key Components**:
+
 - `AccountType` enum - Account type classifications
 - `Account` dataclass - Account data structure with positions list
 - Required fields: account_number, account_name, account_type, total_value, available_cash (total_value and available_cash may be None)
 - `balance_errors` - field name -> `AccountError` for each balance that could not be read; filled only with `allow_unreadable_balances=True`
 
 #### Position Model
+
 **File**: `src/pyfidelity/models/position.py`
 
 **Primary Responsibilities**:
+
 - Position data structure definition
 - Position type enumeration (LONG, CASH)
 - Financial calculations and metadata
 
 **Key Components**:
+
 - `PositionType` enum - Position classifications
 - `Position` dataclass - Comprehensive position data
 - Fields for prices, gains/losses, percentages, cost basis
 
 #### SessionData Model
+
 **File**: `src/pyfidelity/models/session.py`
 
 **Primary Responsibilities**:
+
 - Session state container for persistence
 - Browser state storage (Playwright storage_state)
 - Authentication metadata and timestamps
 
 **Key Components**:
+
 - `SessionData` dataclass - Session persistence structure
 - Fields: username, timestamps, browser_state, authentication status
 
 ### Utility Layer
 
 #### Retry Utilities
+
 **File**: `src/pyfidelity/utils/retry.py`
 
 **Primary Responsibilities**:
+
 - Configurable retry logic with exponential backoff
 - Exception classification for retry decisions
 - Both decorator and function-based retry patterns
 
 **Key Components**:
+
 - `retry_with_backoff()` decorator - Async/sync retry wrapper
 - `calculate_delay()` - Exponential backoff calculation
 - `RetryableError` - Base class for retryable exceptions
 
 #### Logging Utilities
+
 **File**: `src/pyfidelity/utils/logging.py`
 
 **Primary Responsibilities**:
+
 - Logger creation following Python standards
 - Sensitive data sanitization for logs
 - No configuration (left to applications)
 
 #### Validators
+
 **File**: `src/pyfidelity/utils/validators.py`
 
 **Primary Responsibilities**:
+
 - Input validation for symbols, account numbers, quantities
 - Data format normalization and cleaning
 - Range and format checking
@@ -215,14 +252,17 @@ The PyFidelity library is structured as an async-first client library for intera
 ### Configuration Layer
 
 #### FidelityConfig
+
 **File**: `src/pyfidelity/config.py`
 
 **Primary Responsibilities**:
+
 - Centralized URL and selector management
 - Browser, retry, and timeout configuration
 - Environment variable integration
 
 **Key Components**:
+
 - URL constants for Fidelity pages
 - CSS/XPath selectors for elements
 - Configuration dataclasses for different concerns
@@ -230,7 +270,8 @@ The PyFidelity library is structured as an async-first client library for intera
 ## Call Flow Hierarchies
 
 ### Authentication Flow
-```
+
+```text
 FidelityAsyncClient.login()
 ├── AsyncAuthModule.login()
 │   ├── AsyncBrowserManager.start(browser_state) [persistent cookies from session file, if any]
@@ -246,7 +287,8 @@ FidelityAsyncClient.login()
 ```
 
 ### 2FA Completion Flow
-```
+
+```text
 FidelityAsyncClient.submit_2fa() / confirm_2fa()
 ├── AsyncAuthModule.submit_2fa() / confirm_2fa()
 │   ├── AsyncBrowserManager.fill() [for SMS/TOTP codes]
@@ -256,7 +298,8 @@ FidelityAsyncClient.submit_2fa() / confirm_2fa()
 ```
 
 ### Session Management Flow
-```
+
+```text
 FidelityAsyncClient.save_session()
 ├── AsyncAuthModule.get_current_session_data()
 │   ├── AsyncBrowserManager.get_state() [browser state]
@@ -277,7 +320,8 @@ FidelityAsyncClient.close()
 ```
 
 ### Account Data Retrieval Flow
-```
+
+```text
 FidelityAsyncClient.get_accounts()
 ├── AsyncAccountModule.get_accounts()
 │   ├── AsyncAccountModule.get_simple_accounts()
@@ -300,7 +344,8 @@ FidelityAsyncClient.get_accounts()
 ```
 
 ### Session Validation Flow
-```
+
+```text
 AsyncAuthModule.validate_session()
 ├── AsyncBrowserManager.goto(SUMMARY_URL)
 ├── Check URL for login redirect
@@ -312,7 +357,8 @@ AsyncAuthModule.validate_session()
 ```
 
 ### Error Handling Flow
-```
+
+```text
 Any Core Operation
 ├── @retry_with_backoff decorator [if applied]
 │   ├── Execute operation
@@ -331,33 +377,40 @@ Any Core Operation
 ## Key Design Patterns
 
 ### 1. Layered Architecture
+
 - Clear separation between client, core, models, and utilities
 - Each layer has specific responsibilities and dependencies flow downward
 
 ### 2. Dependency Injection
+
 - AsyncBrowserManager is injected into core modules
 - Enables testing and modularity
 
 ### 3. Session State Management
+
 - Centralized session handling through SessionData model
 - Browser state persistence for seamless restoration
 
 ### 4. Error Handling Hierarchy
+
 - Specific exception types for different error categories
 - Retry logic for transient failures
 
 ### 5. Configuration Management
+
 - Centralized configuration with environment variable support
 - Separate concerns for browser, retry, and timeout settings
 
 ### 6. Data Model Validation
+
 - Input validation at model boundaries
 - Type safety through dataclasses and enums
 
 ## Module Interdependencies
 
 ### Import Hierarchy (excluding trading.py)
-```
+
+```text
 pyfidelity/__init__.py
 ├── async_client.FidelityAsyncClient
 ├── exceptions.*

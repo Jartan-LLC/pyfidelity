@@ -17,21 +17,21 @@ run_command() {
 # Function to verify installation
 verify_installation() {
     echo "Verifying installation..."
-    
+
     # Test Python import
     if .venv/bin/python -c "import pyfidelity; print('✓ Pyfidelity import successful')" 2>/dev/null; then
         echo "✓ Pyfidelity import successful"
     else
         echo "⚠ Pyfidelity import failed - this may be expected if there are import issues"
     fi
-    
+
     # Test pytest
     if .venv/bin/python -m pytest --version >/dev/null 2>&1; then
         echo "✓ pytest is working"
     else
         echo "⚠ pytest test failed"
     fi
-    
+
     echo "✓ Installation verification complete"
 }
 

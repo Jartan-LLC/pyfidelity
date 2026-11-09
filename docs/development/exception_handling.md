@@ -13,7 +13,7 @@ The exception handling system follows these principles:
 
 ## Exception Hierarchy
 
-```
+```text
 FidelityAPIError (base)
 ├── AuthenticationError
 │   └── TwoFactorRequiredError
@@ -67,7 +67,7 @@ async def fetch_data(url: str):
 #### Module-Specific Decorators
 
 - `@browser_operation(operation)` - Wraps as BrowserError
-- `@auth_operation(operation)` - Wraps as AuthenticationError  
+- `@auth_operation(operation)` - Wraps as AuthenticationError
 - `@trading_operation(operation)` - Wraps as TradingError
 - `@account_operation(operation)` - Wraps as AccountError
 
@@ -82,6 +82,7 @@ async def fetch_data(url: str):
 ### How Decorators Handle Exceptions
 
 The decorators use a `decorator_wrapped` marker to distinguish between:
+
 - **Business logic exceptions**: Raised intentionally in our code (logged)
 - **Decorator-wrapped exceptions**: Already wrapped by a decorator (not re-logged)
 
@@ -102,6 +103,7 @@ except BrowserError as exc:
 ```
 
 This ensures that:
+
 - External exceptions are logged once when wrapped
 - Business logic exceptions are logged when they occur
 - Already-wrapped exceptions aren't logged multiple times
@@ -268,7 +270,7 @@ def test_trading_error_context():
 ```python
 def test_exception_chaining():
     original = ValueError("Original error")
-    
+
     try:
         raise original
     except ValueError as e:
@@ -301,12 +303,14 @@ When adding a new exception type:
 1. **Determine if it's really needed** - Can context distinguish the error instead?
 
 2. **Choose the right parent class**:
+
    ```python
    class NewError(FidelityAPIError):  # For new categories
    class NewAuthError(AuthenticationError):  # For auth-specific
    ```
 
 3. **Add context helpers if needed**:
+
    ```python
    class NewError(FidelityAPIError):
        def __str__(self) -> str:
@@ -322,6 +326,7 @@ When adding a new exception type:
    - Add to exception reference table
 
 5. **Create decorator if new module**:
+
    ```python
    def new_module_operation(operation: str):
        from ..exceptions import NewModuleError

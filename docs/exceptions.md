@@ -155,7 +155,7 @@ except TradingError as e:
     print(f"Message: {e.message}")
     print(f"Operation: {e.operation}")
     print(f"Timestamp: {e.timestamp}")
-    
+
     # Context provides specific error details
     context = e.context
     print(f"Account: {context.get('account_number')}")
@@ -175,7 +175,7 @@ except FidelityAPIError as e:
     original = e.original_exception
     if original:
         print(f"Caused by: {original}")
-    
+
     # Get full exception chain
     chain = e.get_exception_chain()
     for exc in chain:
@@ -256,7 +256,7 @@ async def login_with_2fa(client, username, password):
     except AppNotificationRequiredError:
         print("Please approve the notification on your device...")
         await asyncio.sleep(10)
-        
+
         try:
             await client.confirm_2fa()
             return True
@@ -362,6 +362,7 @@ except TradingError as e:
 ## Debugging Tips
 
 1. **Enable debug logging** to see full exception details:
+
    ```python
    import logging
 
@@ -369,6 +370,7 @@ except TradingError as e:
    ```
 
 2. **Access the full exception chain** for root cause analysis:
+
    ```python
    except FidelityAPIError as e:
        for exc in e.get_exception_chain():
@@ -376,17 +378,19 @@ except TradingError as e:
    ```
 
 3. **Check context for specific error conditions** rather than parsing messages:
+
    ```python
    # Good
    if e.context.get("insufficient_funds"):
        handle_insufficient_funds()
-   
+
    # Avoid
    if "insufficient funds" in str(e):
        handle_insufficient_funds()
    ```
 
 4. **Use exception timestamps** for correlating with logs:
+
    ```python
    except FidelityAPIError as e:
        print(f"Error at {e.timestamp.isoformat()}: {e}")
