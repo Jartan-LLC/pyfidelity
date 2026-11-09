@@ -70,7 +70,9 @@ class AsyncAccountModule:
         """
         self.browser = browser_manager
 
-    def _parse_account_number_and_nickname(self, text: str) -> tuple | None:  # TODO refactor
+    def _parse_account_number_and_nickname(
+        self, text: str
+    ) -> tuple[str, str] | None:  # TODO refactor
         """Parse account number and nickname from dropdown option text.
 
         Extracts account number (in parentheses) and nickname (before parentheses)
@@ -344,7 +346,7 @@ class AsyncAccountModule:
         Raises:
             AccountError: If CSV format is invalid, required fields are missing, or parsing fails.
         """
-        account_positions = {}
+        account_positions: dict[str, list[Position]] = {}
 
         # Handle empty CSV content
         if not csv_content or not csv_content.strip():
@@ -383,8 +385,8 @@ class AsyncAccountModule:
 
         # Build case-insensitive field name mapping (handles Fidelity changing casing)
         actual_fields_lower = {f.lower(): f for f in csv_reader.fieldnames}
-        field_map = {}
-        missing_fields = []
+        field_map: dict[str, str] = {}
+        missing_fields: list[str] = []
         for required in required_fields:
             if required in csv_reader.fieldnames:
                 field_map[required] = required
@@ -407,7 +409,7 @@ class AsyncAccountModule:
             )
 
         # Helper to access row fields using the case-insensitive mapping
-        def f(name):
+        def f(name: str) -> str:
             return row[field_map[name]]
 
         # Gather row data
@@ -522,7 +524,7 @@ class AsyncAccountModule:
         # Parse positions from CSV data
         return self._parse_positions_csv(positions_data)
 
-    async def _detect_balance_selectors(self) -> tuple:
+    async def _detect_balance_selectors(self) -> tuple[str, str]:
         """Determine which transfer-page balance markup the current UI renders.
 
         Must be called with an account already selected in the "From" dropdown,
@@ -599,6 +601,8 @@ class AsyncAccountModule:
             AccountError: If the cell stays empty (it never loaded) or shows a
                 non-finite amount (e.g. "$NaN", a rendering fault).
         """
+        text = ""
+        value: Decimal | None = None
         for attempt in range(BALANCE_READ_ATTEMPTS):
             if attempt:
                 await asyncio.sleep(BALANCE_READ_INTERVAL)
@@ -679,8 +683,8 @@ class AsyncAccountModule:
                 },
             )
 
-        listed = []
-        skipped = []  # (reason, option_text) for options we could not list
+        listed: list[_ListedAccount] = []
+        skipped: list[tuple[str, str]] = []  # (reason, option_text) for options we could not list
         for option in options:
             option_text = await option.inner_text()
             logger.debug("%s: Option text: %r", operation, option_text)
@@ -768,7 +772,7 @@ class AsyncAccountModule:
         """
         account_dropdown, listed = await self._list_transfer_accounts("get_simple_accounts")
 
-        accounts = []
+        accounts: list[Account] = []
         balance_selectors = None  # resolved lazily, see _detect_balance_selectors
         for listed_account in listed:
             account_number = listed_account.number
@@ -786,8 +790,8 @@ class AsyncAccountModule:
                 balance_selectors = await self._detect_balance_selectors()
             total_selector, cash_selector = balance_selectors
 
-            balances = {}
-            balance_errors = {}
+            balances: dict[str, Decimal | None] = {}
+            balance_errors: dict[str, AccountError] = {}
             for field, selector in (
                 ("total_value", total_selector),
                 ("available_cash", cash_selector),

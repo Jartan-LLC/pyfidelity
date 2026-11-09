@@ -18,6 +18,10 @@ class FidelityAPIError(Exception):
     to properly chain exceptions. Python handles __cause__ and __context__ automatically.
     """
 
+    # Set by the boundary decorators in pyfidelity.utils.exception_handlers on an
+    # exception they created and logged, so an outer decorator doesn't log it again.
+    decorator_wrapped: bool = False
+
     def __init__(
         self,
         message: str,
@@ -44,17 +48,17 @@ class FidelityAPIError(Exception):
         self.context[key] = value
 
     @property
-    def original_exception(self) -> Exception | None:
+    def original_exception(self) -> BaseException | None:
         """Get the original wrapped exception if any.
 
         Returns __cause__ (explicit chaining via 'from') or __context__ (implicit chaining).
         """
         return self.__cause__ or self.__context__
 
-    def get_exception_chain(self) -> list[Exception]:
+    def get_exception_chain(self) -> list[BaseException]:
         """Get all exceptions in the chain."""
-        chain = []
-        current = self
+        chain: list[BaseException] = []
+        current: BaseException | None = self
         while current is not None:
             chain.append(current)
             current = getattr(current, "__cause__", None) or getattr(current, "__context__", None)

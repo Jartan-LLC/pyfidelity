@@ -4,6 +4,7 @@ Handles login, 2FA, session management, and authentication state.
 """
 
 from datetime import UTC, datetime
+from typing import Any
 
 from pyfidelity.config import config
 from pyfidelity.core.browser import AsyncBrowserManager
@@ -136,8 +137,8 @@ class AsyncAuthModule:
         username: str,
         password: str,
         save_device: bool = True,
-        browser_state: dict | None = None,
-        fingerprint: dict | None = None,
+        browser_state: dict[str, Any] | None = None,
+        fingerprint: dict[str, Any] | None = None,
     ) -> bool:
         """Login to Fidelity with comprehensive 2FA handling.
 
@@ -464,7 +465,7 @@ class AsyncAuthModule:
             cookies = await self.browser.get_cookies()
 
             # Look for the FC session cookie (replaced connect.sid which is no longer present)
-            fc_cookie = next((c for c in cookies if c["name"] == "FC"), None)
+            fc_cookie = next((c for c in cookies if c.get("name") == "FC"), None)
 
             if not fc_cookie or not fc_cookie.get("value"):
                 raise AuthenticationError(
