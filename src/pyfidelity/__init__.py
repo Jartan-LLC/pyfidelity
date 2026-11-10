@@ -42,7 +42,7 @@ from pyfidelity.utils.validators import (
     validate_symbol,
 )
 
-__version__ = "3.1.0"
+__version__ = "4.0.0-rc.1"
 __author__ = "Fidelity API Contributors"
 
 __all__ = [
