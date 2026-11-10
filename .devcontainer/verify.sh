@@ -1,5 +1,5 @@
 #!/bin/bash
-# Checks pnpm and what post-create.sh installs in the dev container. post-create.sh only
+# Checks what post-create.sh installs in the dev container. post-create.sh only
 # reports its failures, so these checks are what fails on them. Run it in a fresh
 # container: the last check expects a clean git status.
 
