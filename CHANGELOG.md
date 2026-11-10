@@ -14,6 +14,8 @@ Say what they must do to upgrade, if anything.
 Put a breaking change first under its heading, starting with "Breaking:".
 -->
 
+## [4.0.0-rc.1] - 2026-11-10
+
 ### Added
 
 - pyfidelity ships its type annotations (`py.typed`), so type checkers such as pyright and mypy
@@ -56,4 +58,5 @@ Put a breaking change first under its heading, starting with "Breaking:".
   `decimal.InvalidOperation`, and `validate_positive_number()` and `validate_range()` reject
   Infinity.
 
-[Unreleased]: https://github.com/Jartan-LLC/pyfidelity/commits/main
+[Unreleased]: https://github.com/Jartan-LLC/pyfidelity/compare/v4.0.0-rc.1...HEAD
+[4.0.0-rc.1]: https://github.com/Jartan-LLC/pyfidelity/releases/tag/v4.0.0-rc.1
