@@ -6,9 +6,11 @@ template*. This page covers the parts that came from scaffold.
 
 ## Liza
 
-Liza comes from the [liza](https://github.com/Jartan-LLC/enchantments/blob/main/src/liza/README.md)
-dev container Feature. In a container with that Feature, `liza-activate` activates Liza in
-the clone around the working directory, and `liza-deactivate` undoes it.
+The `liza` Feature activates Liza in each clone when the container is created, and
+`liza-toolchain` adds its agent tools. To undo activation in a clone, run `liza-deactivate`;
+the next container create activates it again. To opt out of either Feature, follow the
+Removal steps on its page ([liza](https://github.com/Jartan-LLC/enchantments/blob/main/src/liza/README.md),
+[liza-toolchain](https://github.com/Jartan-LLC/enchantments/blob/main/src/liza-toolchain/README.md)).
 
 Each Claude session selects its mode at start; start a new session to switch.
 
@@ -62,6 +64,12 @@ The `changes` job skips `python` and `test` when every changed file is Markdown,
 `README.md`, `.github/workflows/ci.yml` or anything under `src/` or `tests/` always runs
 them. If a Python job comes to use a file in a skipped path, such as a local action under
 `.github/actions/`, add it to `_PYTHON_READS` in `ci/changes.py`.
+
+The dev container job runs only when a change touches one of its build inputs, which
+`_DEVCONTAINER_INPUTS` in `ci/changes.py` lists. `pyproject.toml` and `uv.lock` are not
+among them; `ci/requirements.txt` is, because `post-create.sh` reads uv's pin from it.
+Scheduled and manual runs run every job, so a `pyproject.toml` or `uv.lock` change that
+breaks only the dev container build shows at the weekly run, not on its PR.
 
 A private repository pays for Actions minutes, and GitHub bills each job as at least one
 minute. Two levers cut those minutes:
