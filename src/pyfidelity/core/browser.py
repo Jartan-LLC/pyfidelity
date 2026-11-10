@@ -125,19 +125,21 @@ class AsyncBrowserManager:
         page: Current page instance
 
     Example:
-        # Typical usage within other modules
-        browser = AsyncBrowserManager(headless=True)
-        auth_module = AsyncAuthModule(browser)
-        await auth_module.login("username", "password")
+        ::
 
-        # Direct usage (less common)
-        browser = AsyncBrowserManager()
-        await browser.start()
-        try:
-            await browser.goto("https://example.com")
-            await browser.click("#login-button")
-        finally:
-            await browser.close()
+            # Typical usage within other modules
+            browser = AsyncBrowserManager(headless=True)
+            auth_module = AsyncAuthModule(browser)
+            await auth_module.login("username", "password")
+
+            # Direct usage (less common)
+            browser = AsyncBrowserManager()
+            await browser.start()
+            try:
+                await browser.goto("https://example.com")
+                await browser.click("#login-button")
+            finally:
+                await browser.close()
     """
 
     def __init__(

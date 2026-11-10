@@ -54,16 +54,18 @@ class FidelityAsyncClient:
         session_file_path: Path for session data persistence
 
     Example:
-        # Basic usage with context manager
-        async with FidelityAsyncClient(headless=True) as client:
-            await client.login("username", "password")
-            accounts = await client.get_accounts()
+        ::
 
-        # With session persistence
-        client = FidelityAsyncClient(session_file_path=Path("session.json"))
-        await client.load_session()  # Restore previous session
-        if not client.is_authenticated:
-            await client.login("username", "password", save_session=True)
+            # Basic usage with context manager
+            async with FidelityAsyncClient(headless=True) as client:
+                await client.login("username", "password")
+                accounts = await client.get_accounts()
+
+            # With session persistence
+            client = FidelityAsyncClient(session_file_path=Path("session.json"))
+            await client.load_session()  # Restore previous session
+            if not client.is_authenticated:
+                await client.login("username", "password", save_session=True)
     """
 
     def __init__(

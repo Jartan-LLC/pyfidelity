@@ -42,10 +42,12 @@ class AsyncAuthModule:
         _session_data: Current session data and authentication state
 
     Example:
-        auth = AsyncAuthModule(browser_manager)
-        await auth.login("username", "password")
-        if auth.is_authenticated:
-            session_data = await auth.get_current_session_data()
+        ::
+
+            auth = AsyncAuthModule(browser_manager)
+            await auth.login("username", "password")
+            if auth.is_authenticated:
+                session_data = await auth.get_current_session_data()
     """
 
     def __init__(self, browser_manager: AsyncBrowserManager):

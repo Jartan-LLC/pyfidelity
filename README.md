@@ -16,9 +16,11 @@ Modern async Python library for Fidelity trading automation - Automate your Fide
 
 ## Installation
 
-```bash
-pip install pyfidelity
+Install pyfidelity from the private `greenseed` index, as
+[Getting started](docs/getting-started.md) describes. Never run a bare
+`pip install pyfidelity`: the name is unregistered on public PyPI. Then fetch the browser:
 
+```bash
 # Install the Camoufox browser (about 1.3 GB); starting the browser raises
 # BrowserError without it
 python -m camoufox fetch
@@ -114,5 +116,6 @@ if __name__ == "__main__":
 
 ## Documentation
 
-- [Full API Documentation](https://github.com/Jartan-LLC/pyfidelity/wiki)
+- [Documentation](docs/index.md): getting started, the API reference and the guides below.
+  `make docs` builds the site locally into `docs/_build/html`; no site is published.
 - [Architecture Overview](docs/pyfidelity_hierarchy_flow.md)
