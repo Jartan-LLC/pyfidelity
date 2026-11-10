@@ -21,8 +21,9 @@ in Docker.
 make check
 ```
 
-Runs CI's lint, typecheck, test and build checks, which must pass before merge. It also runs the
-dependency audit, which is advisory. CI alone runs the tests on each supported Python.
+Runs CI's lint, typecheck, test, build and docs checks, which must pass before merge. It
+also runs the dependency audit, which is advisory. CI alone runs the tests on each
+supported Python.
 
 `make check` doesn't run the integration tests: they log in to a real Fidelity account, so
 they run by hand (`make test-integration`), only when the maintainer asks.

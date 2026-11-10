@@ -31,11 +31,12 @@ def wrap_exceptions(exception_class: type[FidelityAPIError], operation: str):
     Why this exists: Every public method needs to guarantee it only raises
     Pyfidelity exceptions. This decorator enforces that boundary.
 
-    Example usage:
-    @wrap_exceptions(BrowserError, "goto")
-    async def goto(self, url: str):  # PUBLIC API method
-        await self.page.goto(url)
-        await self._wait_for_loading()
+    Example usage::
+
+        @wrap_exceptions(BrowserError, "goto")
+        async def goto(self, url: str):  # PUBLIC API method
+            await self.page.goto(url)
+            await self._wait_for_loading()
 
     Args:
         exception_class: The FidelityAPIError subclass to wrap exceptions with
