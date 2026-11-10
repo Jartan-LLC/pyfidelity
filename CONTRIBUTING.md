@@ -3,7 +3,7 @@
 ## Setup
 
 ```bash
-uv venv        # skip with an environment already active
+uv venv        # skip in the devcontainer or with an environment already active
 make install
 ```
 
@@ -12,8 +12,12 @@ pre-commit hook; rerun it after dependencies change. Make targets find the envir
 themselves; activate `.venv` only if you want `pytest` directly on your shell's PATH.
 
 Requires Python 3.13+ and [uv](https://docs.astral.sh/uv/getting-started/installation/).
-`make lint` runs the [pre-commit](https://pre-commit.com/) hooks; actionlint and lychee run
-in Docker.
+`make lint` runs the [pre-commit](https://pre-commit.com/) hooks; some need
+Docker (actionlint, lychee) and Node (markdownlint) — the devcontainer has both.
+
+The devcontainer also fetches Camoufox and its system libraries (about 1.3 GB); set
+`PYFIDELITY_SKIP_BROWSER=1` on the host before creating it to skip both. Its desktop, for
+watching the browser, is on the forwarded port 6080 and has no password.
 
 ## Verify before opening a PR
 
@@ -23,7 +27,7 @@ make check
 
 Runs CI's lint, typecheck, test, build and docs checks, which must pass before merge. It
 also runs the dependency audit, which is advisory. CI alone runs the tests on each
-supported Python.
+supported Python and builds the dev container when a change touches its inputs.
 
 `make check` doesn't run the integration tests: they log in to a real Fidelity account, so
 they run by hand (`make test-integration`), only when the maintainer asks.
