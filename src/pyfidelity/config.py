@@ -109,11 +109,15 @@ class FidelityConfig:
         # Trading - Error messages
         "account_restricted_error": ':has-text("The account specified in this order is restricted.")',
         "insufficient_funds_error": ':has-text("The Estimated Order Value for this order exceeds your")',
-        "position_not_owned_error": ':has-text("was not found in cash in account")',
+        # "was not found in cash in account" is Fidelity's earlier wording, kept for
+        # accounts that may still show it.
+        "position_not_owned_error": (
+            ':has-text("was not found in cash in account"), :has-text("shares to sell. Please verify")'
+        ),
         "conflicting_order_error": ':has-text("Due to an existing, conflicting order")',
         # Common elements
-        "error_dialog": 'div[role="dialog"]',
-        "error_message": ".pvd-inline-alert__content",
+        "error_dialog": '[data-testid="preview-error-modal"] [role="dialog"]',
+        "error_message": '[data-testid="preview-error-modal"] .pvd-inline-alert__content',
         "success_message": 'text="Order received"',
         # Backwards compatibility
         "old_action_dropdown": ".eq-ticket-action-label",
