@@ -520,7 +520,8 @@ class FidelityAsyncClient:
             allow_unreadable_balances: If True, a balance that stays empty or is
                 not a finite amount does not raise: it is None, and the
                 account's balance_errors maps its field name to the AccountError
-                that would have been raised. Every account is returned.
+                that would have been raised. Every account is returned, unless
+                a balance cell never appears: that still raises BrowserError.
 
         Returns:
             List of Account objects with complete account and position information.
