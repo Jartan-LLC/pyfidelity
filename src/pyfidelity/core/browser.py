@@ -512,7 +512,7 @@ class AsyncBrowserManager:
 
         timeout_ms = timeout_ms or config.timeouts.element_wait
 
-        return await self.page.text_content(selector) or ""
+        return await self.page.text_content(selector, timeout=timeout_ms) or ""
 
     @browser_operation("select_option")
     async def select_option(self, selector: str, value: str, timeout_ms: int | None = None) -> None:

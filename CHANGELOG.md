@@ -20,6 +20,9 @@ Put a breaking change first under its heading, starting with "Breaking:".
   account doesn't hold, instead of "Order preview failed - no place order button found" after a
   10-second wait. Order-preview errors pyfidelity doesn't recognise raise `TradingError` with
   Fidelity's message ("Order error: …").
+- `get_simple_accounts()`, `get_current_price()` and `place_order()` fail with `BrowserError`
+  after the element wait (`config.timeouts.element_wait`, 10 seconds by default) when a balance or
+  the last price never appears on the page, instead of after 30 seconds.
 
 ## [4.0.0-rc.1] - 2026-11-10
 
