@@ -84,20 +84,16 @@ def short_element_wait(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.unit
 @pytest.mark.trading
 @pytest.mark.asyncio
-async def test_unowned_sell_raises_position_not_owned():
-    async with preview_page(HIDDEN_NAV_OVERLAYS + error_modal(NOT_OWNED_MESSAGE)) as trading:
-        with pytest.raises(TradingError, match="does not own position") as excinfo:
-            await trading._validate_order_preview(sell_order())
-
-    assert excinfo.value.context["position_not_owned"] is True
-
-
-@pytest.mark.unit
-@pytest.mark.trading
-@pytest.mark.asyncio
-async def test_earlier_not_owned_wording_raises_position_not_owned():
-    """Fidelity's earlier wording, of which only this fragment is known, still matches."""
-    message = "NOK was not found in cash in account X00000000."
+@pytest.mark.parametrize(
+    "message",
+    [
+        NOT_OWNED_MESSAGE,
+        # Fidelity's earlier wording, of which only this fragment is known.
+        "NOK was not found in cash in account X00000000.",
+    ],
+    ids=["current", "earlier"],
+)
+async def test_unowned_sell_raises_position_not_owned(message: str):
     async with preview_page(HIDDEN_NAV_OVERLAYS + error_modal(message)) as trading:
         with pytest.raises(TradingError, match="does not own position") as excinfo:
             await trading._validate_order_preview(sell_order())
@@ -110,13 +106,29 @@ async def test_earlier_not_owned_wording_raises_position_not_owned():
 @pytest.mark.asyncio
 async def test_unknown_preview_error_raises_fidelitys_message():
     message = "(099999) This order cannot be entered at this time."
-    async with preview_page(HIDDEN_NAV_OVERLAYS + error_modal(message)) as trading:
+    # An inline alert outside the modal, earlier in the DOM, must not supply the message.
+    unrelated_alert = '<div class="pvd-inline-alert__content">Markets close early today.</div>'
+    page = HIDDEN_NAV_OVERLAYS + unrelated_alert + error_modal(message)
+    async with preview_page(page) as trading:
         with pytest.raises(
             TradingError, match=r"Order error: \(099999\) This order cannot"
         ) as excinfo:
             await trading._validate_order_preview(sell_order())
 
     assert excinfo.value.context["invalid_order"] is True
+
+
+@pytest.mark.unit
+@pytest.mark.trading
+@pytest.mark.asyncio
+async def test_preview_without_modal_or_place_order_raises_generic_error():
+    async with preview_page(HIDDEN_NAV_OVERLAYS) as trading:
+        with pytest.raises(
+            TradingError, match="Order preview failed - no place order button found"
+        ) as excinfo:
+            await trading._validate_order_preview(sell_order())
+
+    assert excinfo.value.context["order_execution_error"] is True
 
 
 @pytest.mark.unit
