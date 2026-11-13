@@ -552,6 +552,31 @@ async def test_type_text_types_each_key_after_clearing_the_field():
 
 @pytest.mark.unit
 @pytest.mark.asyncio
+async def test_get_text_waits_the_given_timeout():
+    page = Mock(text_content=AsyncMock(return_value="$1.00"))
+    manager = AsyncBrowserManager(headless=True)
+    manager.page = page
+
+    text = await manager.get_text("#price", timeout_ms=1000)
+
+    assert text == "$1.00"
+    page.text_content.assert_awaited_once_with("#price", timeout=1000)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_get_text_waits_the_element_wait_by_default():
+    page = Mock(text_content=AsyncMock(return_value="$1.00"))
+    manager = AsyncBrowserManager(headless=True)
+    manager.page = page
+
+    await manager.get_text("#price")
+
+    page.text_content.assert_awaited_once_with("#price", timeout=config.timeouts.element_wait)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
 async def test_launch_keeps_the_cursor_direct():
     """Camoufox's humanized cursor stays off: its curved paths hover Fidelity's
     top navigation, whose submenu then covers the trade ticket's controls."""
