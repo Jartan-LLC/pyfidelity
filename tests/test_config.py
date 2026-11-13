@@ -13,12 +13,14 @@ def test_for_testing_returns_a_config():
     test_config = FidelityConfig.for_testing()
 
     assert test_config.browser.headless is True
-    assert test_config.browser.timeout == 10000
     assert test_config.timeouts.page_load == 15000
 
 
 def test_for_testing_leaves_other_configs_alone():
-    module_browser = (config_module.config.browser.headless, config_module.config.browser.timeout)
+    module_settings = (
+        config_module.config.browser.headless,
+        config_module.config.timeouts.page_load,
+    )
 
     FidelityConfig.for_testing()
 
@@ -26,18 +28,16 @@ def test_for_testing_leaves_other_configs_alone():
     assert FidelityConfig().timeouts == TimeoutConfig()
     assert (
         config_module.config.browser.headless,
-        config_module.config.browser.timeout,
-    ) == module_browser
+        config_module.config.timeouts.page_load,
+    ) == module_settings
 
 
 def test_from_env_leaves_other_configs_alone(monkeypatch: pytest.MonkeyPatch) -> None:
-    module_timeout = config_module.config.browser.timeout
-    monkeypatch.setenv("FIDELITY_TIMEOUT", "12345")
-    monkeypatch.setenv("FIDELITY_HEADLESS", "false")
+    module_headless = config_module.config.browser.headless
+    monkeypatch.setenv("FIDELITY_HEADLESS", "false" if module_headless else "true")
 
     env_config = FidelityConfig.from_env()
 
-    assert env_config.browser.timeout == 12345
-    assert env_config.browser.headless is False
+    assert env_config.browser.headless is not module_headless
     assert FidelityConfig().browser == BrowserConfig()
-    assert config_module.config.browser.timeout == module_timeout
+    assert config_module.config.browser.headless is module_headless

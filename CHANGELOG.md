@@ -14,6 +14,12 @@ Say what they must do to upgrade, if anything.
 Put a breaking change first under its heading, starting with "Breaking:".
 -->
 
+### Removed
+
+- Breaking: `BrowserConfig.timeout` and the `FIDELITY_TIMEOUT` environment variable that set it.
+  Setting it never changed a timeout. Remove reads of `config.browser.timeout` and
+  `BrowserConfig(timeout=...)`; the timeouts pyfidelity uses are in `config.timeouts`.
+
 ### Fixed
 
 - `place_order()` raises `TradingError` with `position_not_owned` when you sell a stock the

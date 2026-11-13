@@ -13,7 +13,6 @@ class BrowserConfig:
     """Browser configuration settings."""
 
     headless: bool = True
-    timeout: int = 15000  # milliseconds
 
 
 @dataclass
@@ -149,7 +148,6 @@ class FidelityConfig:
 
         # Browser config from env
         config.browser.headless = os.getenv("FIDELITY_HEADLESS", "true").lower() == "true"
-        config.browser.timeout = int(os.getenv("FIDELITY_TIMEOUT", "30000"))
 
         return config
 
@@ -158,7 +156,6 @@ class FidelityConfig:
         """Create configuration optimized for testing."""
         config = cls()
         config.browser.headless = True
-        config.browser.timeout = 10000
         config.timeouts.page_load = 15000
         return config
 
