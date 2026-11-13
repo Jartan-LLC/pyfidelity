@@ -14,6 +14,13 @@ Say what they must do to upgrade, if anything.
 Put a breaking change first under its heading, starting with "Breaking:".
 -->
 
+### Fixed
+
+- `place_order()` raises `TradingError` with `position_not_owned` when you sell a stock the
+  account doesn't hold, instead of "Order preview failed - no place order button found" after a
+  10-second wait. Order-preview errors pyfidelity doesn't recognise raise `TradingError` with
+  Fidelity's message ("Order error: …").
+
 ## [4.0.0-rc.1] - 2026-11-10
 
 ### Added
