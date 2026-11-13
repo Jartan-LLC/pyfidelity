@@ -108,6 +108,7 @@ def test_rejected_account_number_is_masked():
         validate_account_number(f"{ACCOUNT}!")
 
     assert ACCOUNT not in str(excinfo.value)
+    assert "***678!" in str(excinfo.value)
 
 
 class Trader:
@@ -189,6 +190,8 @@ def test_loggable_cleans_nested_and_suffixed_keys():
     context = {
         "Account_Number": ACCOUNT,
         "redirect_url": URL_WITH_QUERY,
+        "Redirect_URL": URL_WITH_QUERY,
+        "curl": "a?b",
         "account_type": "Individual",
         "attempts": 2,
         "order": {"source_account_number": ACCOUNT, "url": URL_WITH_QUERY},
@@ -197,6 +200,8 @@ def test_loggable_cleans_nested_and_suffixed_keys():
     assert _loggable(context) == {
         "Account_Number": "***5678",
         "redirect_url": URL,
+        "Redirect_URL": URL,
+        "curl": "a?b",
         "account_type": "Individual",
         "attempts": 2,
         "order": {"source_account_number": "***5678", "url": URL},

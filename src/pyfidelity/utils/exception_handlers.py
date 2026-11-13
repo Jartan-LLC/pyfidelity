@@ -174,8 +174,13 @@ def _loggable(context: dict[str, Any]) -> dict[str, Any]:
     """Return a copy of an error context that log records may carry.
 
     A "url" or "*_url" value loses its query and an "*account_number" value shows only
-    its last four characters, in nested dicts too (an argument's to_safe_dict()). The
-    raised exception keeps the full context for the caller.
+    its last four characters, in nested dicts too (an argument's to_safe_dict()) but
+    not in lists. The raised exception keeps the full context for the caller.
+
+    Exception messages are cleaned apart from this: the __str__ methods in
+    pyfidelity.exceptions pass the "account_number" and "url" values they print
+    through the same helpers, so a context key a message starts to print needs
+    cleaning there.
     """
     loggable: dict[str, Any] = {}
     for key, value in context.items():

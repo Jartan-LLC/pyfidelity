@@ -37,10 +37,11 @@ Put a breaking change first under its heading, starting with "Breaking:".
   the last price never appears on the page, instead of after 30 seconds.
 - pyfidelity's exception messages, and its warning and error log records with the context they
   carry, show an account by its last four characters, a page URL without its query and the session
-  file by its name, instead of the whole value. Two exceptions remain: tracebacks in those records
-  still include Playwright's and Fidelity's own error text, and when `place_order()` or
-  `get_current_price()` cannot select the account, the `BrowserError` text and its record still show
-  the whole account number. An exception's `context` still holds the full values.
+  file by its name, instead of the whole value. An exception's `context` still holds the full
+  values.
+  - Two cases still show them: tracebacks in those records include Playwright's and Fidelity's own
+    error text, and when `place_order()` or `get_current_price()` cannot select the account, the
+    `BrowserError` text and its record show the whole account number.
 
 ## [4.0.0-rc.1] - 2026-11-10
 

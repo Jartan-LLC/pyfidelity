@@ -436,6 +436,10 @@ async def goto(self, url: str):
 
 ### 2. Include Context in Logs
 
+`_loggable()` is private to pyfidelity, so this example is for pyfidelity's own code. App code
+passes the values it logs through `mask_account()` and `url_without_query()`, as
+[Exception Context](../exceptions.md#exception-context) shows.
+
 ```python
 from pyfidelity.utils.exception_handlers import _loggable
 
@@ -449,10 +453,6 @@ logger.error(
     exc_info=True,  # Full traceback
 )
 ```
-
-`_loggable()` is private to pyfidelity. App code passes the values it logs through
-`mask_account()` and `url_without_query()`, as [Exception Context](../exceptions.md#exception-context)
-shows.
 
 ### 3. Don't Log Already-Wrapped
 
