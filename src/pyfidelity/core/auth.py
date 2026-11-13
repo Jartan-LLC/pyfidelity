@@ -14,6 +14,7 @@ from pyfidelity.exceptions import (
     SMSCodeRequiredError,
     TOTPCodeRequiredError,
     TwoFactorRequiredError,
+    url_without_query,
 )
 from pyfidelity.models.session import SessionData
 from pyfidelity.utils.exception_handlers import auth_operation
@@ -282,7 +283,7 @@ class AsyncAuthModule:
 
         # This should never get reached. Raise error.
         raise TwoFactorRequiredError(
-            f"Unknown 2FA screen encountered: {self.browser.url}",
+            f"Unknown 2FA screen encountered: {url_without_query(self.browser.url)}",
             operation="handle_2fa",
             context={"url": self.browser.url},
         )

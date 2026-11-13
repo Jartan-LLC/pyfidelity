@@ -29,6 +29,11 @@ Put a breaking change first under its heading, starting with "Breaking:".
 - `get_simple_accounts()`, `get_current_price()` and `place_order()` fail with `BrowserError`
   after the element wait (`config.timeouts.element_wait`, 10 seconds by default) when a balance or
   the last price never appears on the page, instead of after 30 seconds.
+- pyfidelity's warning and error log records, and its exception messages, no longer carry whole
+  account numbers, page URLs with their query, or the session file's full path: an account shows its
+  last four characters, a URL drops its query and a file shows its name, and an error record names
+  the exception's class instead of repeating its text. An exception's `context` still holds the full
+  values.
 
 ## [4.0.0-rc.1] - 2026-11-10
 
