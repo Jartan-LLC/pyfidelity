@@ -16,10 +16,9 @@ Put a breaking change first under its heading, starting with "Breaking:".
 
 ### Removed
 
-- Breaking: `BrowserConfig.timeout` and the `FIDELITY_TIMEOUT` environment variable that set it. No
-  browser operation used the value, so setting it never changed a timeout. Remove reads of
-  `config.browser.timeout` and `BrowserConfig(timeout=...)`; the timeouts pyfidelity uses are in
-  `config.timeouts`.
+- Breaking: `BrowserConfig.timeout` and the `FIDELITY_TIMEOUT` environment variable that set it.
+  Setting it never changed a timeout. Remove reads of `config.browser.timeout` and
+  `BrowserConfig(timeout=...)`; the timeouts pyfidelity uses are in `config.timeouts`.
 
 ### Fixed
 
