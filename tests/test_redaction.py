@@ -33,6 +33,7 @@ from pyfidelity.utils.exception_handlers import (
     _loggable,
     account_operation,
     auth_operation,
+    browser_operation,
     trading_operation,
     wrap_exceptions,
 )
@@ -127,14 +128,28 @@ class AccountReader:
         raise error
 
 
+class BrowserDriver:
+    @browser_operation("place_order")
+    async def fails_with(self, error: Exception, account_number: str) -> None:
+        raise error
+
+
+class WrappedTrader:
+    @wrap_exceptions(TradingError, "place_order")
+    async def fails_with(self, error: Exception, account_number: str) -> None:
+        raise error
+
+
 def pyfidelity_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
     return [r for r in caplog.records if r.name.startswith("pyfidelity")]
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("owner", [Trader, Authenticator, AccountReader])
+@pytest.mark.parametrize(
+    "owner", [Trader, Authenticator, AccountReader, BrowserDriver, WrappedTrader]
+)
 async def test_logged_pyfidelity_error_names_its_class_not_its_text(
-    owner: type[Trader | Authenticator | AccountReader],
+    owner: type[Trader | Authenticator | AccountReader | BrowserDriver | WrappedTrader],
     caplog: pytest.LogCaptureFixture,
 ):
     error = TradingError(
@@ -145,7 +160,9 @@ async def test_logged_pyfidelity_error_names_its_class_not_its_text(
     with caplog.at_level(logging.ERROR), pytest.raises(TradingError):
         await owner().fails_with(error, ACCOUNT)
 
-    (record,) = pyfidelity_records(caplog)
+    # wrap_exceptions logs under the wrapped function's module, here this one, which
+    # pyfidelity_records() would drop.
+    (record,) = caplog.records
     assert record.getMessage() == "Exception in place_order: TradingError"
     assert record.__dict__["context"] == {"account_number": "***5678", "url": URL}
     assert error.context == {"account_number": ACCOUNT, "url": URL_WITH_QUERY}

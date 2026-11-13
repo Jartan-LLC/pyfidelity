@@ -86,6 +86,9 @@ The decorators use a `decorator_wrapped` marker to distinguish between:
 - **Business logic exceptions**: Raised intentionally in our code (logged)
 - **Decorator-wrapped exceptions**: Already wrapped by a decorator (not re-logged)
 
+The snippet below is simplified from the decorators in `pyfidelity.utils.exception_handlers`:
+`operation` is the decorator's argument, and `_loggable()` is a private helper in that module.
+
 ```python
 # When a decorator wraps an external exception:
 wrapped = BrowserError("Browser operation failed")
@@ -382,6 +385,8 @@ except Exception as e:
 ### 3. Exposing Sensitive Data
 
 ```python
+from pyfidelity.exceptions import TradingError, mask_account
+
 # WRONG - The message, and every traceback that shows it, holds the full account
 raise TradingError(
     f"Account {account_number} is restricted",
@@ -432,6 +437,8 @@ async def goto(self, url: str):
 ### 2. Include Context in Logs
 
 ```python
+from pyfidelity.utils.exception_handlers import _loggable
+
 logger.error(
     f"Trading failed: {exc}",
     extra={
@@ -442,6 +449,10 @@ logger.error(
     exc_info=True,  # Full traceback
 )
 ```
+
+`_loggable()` is private to pyfidelity. App code passes the values it logs through
+`mask_account()` and `url_without_query()`, as [Exception Context](../exceptions.md#exception-context)
+shows.
 
 ### 3. Don't Log Already-Wrapped
 

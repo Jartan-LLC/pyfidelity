@@ -148,6 +148,8 @@ except ValidationError as e:
 All exceptions include a `context` dictionary with additional information:
 
 ```python
+from pyfidelity.exceptions import mask_account
+
 try:
     await client.place_order(order)
 except TradingError as e:
@@ -158,7 +160,8 @@ except TradingError as e:
 
     # Context provides specific error details
     context = e.context
-    print(f"Account: {context.get('account_number')}")
+    account = context.get("account_number")
+    print(f"Account: {mask_account(account) if account else None}")
     print(f"Symbol: {context.get('symbol')}")
     print(f"Insufficient funds: {context.get('insufficient_funds')}")
 ```
@@ -166,7 +169,9 @@ except TradingError as e:
 An exception's message shows an account number by its last four characters and a URL without its
 query, but `context` holds the full values. Before you log or display them, pass them through
 `mask_account()` and `url_without_query()` from `pyfidelity.exceptions`, which return them as the
-messages show them.
+messages show them. One `BrowserError` still shows the whole account number: the one raised when
+`place_order()` or `get_current_price()` cannot select the account, whose message and
+`context["selector"]` both name it.
 
 ## Exception Chaining
 
