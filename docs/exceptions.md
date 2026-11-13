@@ -97,7 +97,7 @@ except AccountError as e:
         print(f"Unreadable {e.context['field']}: {e.context['text']!r}")
 ```
 
-To get every account instead, pass `allow_unreadable_balances=True` to `get_accounts()` or `get_simple_accounts()`. An unreadable balance is then `None`, and the account's `balance_errors` maps its field name to the `AccountError` that would have been raised. A balance Fidelity shows as "--" is also `None`, but has no entry in `balance_errors`:
+To get every account instead, pass `allow_unreadable_balances=True` to `get_accounts()` or `get_simple_accounts()`. An unreadable balance is then `None`, and the account's `balance_errors` maps its field name to the `AccountError` that would have been raised. A balance cell that never appears on the page still raises `BrowserError`, with or without the option. A balance Fidelity shows as "--" is also `None`, but has no entry in `balance_errors`:
 
 ```python
 accounts = await client.get_accounts(allow_unreadable_balances=True)

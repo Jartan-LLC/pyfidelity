@@ -18,7 +18,7 @@ from pyfidelity.async_client import FidelityAsyncClient
 from pyfidelity.config import config
 from pyfidelity.core import accounts as accounts_module
 from pyfidelity.core.accounts import AsyncAccountModule
-from pyfidelity.exceptions import AccountError, AuthenticationError
+from pyfidelity.exceptions import AccountError, AuthenticationError, BrowserError
 from pyfidelity.models.account import Account, AccountType
 
 TOTAL = config.SELECTORS["total_account_value"]
@@ -324,6 +324,33 @@ async def test_allowed_unreadable_balance_keeps_every_account(caplog: pytest.Log
     (record,) = [r for r in caplog.records if r.name == accounts_module.__name__]
     assert record.levelno == logging.WARNING
     assert "total_value" in record.getMessage()
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+@pytest.mark.parametrize("allow_unreadable_balances", [True, False])
+async def test_a_balance_cell_that_never_appears_raises_browser_error(
+    allow_unreadable_balances: bool,
+):
+    """allow_unreadable_balances covers a cell that is there; a cell whose element never
+    appears makes get_text() raise BrowserError, which the call passes on either way."""
+    module, browser = one_account("$100.00", "$10.00")
+    read = browser.get_text.side_effect
+
+    async def cash_never_appears(selector: str) -> str:
+        if selector == CASH:
+            raise BrowserError(
+                "Browser operation 'get_text' failed",
+                operation="get_text",
+                context={"selector": selector},
+            )
+        return await read(selector)
+
+    browser.get_text.side_effect = cash_never_appears
+
+    with pytest.raises(BrowserError):
+        await module.get_simple_accounts(allow_unreadable_balances=allow_unreadable_balances)
 
 
 @pytest.mark.unit

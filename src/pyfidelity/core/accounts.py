@@ -598,8 +598,10 @@ class AsyncAccountModule:
             indistinguishable from an empty account.
 
         Raises:
-            AccountError: If the cell stays empty (it never loaded) or shows a
+            AccountError: If the cell is there but stays empty or shows a
                 non-finite amount (e.g. "$NaN", a rendering fault).
+            BrowserError: If the cell never appears within
+                config.timeouts.element_wait; the re-reads do not cover it.
         """
         text = ""
         value: Decimal | None = None
@@ -754,7 +756,8 @@ class AsyncAccountModule:
             allow_unreadable_balances: If True, a balance that stays empty or is
                 not a finite amount does not raise: it is None, and the
                 account's balance_errors maps its field name to the AccountError
-                that would have been raised. Every account is returned.
+                that would have been raised. Every account is returned, unless
+                a balance cell never appears: that still raises BrowserError.
 
         Returns:
             List of Account objects with basic account information and balances.
@@ -768,7 +771,8 @@ class AsyncAccountModule:
                 including, unless allow_unreadable_balances is True, when any
                 account's total value or available cash stays empty or is not a
                 finite amount (context: account_number, field, text).
-            BrowserError: If browser operations fail.
+            BrowserError: If browser operations fail, including when a balance
+                cell never appears, with or without allow_unreadable_balances.
         """
         account_dropdown, listed = await self._list_transfer_accounts("get_simple_accounts")
 
@@ -849,7 +853,8 @@ class AsyncAccountModule:
         Raises:
             AccountError: If account or position data cannot be retrieved or
                 parsed, as get_simple_accounts() and get_positions() raise it.
-            BrowserError: If browser operations fail.
+            BrowserError: If browser operations fail, as get_simple_accounts()
+                and get_positions() raise it.
         """
         # Use get_simple_accounts to get initial account objects
         accounts = await self.get_simple_accounts(

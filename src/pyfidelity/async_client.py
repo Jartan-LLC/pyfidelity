@@ -520,7 +520,8 @@ class FidelityAsyncClient:
             allow_unreadable_balances: If True, a balance that stays empty or is
                 not a finite amount does not raise: it is None, and the
                 account's balance_errors maps its field name to the AccountError
-                that would have been raised. Every account is returned.
+                that would have been raised. Every account is returned, unless
+                a balance cell never appears: that still raises BrowserError.
 
         Returns:
             List of Account objects with complete account and position information.
@@ -535,7 +536,8 @@ class FidelityAsyncClient:
                 including, unless allow_unreadable_balances is True, when an
                 account's total value or available cash stays empty or is not a
                 finite amount (context: account_number, field, text).
-            BrowserError: If browser operations fail.
+            BrowserError: If browser operations fail, including when a balance
+                cell never appears, with or without allow_unreadable_balances.
         """
         if not self.is_authenticated:
             raise AuthenticationError("Cannot get accounts: not authenticated")
@@ -565,7 +567,8 @@ class FidelityAsyncClient:
                 including, unless allow_unreadable_balances is True, when an
                 account's total value or available cash stays empty or is not a
                 finite amount (context: account_number, field, text).
-            BrowserError: If browser operations fail.
+            BrowserError: If browser operations fail, including when a balance
+                cell never appears, with or without allow_unreadable_balances.
         """
         if not self.is_authenticated:
             raise AuthenticationError("Cannot get simple accounts: not authenticated")
