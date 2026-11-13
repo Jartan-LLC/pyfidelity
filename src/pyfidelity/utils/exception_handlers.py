@@ -173,10 +173,9 @@ def browser_operation(operation: str):
 def _loggable(context: dict[str, Any]) -> dict[str, Any]:
     """Return a copy of an error context that log records may carry.
 
-    Apps keep pyfidelity's records, so a "url" or "*_url" value loses its query and an
-    "account_number" value shows only its last four characters, in nested dicts too
-    (an argument's to_safe_dict()). The raised exception keeps the full context for
-    the caller.
+    A "url" or "*_url" value loses its query and an "*account_number" value shows only
+    its last four characters, in nested dicts too (an argument's to_safe_dict()). The
+    raised exception keeps the full context for the caller.
     """
     loggable: dict[str, Any] = {}
     for key, value in context.items():

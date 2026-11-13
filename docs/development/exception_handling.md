@@ -97,8 +97,13 @@ except BrowserError as exc:
         # Already wrapped and logged - just re-raise
         raise
     else:
-        # Business logic exception - log it
-        logger.error(f"Browser exception: {exc}", exc_info=True)
+        # Business logic exception - log its class and a cleaned copy of its context
+        logger.exception(
+            "Exception in %s: %s",
+            operation,
+            type(exc).__name__,
+            extra={"context": _loggable(exc.context)},
+        )
         raise
 ```
 
@@ -377,12 +382,21 @@ except Exception as e:
 ### 3. Exposing Sensitive Data
 
 ```python
-# WRONG - Exposes full account
-context = {"account_number": "123456789"}
+# WRONG - The message, and every traceback that shows it, holds the full account
+raise TradingError(
+    f"Account {account_number} is restricted",
+    context={"account_number": account_number},
+)
 
-# RIGHT - Masks sensitive data
-context = {"account_suffix": "6789"}
+# RIGHT - Mask it in the message; context keeps the full value for the caller
+raise TradingError(
+    f"Account {mask_account(account_number)} is restricted",
+    context={"account_number": account_number},
+)
 ```
+
+A URL in a message goes through `url_without_query()`. The decorators log a copy of `context`
+cleaned by `_loggable()`, so the raised exception's `context` can keep full values.
 
 ### 4. Over-Specific Exceptions
 
@@ -422,7 +436,7 @@ logger.error(
     f"Trading failed: {exc}",
     extra={
         "operation": exc.operation,
-        "context": exc.context,
+        "context": _loggable(exc.context),  # context holds full account numbers and URLs
         "timestamp": exc.timestamp.isoformat(),
     },
     exc_info=True,  # Full traceback
@@ -445,7 +459,7 @@ When implementing exception handling:
 - [ ] Use proper exception type for the module
 - [ ] Include operation name in decorator
 - [ ] Use `raise ... from` for chaining
-- [ ] Sanitize sensitive data in context
+- [ ] Mask account numbers and drop URL queries in messages (`mask_account()`, `url_without_query()`)
 - [ ] Update method docstring with Raises section
 - [ ] Don't catch and re-wrap already wrapped exceptions
 - [ ] Test exception wrapping and context

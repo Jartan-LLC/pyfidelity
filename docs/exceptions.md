@@ -163,6 +163,11 @@ except TradingError as e:
     print(f"Insufficient funds: {context.get('insufficient_funds')}")
 ```
 
+An exception's message shows an account number by its last four characters and a URL without its
+query, but `context` holds the full values. Before you log or display them, pass them through
+`mask_account()` and `url_without_query()` from `pyfidelity.exceptions`, which return them as the
+messages show them.
+
 ## Exception Chaining
 
 Pyfidelity preserves the original exception chain for debugging:
@@ -230,15 +235,18 @@ async def place_order_with_retry(client, order, max_retries=3):
 ```python
 import logging
 
+from pyfidelity.exceptions import mask_account
+
 try:
     await client.place_order(order)
 except TradingError as e:
-    # Log with full context for debugging
+    # The message is masked; context holds the full account number
+    account = e.context.get("account_number")
     logging.error(
         f"Trading failed: {e}",
         extra={
             "operation": e.operation,
-            "context": e.context,
+            "account": mask_account(account) if account else None,
             "timestamp": e.timestamp.isoformat(),
         },
         exc_info=True,  # Include full traceback

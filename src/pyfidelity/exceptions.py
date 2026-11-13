@@ -31,7 +31,12 @@ def url_without_query(url: str) -> str:
     >>> url_without_query("https://digital.fidelity.com/ftgw/portfolio?account=Z12345678#top")
     'https://digital.fidelity.com/ftgw/portfolio'
     """
-    scheme, netloc, path, _query, _fragment = urlsplit(url)
+    try:
+        scheme, netloc, path, _query, _fragment = urlsplit(url)
+    except ValueError:
+        # An unparsable netloc ("http://[abc"). This runs inside __str__ and except
+        # blocks, where raising would replace the error being reported.
+        return url.split("?", 1)[0].split("#", 1)[0]
     return urlunsplit((scheme, netloc, path, "", ""))
 
 
