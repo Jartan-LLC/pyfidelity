@@ -7,7 +7,7 @@ import contextlib
 import functools
 import inspect
 from collections.abc import Awaitable, Callable
-from typing import Any, Concatenate
+from typing import Any, Concatenate, cast
 
 from playwright.async_api import Error as PlaywrightError
 
@@ -17,6 +17,8 @@ from pyfidelity.exceptions import (
     BrowserError,
     FidelityAPIError,
     TradingError,
+    mask_account,
+    url_without_query,
 )
 from pyfidelity.utils.logging import get_logger
 
@@ -64,8 +66,8 @@ def wrap_exceptions(exception_class: type[FidelityAPIError], operation: str):
                 logger.exception(
                     "Exception in %s: %s",
                     operation,
-                    exc,
-                    extra={"context": getattr(exc, "context", {})},
+                    type(exc).__name__,
+                    extra={"context": _loggable(getattr(exc, "context", {}))},
                 )
                 raise
             except Exception as e:
@@ -73,7 +75,9 @@ def wrap_exceptions(exception_class: type[FidelityAPIError], operation: str):
                 context = _build_safe_context(func, args, kwargs)
 
                 # Log external exception with full traceback at boundary
-                logger.exception("External exception in %s", operation, extra={"context": context})
+                logger.exception(
+                    "External exception in %s", operation, extra={"context": _loggable(context)}
+                )
 
                 # Create wrapped exception with consistent message format
                 wrapped = exception_class(
@@ -122,8 +126,8 @@ def browser_operation(operation: str):
                 logger.exception(
                     "Exception in %s: %s",
                     operation,
-                    exc,
-                    extra={"context": getattr(exc, "context", {})},
+                    type(exc).__name__,
+                    extra={"context": _loggable(getattr(exc, "context", {}))},
                 )
                 raise
             except Exception as e:
@@ -148,7 +152,7 @@ def browser_operation(operation: str):
                     context["playwright_error"] = type(e).__name__
 
                 # Log with full traceback
-                logger.exception("Playwright error in %s", operation, extra=context)
+                logger.exception("Playwright error in %s", operation, extra=_loggable(context))
 
                 # Create exception with context
                 browser_error = BrowserError(
@@ -164,6 +168,32 @@ def browser_operation(operation: str):
         return wrapper
 
     return decorator
+
+
+def _loggable(context: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of an error context that log records may carry.
+
+    A "url" or "*_url" value loses its query and an "*account_number" value shows only
+    its last four characters, in nested dicts too (an argument's to_safe_dict()) but
+    not in lists. The raised exception keeps the full context for the caller.
+
+    Exception messages are cleaned apart from this: the __str__ methods in
+    pyfidelity.exceptions pass the "account_number" and "url" values they print
+    through the same helpers, so a context key a message starts to print needs
+    cleaning there.
+    """
+    loggable: dict[str, Any] = {}
+    for key, value in context.items():
+        name = key.lower()
+        if isinstance(value, dict):
+            loggable[key] = _loggable(cast(dict[str, Any], value))
+        elif isinstance(value, str) and (name == "url" or name.endswith("_url")):
+            loggable[key] = url_without_query(value)
+        elif isinstance(value, str) and name.endswith("account_number"):
+            loggable[key] = mask_account(value)
+        else:
+            loggable[key] = value
+    return loggable
 
 
 def _build_safe_context(
@@ -240,8 +270,8 @@ def auth_operation(operation: str):
                 logger.exception(
                     "Exception in %s: %s",
                     operation,
-                    exc,
-                    extra={"context": getattr(exc, "context", {})},
+                    type(exc).__name__,
+                    extra={"context": _loggable(getattr(exc, "context", {}))},
                 )
                 raise
             except Exception as e:
@@ -250,7 +280,7 @@ def auth_operation(operation: str):
                 context["operation"] = operation
 
                 # Log with full traceback
-                logger.exception("Authentication error in %s", operation, extra=context)
+                logger.exception("Authentication error in %s", operation, extra=_loggable(context))
 
                 # Create wrapped exception
                 auth_error = AuthenticationError(
@@ -297,8 +327,8 @@ def trading_operation(operation: str):
                 logger.exception(
                     "Exception in %s: %s",
                     operation,
-                    exc,
-                    extra={"context": getattr(exc, "context", {})},
+                    type(exc).__name__,
+                    extra={"context": _loggable(getattr(exc, "context", {}))},
                 )
                 raise
             except Exception as e:
@@ -307,7 +337,7 @@ def trading_operation(operation: str):
                 context["operation"] = operation
 
                 # Log with full traceback
-                logger.exception("Trading error in %s", operation, extra=context)
+                logger.exception("Trading error in %s", operation, extra=_loggable(context))
 
                 # Create wrapped exception
                 trading_error = TradingError(
@@ -354,8 +384,8 @@ def account_operation(operation: str):
                 logger.exception(
                     "Exception in %s: %s",
                     operation,
-                    exc,
-                    extra={"context": getattr(exc, "context", {})},
+                    type(exc).__name__,
+                    extra={"context": _loggable(getattr(exc, "context", {}))},
                 )
                 raise
             except Exception as e:
@@ -364,7 +394,7 @@ def account_operation(operation: str):
                 context["operation"] = operation
 
                 # Log with full traceback
-                logger.exception("Account error in %s", operation, extra=context)
+                logger.exception("Account error in %s", operation, extra=_loggable(context))
 
                 # Create wrapped exception
                 account_error = AccountError(

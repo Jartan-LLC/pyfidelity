@@ -6,9 +6,38 @@ categories of errors that can occur during API operations.
 
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 # How many trailing characters of an account number a message may show.
 ACCOUNT_SUFFIX_LENGTH = 4
+
+
+def mask_account(account_number: str) -> str:
+    """Return an account number as messages and logs may show it: its last four characters.
+
+    >>> mask_account("Z12345678")
+    '***5678'
+    >>> mask_account("5678")
+    '5678'
+    """
+    if len(account_number) > ACCOUNT_SUFFIX_LENGTH:
+        return f"***{account_number[-ACCOUNT_SUFFIX_LENGTH:]}"
+    return account_number
+
+
+def url_without_query(url: str) -> str:
+    """Return a URL as messages and logs may show it: without its query or fragment.
+
+    >>> url_without_query("https://digital.fidelity.com/ftgw/portfolio?account=Z12345678#top")
+    'https://digital.fidelity.com/ftgw/portfolio'
+    """
+    try:
+        scheme, netloc, path, _query, _fragment = urlsplit(url)
+    except ValueError:
+        # An unparsable netloc ("http://[abc"). This runs inside __str__ and except
+        # blocks, where raising would replace the error being reported.
+        return url.split("?", 1)[0].split("#", 1)[0]
+    return urlunsplit((scheme, netloc, path, "", ""))
 
 
 class FidelityAPIError(Exception):
@@ -184,12 +213,7 @@ class AccountError(FidelityAPIError):
         """Format account errors with helpful context."""
         msg = self.message
         if self.context.get("account_number"):
-            # Only show last 4 digits for security
-            account = self.context["account_number"]
-            if len(account) > ACCOUNT_SUFFIX_LENGTH:
-                msg += f" (Account: ***{account[-ACCOUNT_SUFFIX_LENGTH:]})"
-            else:
-                msg += f" (Account: {account})"
+            msg += f" (Account: {mask_account(self.context['account_number'])})"
         if self.context.get("not_found"):
             msg += " (Account not found)"
         if self.context.get("access_denied"):
@@ -204,7 +228,7 @@ class BrowserError(FidelityAPIError):
         """Format browser errors with helpful context."""
         msg = self.message
         if self.context.get("url"):
-            msg += f" (URL: {self.context['url']})"
+            msg += f" (URL: {url_without_query(self.context['url'])})"
         if self.context.get("selector"):
             msg += f" (Selector: {self.context['selector']})"
         if self.context.get("playwright_error"):
@@ -221,7 +245,7 @@ class NetworkError(FidelityAPIError):
         if self.context.get("status_code"):
             msg += f" (Status: {self.context['status_code']})"
         if self.context.get("url"):
-            msg += f" (URL: {self.context['url']})"
+            msg += f" (URL: {url_without_query(self.context['url'])})"
         return msg
 
 

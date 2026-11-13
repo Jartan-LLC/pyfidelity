@@ -8,7 +8,7 @@ from decimal import Decimal
 
 from pyfidelity.config import config
 from pyfidelity.core.browser import AsyncBrowserManager
-from pyfidelity.exceptions import TradingError, ValidationError
+from pyfidelity.exceptions import TradingError, ValidationError, mask_account
 from pyfidelity.models.order import Order, OrderAction, OrderType
 from pyfidelity.utils.exception_handlers import trading_operation
 from pyfidelity.utils.logging import get_logger
@@ -436,6 +436,8 @@ class AsyncTradingModule:
         Raises:
             TradingError: If account is restricted, has insufficient funds, preview validation fails, etc.
         """
+        account = mask_account(order.account_number)
+
         # Check for foreign settlement fee
         if await self.browser.is_visible(config.SELECTORS["foreign_settlement_fee"]):
             raise TradingError(
@@ -451,7 +453,7 @@ class AsyncTradingModule:
         # Check for restricted account
         if await self.browser.is_visible(config.SELECTORS["account_restricted_error"]):
             raise TradingError(
-                f"Order preview validation failed: account {order.account_number} is restricted",
+                f"Order preview validation failed: account {account} is restricted",
                 operation="validate_order_preview",
                 context={
                     "account_restricted": True,
@@ -461,7 +463,7 @@ class AsyncTradingModule:
 
         if await self.browser.is_visible(config.SELECTORS["insufficient_funds_error"]):
             raise TradingError(
-                f"Order preview validation failed: account {order.account_number} has insufficient funds",
+                f"Order preview validation failed: account {account} has insufficient funds",
                 operation="validate_order_preview",
                 context={
                     "insufficient_funds": True,
@@ -471,7 +473,7 @@ class AsyncTradingModule:
 
         if await self.browser.is_visible(config.SELECTORS["position_not_owned_error"]):
             raise TradingError(
-                f"Order preview validation failed: account {order.account_number} does not own position",
+                f"Order preview validation failed: account {account} does not own position",
                 operation="validate_order_preview",
                 context={
                     "position_not_owned": True,
@@ -482,7 +484,7 @@ class AsyncTradingModule:
 
         if await self.browser.is_visible(config.SELECTORS["conflicting_order_error"]):
             raise TradingError(
-                f"Order preview validation failed: account {order.account_number} has a conflicting order",
+                f"Order preview validation failed: account {account} has a conflicting order",
                 operation="validate_order_preview",
                 context={
                     "conflicting_order": True,

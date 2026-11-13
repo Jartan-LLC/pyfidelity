@@ -184,7 +184,7 @@ class FidelityAsyncClient:
             except Exception as e:
                 # Saving is best-effort: it must not stop the browser closing
                 # or replace an exception the caller is already handling.
-                logger.warning("Could not save session on close: %r", e)
+                logger.warning("Could not save session on close: %s", type(e).__name__)
 
         await self.browser.close()
 
@@ -369,7 +369,11 @@ class FidelityAsyncClient:
             fingerprint = metadata.get(FINGERPRINT_METADATA_KEY)
             return browser_state, fingerprint
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
-            logger.warning("Ignoring unreadable session file %s: %r", self.session_file_path, e)
+            logger.warning(
+                "Ignoring unreadable session file %s: %s",
+                self.session_file_path.name,
+                type(e).__name__,
+            )
             return None, None
 
     async def save_session(self) -> bool:
@@ -457,7 +461,7 @@ class FidelityAsyncClient:
 
         if not self.session_file_path.exists():
             raise AuthenticationError(
-                f"Session file not found: {self.session_file_path}",
+                f"Session file not found: {self.session_file_path.name}",
                 operation="load_session",
                 context={"session_state_error": True, "file_not_found": True},
             )
