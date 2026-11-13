@@ -771,7 +771,8 @@ class AsyncAccountModule:
                 including, unless allow_unreadable_balances is True, when any
                 account's total value or available cash stays empty or is not a
                 finite amount (context: account_number, field, text).
-            BrowserError: If browser operations fail.
+            BrowserError: If browser operations fail, including when a balance
+                cell never appears, with or without allow_unreadable_balances.
         """
         account_dropdown, listed = await self._list_transfer_accounts("get_simple_accounts")
 

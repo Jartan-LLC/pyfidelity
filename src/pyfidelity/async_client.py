@@ -536,7 +536,8 @@ class FidelityAsyncClient:
                 including, unless allow_unreadable_balances is True, when an
                 account's total value or available cash stays empty or is not a
                 finite amount (context: account_number, field, text).
-            BrowserError: If browser operations fail.
+            BrowserError: If browser operations fail, including when a balance
+                cell never appears, with or without allow_unreadable_balances.
         """
         if not self.is_authenticated:
             raise AuthenticationError("Cannot get accounts: not authenticated")
@@ -566,7 +567,8 @@ class FidelityAsyncClient:
                 including, unless allow_unreadable_balances is True, when an
                 account's total value or available cash stays empty or is not a
                 finite amount (context: account_number, field, text).
-            BrowserError: If browser operations fail.
+            BrowserError: If browser operations fail, including when a balance
+                cell never appears, with or without allow_unreadable_balances.
         """
         if not self.is_authenticated:
             raise AuthenticationError("Cannot get simple accounts: not authenticated")
