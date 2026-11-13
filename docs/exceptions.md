@@ -235,7 +235,7 @@ async def place_order_with_retry(client, order, max_retries=3):
             raise
 ```
 
-### 3. Log Full Exception Details
+### 3. Log Exception Details
 
 ```python
 import logging
