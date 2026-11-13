@@ -853,7 +853,8 @@ class AsyncAccountModule:
         Raises:
             AccountError: If account or position data cannot be retrieved or
                 parsed, as get_simple_accounts() and get_positions() raise it.
-            BrowserError: If browser operations fail.
+            BrowserError: If browser operations fail, as get_simple_accounts()
+                and get_positions() raise it.
         """
         # Use get_simple_accounts to get initial account objects
         accounts = await self.get_simple_accounts(

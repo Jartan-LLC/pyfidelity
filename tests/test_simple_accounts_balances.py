@@ -329,9 +329,12 @@ async def test_allowed_unreadable_balance_keeps_every_account(caplog: pytest.Log
 @pytest.mark.unit
 @pytest.mark.accounts
 @pytest.mark.asyncio
-async def test_allowed_unreadable_balances_still_raise_for_a_cell_that_never_appears():
+@pytest.mark.parametrize("allow_unreadable_balances", [True, False])
+async def test_a_balance_cell_that_never_appears_raises_browser_error(
+    allow_unreadable_balances: bool,
+):
     """allow_unreadable_balances covers a cell that is there; a cell whose element never
-    appears makes get_text() raise BrowserError, which the call passes on."""
+    appears makes get_text() raise BrowserError, which the call passes on either way."""
     module, browser = one_account("$100.00", "$10.00")
     read = browser.get_text.side_effect
 
@@ -347,7 +350,7 @@ async def test_allowed_unreadable_balances_still_raise_for_a_cell_that_never_app
     browser.get_text.side_effect = cash_never_appears
 
     with pytest.raises(BrowserError):
-        await module.get_simple_accounts(allow_unreadable_balances=True)
+        await module.get_simple_accounts(allow_unreadable_balances=allow_unreadable_balances)
 
 
 @pytest.mark.unit
