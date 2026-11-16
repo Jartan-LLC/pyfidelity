@@ -22,6 +22,9 @@ Put a breaking change first under its heading, starting with "Breaking:".
 
 ### Changed
 
+- Breaking: `get_accounts()`, `get_simple_accounts()` and `get_account_numbers()` no longer list
+  accounts in the transfer page dropdown's order, and pyfidelity guarantees no order. Find an
+  account by its `account_number`, not by its position in the list.
 - Breaking: `get_current_price()`, on `FidelityAsyncClient` and `AsyncTradingModule`, takes only
   the symbol; remove `account_number` from calls. It reads the price from Fidelity's quote service
   instead of opening the trade ticket and selecting an account, so it no longer lists your accounts

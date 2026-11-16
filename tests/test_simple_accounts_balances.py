@@ -108,6 +108,11 @@ def transfer_page(  # noqa: PLR0913 -- one keyword per part of the page a test v
     return AsyncAccountModule(browser), browser
 
 
+def by_number(accounts: list[Account]) -> dict[str, Account]:
+    """Accounts keyed by number: pyfidelity guarantees no order."""
+    return {account.account_number: account for account in accounts}
+
+
 def one_account(total: str | None, cash: str | None) -> tuple[AsyncAccountModule, Mock]:
     """A transfer page listing one account with these raw JSON balances."""
     return transfer_page(body(entry("Z12345678", total, cash)))
@@ -155,11 +160,11 @@ async def test_name_and_type_come_from_the_account_name():
 
     accounts = await module.get_simple_accounts()
 
-    assert [(a.account_name, a.account_type) for a in accounts] == [
-        ("ROTH IRA", AccountType.ROTH_IRA),
-        ("Joint WROS", AccountType.JOINT),
-        ("", AccountType.OTHER),
-    ]
+    assert {n: (a.account_name, a.account_type) for n, a in by_number(accounts).items()} == {
+        "Z11111111": ("ROTH IRA", AccountType.ROTH_IRA),
+        "Z22222222": ("Joint WROS", AccountType.JOINT),
+        "Z33333333": ("", AccountType.OTHER),
+    }
 
 
 @pytest.mark.unit
@@ -225,7 +230,7 @@ async def test_an_account_without_balance_detail_has_none_balances(detail: str):
         body(entry("Z11111111"), f'{{"acctNum": "Z12345678", "acctName": "Individual"{detail}}}')
     )
 
-    _, account = await module.get_simple_accounts()
+    account = by_number(await module.get_simple_accounts())["Z12345678"]
 
     assert (account.total_value, account.available_cash) == (None, None)
     assert account.balance_errors == {}
@@ -255,7 +260,9 @@ async def test_a_balance_detail_that_is_not_an_object_is_unreadable(detail: str,
     }
 
     module, _ = transfer_page(response)
-    _, account = await module.get_simple_accounts(allow_unreadable_balances=True)
+    account = by_number(await module.get_simple_accounts(allow_unreadable_balances=True))[
+        "Z12345678"
+    ]
     assert (account.total_value, account.available_cash) == (None, None)
     assert {name: e.context["text"] for name, e in account.balance_errors.items()} == {
         "total_value": text,
@@ -327,8 +334,7 @@ async def test_null_balances_in_every_account_do_not_raise():
 @pytest.mark.accounts
 @pytest.mark.asyncio
 async def test_an_account_without_balances_keeps_the_others():
-    """An account with null balances is listed with None balances, between the others,
-    in response order."""
+    """An account with null balances is listed with None balances, beside the others."""
     module, _ = transfer_page(
         body(
             entry("Z11111111", "100.00", "10.00"),
@@ -337,13 +343,13 @@ async def test_an_account_without_balances_keeps_the_others():
         )
     )
 
-    accounts = await module.get_simple_accounts()
+    accounts = by_number(await module.get_simple_accounts())
 
-    assert [(a.account_number, a.total_value, a.available_cash) for a in accounts] == [
-        ("Z11111111", Decimal("100.00"), Decimal("10.00")),
-        ("222222222", None, None),
-        ("Z33333333", Decimal("300.00"), Decimal("30.00")),
-    ]
+    assert {n: (a.total_value, a.available_cash) for n, a in accounts.items()} == {
+        "Z11111111": (Decimal("100.00"), Decimal("10.00")),
+        "222222222": (None, None),
+        "Z33333333": (Decimal("300.00"), Decimal("30.00")),
+    }
 
 
 @pytest.mark.unit
@@ -453,7 +459,8 @@ async def test_the_request_is_the_transfer_pages_own():
 @pytest.mark.accounts
 @pytest.mark.asyncio
 async def test_get_account_numbers_reads_no_balance():
-    """Account numbers come in response order, and an unreadable balance raises nothing."""
+    """Every account with a number is listed, the same set get_simple_accounts() returns,
+    and an unreadable balance raises nothing."""
     module, _ = transfer_page(
         body(
             entry("Z11111111", '"x"', "NaN"),
@@ -466,9 +473,9 @@ async def test_get_account_numbers_reads_no_balance():
 
     numbers = await module.get_account_numbers()
 
-    assert numbers == ["Z11111111", "Z22222222", "Z33333333"]
+    assert sorted(numbers) == ["Z11111111", "Z22222222", "Z33333333"]
     accounts = await module.get_simple_accounts(allow_unreadable_balances=True)
-    assert [a.account_number for a in accounts] == numbers
+    assert sorted(a.account_number for a in accounts) == sorted(numbers)
 
 
 @pytest.mark.unit
@@ -485,18 +492,18 @@ async def test_allowed_unreadable_balance_keeps_every_account(caplog: pytest.Log
     )
 
     with caplog.at_level(logging.WARNING, logger=accounts_module.__name__):
-        accounts = await module.get_simple_accounts(allow_unreadable_balances=True)
+        accounts = by_number(await module.get_simple_accounts(allow_unreadable_balances=True))
 
-    assert [(a.account_number, a.total_value, a.available_cash) for a in accounts] == [
-        ("Z11111111", Decimal("100.00"), Decimal("10.00")),
-        ("Z22222222", None, Decimal("20.00")),
-        ("Z33333333", Decimal("300.00"), Decimal("30.00")),
-    ]
-    assert accounts[0].balance_errors == {}
-    assert accounts[2].balance_errors == {}
-    (error,) = accounts[1].balance_errors.values()
+    assert {n: (a.total_value, a.available_cash) for n, a in accounts.items()} == {
+        "Z11111111": (Decimal("100.00"), Decimal("10.00")),
+        "Z22222222": (None, Decimal("20.00")),
+        "Z33333333": (Decimal("300.00"), Decimal("30.00")),
+    }
+    assert accounts["Z11111111"].balance_errors == {}
+    assert accounts["Z33333333"].balance_errors == {}
+    (error,) = accounts["Z22222222"].balance_errors.values()
     assert isinstance(error, AccountError)
-    assert accounts[1].balance_errors == {"total_value": error}
+    assert accounts["Z22222222"].balance_errors == {"total_value": error}
     assert error.context["field"] == "total_value"
     assert error.context["text"] == "'--'"
     assert error.context["account_number"] == "Z22222222"
@@ -549,11 +556,14 @@ async def test_get_accounts_with_unreadable_balances_allowed_keeps_positions():
     first, second = [Mock()], [Mock()]
     module.get_positions = AsyncMock(return_value={"Z11111111": first, "Z22222222": second})
 
-    accounts = await module.get_accounts(allow_unreadable_balances=True)
+    accounts = by_number(await module.get_accounts(allow_unreadable_balances=True))
 
-    assert [a.positions for a in accounts] == [first, second]
-    assert accounts[1].total_value is None
-    assert list(accounts[1].balance_errors) == ["total_value"]
+    assert {n: a.positions for n, a in accounts.items()} == {
+        "Z11111111": first,
+        "Z22222222": second,
+    }
+    assert accounts["Z22222222"].total_value is None
+    assert list(accounts["Z22222222"].balance_errors) == ["total_value"]
 
 
 # A failed request or an unusable response fails every account read, with or
@@ -823,11 +833,11 @@ async def test_client_raises_on_an_unreadable_balance_by_default(method: str):
 @pytest.mark.accounts
 @pytest.mark.asyncio
 async def test_client_get_account_numbers_reads_no_balance():
-    """The client lists account numbers in response order, whatever their balances."""
+    """The client lists every account number, whatever its balances."""
     module, _ = transfer_page(body(entry("Z11111111", '""', '""'), entry("Z22222222", "NaN")))
     client = signed_in_client(module)
 
-    assert await client.get_account_numbers() == ["Z11111111", "Z22222222"]
+    assert sorted(await client.get_account_numbers()) == ["Z11111111", "Z22222222"]
 
 
 @pytest.mark.unit

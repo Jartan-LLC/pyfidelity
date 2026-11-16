@@ -531,7 +531,8 @@ class FidelityAsyncClient:
                 only when another account in the response has one.
 
         Returns:
-            List of Account objects with complete account and position information.
+            List of Account objects with complete account and position information,
+            in no guaranteed order.
             A balance is None when Fidelity reports no amount for it; its field
             is then not in the account's balance_errors.
 
@@ -565,7 +566,8 @@ class FidelityAsyncClient:
             allow_unreadable_balances: As get_accounts() takes it.
 
         Returns:
-            List of Account objects with basic account information and balances.
+            List of Account objects with basic account information and balances,
+            in no guaranteed order.
             A balance is None when Fidelity reports no amount for it; its field
             is then not in the account's balance_errors.
 
@@ -593,7 +595,7 @@ class FidelityAsyncClient:
         """Get the number of every account, without reading any balance.
 
         Returns:
-            Account numbers in the order get_simple_accounts() returns accounts.
+            The number of every account Fidelity lists, in no guaranteed order.
 
         Raises:
             AuthenticationError: If not authenticated, or if Fidelity sends the
