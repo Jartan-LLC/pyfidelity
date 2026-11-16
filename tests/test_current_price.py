@@ -47,7 +47,11 @@ def trading_page(
     """A trading module whose page, on Fidelity's summary, answers the container and
     quote requests."""
     browser = Mock(url=config.SUMMARY_URL)
-    browser.goto = AsyncMock()
+
+    def goto(url: str) -> None:
+        browser.url = url
+
+    browser.goto = AsyncMock(side_effect=goto)
     browser.requests = []
 
     async def evaluate(script: str, arg: dict[str, Any]) -> dict[str, Any]:
@@ -111,7 +115,7 @@ async def test_no_navigation_on_fidelitys_origin():
 
 @pytest.mark.parametrize("page_url", ["about:blank", "https://digital.fidelity.com.example.test/"])
 async def test_a_page_off_fidelitys_origin_opens_the_summary_first(page_url: str):
-    """fetch() carries the session's cookies only from Fidelity's origin."""
+    """fetch() calls Fidelity only from a page on Fidelity's origin."""
     module, browser = trading_page(json.dumps(quote()))
     browser.url = page_url
 
@@ -147,7 +151,8 @@ async def test_a_response_without_an_error_code_raises_as_a_shape_change(respons
 
 
 async def test_a_numeric_error_code_is_not_success():
-    """Only the string "0" means a quote."""
+    """Only the string "0" means a quote. Whether Fidelity sends a string, not a number,
+    is not yet checked against a live quote."""
     module, _ = trading_page(json.dumps({"STATUS": {"ERROR_CODE": 0}}))
 
     with pytest.raises(TradingError) as excinfo:

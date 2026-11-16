@@ -115,12 +115,33 @@ async def test_a_call_the_page_fails_raises_browser_error():
 @pytest.mark.asyncio
 async def test_a_browser_without_a_page_raises_browser_error():
     """Before the browser starts, no call is attempted."""
-    browser = Mock(page=None)
+    browser = AsyncBrowserManager(headless=True)
 
     with pytest.raises(BrowserError) as excinfo:
         await _page_fetch.fetch(browser, URL)
 
     assert excinfo.value.context["not_initialized"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("page_url", "origin"),
+    [
+        ("about:blank", "about://"),
+        ("https://digital.fidelity.com.example.test/", "https://digital.fidelity.com.example.test"),
+        ("http://digital.fidelity.com/", "http://digital.fidelity.com"),
+    ],
+)
+async def test_a_page_on_another_origin_raises_browser_error(page_url: str, origin: str):
+    """A page off the called URL's origin fails before any call, naming only its origin."""
+    browser = browser_answering(answer())
+    browser.url = f"{page_url}?q=private"
+
+    with pytest.raises(BrowserError) as excinfo:
+        await _page_fetch.fetch(browser, URL)
+
+    assert excinfo.value.context == {"url": URL, "page_origin": origin, "off_origin": True}
+    browser.page.evaluate.assert_not_awaited()
 
 
 @pytest.mark.asyncio

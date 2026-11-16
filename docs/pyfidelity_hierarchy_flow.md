@@ -442,14 +442,19 @@ core/browser.py
 └── utils.logging
 
 core/accounts.py
+├── core._page_fetch
 ├── core.browser.AsyncBrowserManager
 ├── models.account.*
 ├── models.position.*
 ├── config
 ├── exceptions.*
-├── utils.logging
-├── utils.validators
-└── utils.retry
+├── utils.exception_handlers
+└── utils.logging
+
+core/_page_fetch.py
+├── core.browser.AsyncBrowserManager
+├── config
+└── exceptions.*
 
 models/account.py
 └── models.position.Position

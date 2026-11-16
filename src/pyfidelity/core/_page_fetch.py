@@ -1,9 +1,9 @@
 """Calls to Fidelity's JSON endpoints, made with fetch() inside the logged-in page.
 
 A call leaves through the browser's own network stack with the page's cookies, while
-Fidelity's scripts keep running in the page, as the web app's own calls do. It needs a
-page on Fidelity's origin, and fails with BrowserError if the page navigates away while
-the call runs.
+Fidelity's scripts keep running in the page, as the web app's own calls do. It needs the
+page on the origin it calls, and fails with BrowserError otherwise or if the page
+navigates away while the call runs.
 
 Response bodies hold every account number and balance, and the linked bank accounts'
 account and routing numbers: no body goes into a log record or an exception.
@@ -69,6 +69,16 @@ async def _evaluate(
         ) from e
 
 
+def _origin(url: str) -> str:
+    """Return `url`'s scheme and host, as fetch() compares origins.
+
+    >>> _origin("https://digital.fidelity.com/ftgw/digital/portfolio/summary?x=1")
+    'https://digital.fidelity.com'
+    """
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
 async def fetch(
     browser: AsyncBrowserManager,
     url: str,
@@ -80,7 +90,8 @@ async def fetch(
     """Call `url` from the browser's page and return what came back.
 
     Args:
-        browser: Browser whose page makes the call; it must be on Fidelity's origin.
+        browser: Browser whose page makes the call; it must be on `url`'s
+            origin, which callers navigate to first.
         url: URL to call.
         headers: Request headers.
         body: Request body, sent with POST; without one the call is a GET.
@@ -92,10 +103,21 @@ async def fetch(
 
     Raises:
         BrowserError: If the browser is not started (context: not_initialized),
-            the call times out (context: url, timeout, timeout_ms), or the
-            page fails it, for example because it navigated away or the
-            request did not reach Fidelity (context: url, playwright_error).
+            the page is on another origin (context: url, page_origin,
+            off_origin), the call times out (context: url, timeout,
+            timeout_ms), or the page fails it, for example because it
+            navigated away or the request did not reach Fidelity (context:
+            url, playwright_error).
     """
+    # From another origin the call is cross-origin, which the browser fails unless
+    # Fidelity's CORS headers allow it, with an error that does not say why.
+    page_origin = _origin(browser.url)
+    if page_origin != _origin(url):
+        raise BrowserError(
+            "fetch() needs the page on the origin it calls",
+            operation="fetch",
+            context={"url": url, "page_origin": page_origin, "off_origin": True},
+        )
     if timeout_ms is None:
         timeout_ms = config.timeouts.element_wait
     result = await _evaluate(

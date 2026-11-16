@@ -278,6 +278,8 @@ async def test_a_response_where_no_account_has_a_balance_field_raises(
             await method(**kwargs)
         assert excinfo.value.context["balance_fields_missing"] is True
         assert excinfo.value.context["account_count"] == len(accounts)
+        assert excinfo.value.context["status_code"] == 200
+        assert excinfo.value.context["url"] == config.TRANSFER_ELIGIBILITY_FROM_URL
     get_positions.assert_not_awaited()
     assert len(await module.get_account_numbers()) == len(accounts)
 

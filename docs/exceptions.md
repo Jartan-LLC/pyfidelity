@@ -371,7 +371,7 @@ except TradingError as e:
 | **AppNotificationRequiredError** | App approval needed | `2fa_type: "app_notification"` |
 | **TradingError** | Order/trading failures, quotes Fidelity doesn't return | `insufficient_funds`, `position_not_owned`, `account_restricted`, `invalid_order`, `symbol`, `quoted_symbol`, `error_code`, `status_code`, `csurf_token_missing` |
 | **AccountError** | Account data retrieval issues, unreadable balances | `account_number`, `not_found`, `access_denied`, `field`, `text`, `status_code`, `csrf_token_missing`, `balance_fields_missing` |
-| **BrowserError** | Browser automation failures, including no usable Camoufox browser fetched (none, or an outdated one) | `url`, `selector`, `timeout`, `not_initialized`, `already_open`, `browser_not_fetched` |
+| **BrowserError** | Browser automation failures, including no usable Camoufox browser fetched (none, or an outdated one) | `url`, `selector`, `timeout`, `not_initialized`, `already_open`, `browser_not_fetched`, `off_origin` |
 | **ValidationError** | Input validation failures | `field`, `value`, `requirement` |
 | **NetworkError** | Network/connection issues | `status_code`, `url` |
 | **ConfigurationError** | Configuration problems | Various config-specific fields |

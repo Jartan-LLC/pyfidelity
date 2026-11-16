@@ -3,7 +3,6 @@
 Handles order placement, order management, and trading operations.
 """
 
-import contextlib
 import json
 import re
 from datetime import UTC, datetime
@@ -46,22 +45,18 @@ def _parse_price(text: str) -> Decimal:
     return Decimal(text.replace("$", "").replace(",", "").strip())
 
 
-def _last_price(quote: dict[str, object], symbol: str) -> Decimal:
-    """Read the last price from Fidelity's quote response.
+def _check_quote(quote: dict[str, object], symbol: str) -> None:
+    """Raise unless Fidelity's quote response is a quote for `symbol`.
 
     Args:
         quote: The parsed response.
         symbol: The symbol requested.
 
-    Returns:
-        The last price as a finite Decimal.
-
     Raises:
         TradingError: If the response has no STATUS.ERROR_CODE (context:
             symbol); if Fidelity returned an error instead of a quote
-            (context: error_code, error_text); if the quote is for another
-            symbol (context: quoted_symbol); or if it has no finite last
-            price (context: last_price).
+            (context: error_code, error_text); or if the quote is for
+            another symbol (context: quoted_symbol).
     """
     status = _page_fetch.object_or_empty(quote.get("STATUS"))
     error_code = status.get("ERROR_CODE")
@@ -87,17 +82,35 @@ def _last_price(quote: dict[str, object], symbol: str) -> Decimal:
             context={"symbol": symbol, "quoted_symbol": quoted_symbol},
         )
 
+
+def _last_price(quote: dict[str, object], symbol: str) -> Decimal:
+    """Read the last price from a quote _check_quote() accepted.
+
+    Args:
+        quote: The parsed response.
+        symbol: The symbol requested, for the error.
+
+    Returns:
+        The last price as a finite Decimal.
+
+    Raises:
+        TradingError: If the quote has no finite last price (context:
+            symbol, last_price).
+    """
     last_price = _page_fetch.object_or_empty(quote.get("QUOTE_DATA")).get("LAST_PRICE")
-    price: Decimal | None = None
-    if isinstance(last_price, str):
-        with contextlib.suppress(InvalidOperation):
-            price = _parse_price(last_price)
-    if price is None or not price.is_finite():
-        raise TradingError(
-            f"Fidelity's quote has no last price: {last_price!r}",
-            operation="get_current_price",
-            context={"symbol": symbol, "last_price": last_price},
-        )
+    no_price = TradingError(
+        f"Fidelity's quote has no last price: {last_price!r}",
+        operation="get_current_price",
+        context={"symbol": symbol, "last_price": last_price},
+    )
+    if not isinstance(last_price, str):
+        raise no_price
+    try:
+        price = _parse_price(last_price)
+    except InvalidOperation:
+        raise no_price from None
+    if not price.is_finite():
+        raise no_price
     return price
 
 
@@ -695,7 +708,7 @@ class AsyncTradingModule:
         """
         symbol = validate_symbol(symbol)
 
-        # fetch() in the page carries the session's cookies only from Fidelity's origin.
+        # fetch() calls Fidelity only from a page on Fidelity's origin.
         if not self.browser.url.startswith(f"{config.BASE_URL}/"):
             await self.browser.goto(config.SUMMARY_URL)
 
@@ -713,4 +726,5 @@ class AsyncTradingModule:
         quote = _page_fetch.object_or_empty(
             _page_fetch.read_json(response, error_class=TradingError, operation="get_current_price")
         )
+        _check_quote(quote, symbol)
         return _last_price(quote, symbol)

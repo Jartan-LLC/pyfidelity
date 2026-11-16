@@ -91,7 +91,7 @@ async def main():
 
         # Display account information
         for account in accounts:
-            # None when Fidelity shows no amount for the account (e.g. "--")
+            # None when Fidelity reports no amount for the account
             total = "not shown" if account.total_value is None else f"${account.total_value}"
             print(f"  {account.account_name}: {total}")
 
