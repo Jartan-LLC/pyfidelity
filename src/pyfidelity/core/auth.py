@@ -448,9 +448,10 @@ class AsyncAuthModule:
             True if session is valid and authenticated.
 
         Raises:
-            AuthenticationError: If the page redirects to login or the FC
-                cookie is missing or empty, which also clears the
-                authentication state, or if validation otherwise fails.
+            AuthenticationError: If the page redirects to login, as it does
+                for an expired session, or the FC cookie is missing or empty,
+                either of which also clears the authentication state, or if
+                validation otherwise fails.
             BrowserError: If loading the page or reading its cookies fails.
         """
         try:
