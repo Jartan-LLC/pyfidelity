@@ -47,7 +47,7 @@ def _parse_price(text: str) -> Decimal:
     return Decimal(text.replace("$", "").replace(",", "").strip())
 
 
-def _check_quote(quote: dict[str, object], symbol: str) -> dict[str, object]:
+def _quote_data(quote: dict[str, object], symbol: str) -> dict[str, object]:
     """Return the quote's QUOTE_DATA, if Fidelity's quote response is a quote for `symbol`.
 
     Args:
@@ -90,7 +90,7 @@ def _check_quote(quote: dict[str, object], symbol: str) -> dict[str, object]:
 
 
 def _last_price(quote_data: dict[str, object], symbol: str) -> Decimal:
-    """Read the last price from the QUOTE_DATA _check_quote() returns.
+    """Read the last price from the QUOTE_DATA _quote_data() returns.
 
     Args:
         quote_data: The quote's QUOTE_DATA.
@@ -730,4 +730,4 @@ class AsyncTradingModule:
         quote = _page_fetch.object_or_empty(
             _page_fetch.read_json(response, error_class=TradingError, operation=_GET_CURRENT_PRICE)
         )
-        return _last_price(_check_quote(quote, symbol), symbol)
+        return _last_price(_quote_data(quote, symbol), symbol)

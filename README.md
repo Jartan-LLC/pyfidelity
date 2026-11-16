@@ -96,12 +96,13 @@ async def main():
             print(f"  {account.account_name}: {total}")
 
         # Place a trade (dry run for safety) in an account picked by its number, since
-        # the accounts come in no set order. Put in your own account number.
-        account = next((a for a in accounts if a.account_number == "Z12345678"), None)
-        if account is not None:
+        # the accounts come in no set order. Put in your own account number: with one
+        # that is not listed, no order is placed.
+        chosen = next((a for a in accounts if a.account_number == "Z12345678"), None)
+        if chosen is not None:
             order = await client.place_order(
                 Order(
-                    account_number=account.account_number,
+                    account_number=chosen.account_number,
                     symbol="AAPL",
                     quantity=Decimal("1"),
                     action=OrderAction.BUY,

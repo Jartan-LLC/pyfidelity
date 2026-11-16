@@ -122,12 +122,11 @@ async def fetch(
     """
     # From another origin the call is cross-origin, which the browser fails unless
     # Fidelity's CORS headers allow it, with an error that does not say why.
-    page_origin = _origin(browser.url)
-    if page_origin != _origin(url):
+    if not same_origin(browser.url, url):
         raise BrowserError(
             "fetch() needs the page on the origin it calls",
             operation="fetch",
-            context={"url": url, "page_origin": page_origin, "off_origin": True},
+            context={"url": url, "page_origin": _origin(browser.url), "off_origin": True},
         )
     if timeout_ms is None:
         timeout_ms = config.timeouts.element_wait

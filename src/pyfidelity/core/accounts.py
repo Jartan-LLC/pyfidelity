@@ -68,7 +68,7 @@ class _TransferAccount(NamedTuple):
 
     number: str
     name: str
-    # balanceDetail; {} when it is absent or null.
+    # {} when the response's balanceDetail is absent or null.
     balance_detail: dict[str, object] | _UnreadableDetail
 
 
