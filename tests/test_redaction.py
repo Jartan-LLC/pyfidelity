@@ -6,14 +6,21 @@ account by its last four characters, a URL without its query and a session file 
 its base name. The raised exception's `context` keeps the full values for the caller.
 """
 
+import importlib
+import inspect
 import logging
+import pkgutil
+from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
+from types import CodeType, FunctionType, UnionType
+from typing import Any, Union, get_args, get_origin
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+import pyfidelity
 from pyfidelity.async_client import FidelityAsyncClient
 from pyfidelity.config import config
 from pyfidelity.core.auth import AsyncAuthModule
@@ -30,6 +37,7 @@ from pyfidelity.exceptions import (
 )
 from pyfidelity.models.order import Order, OrderAction, OrderType
 from pyfidelity.utils.exception_handlers import (
+    _build_safe_context,
     _loggable,
     account_operation,
     auth_operation,
@@ -268,6 +276,88 @@ async def test_failed_2fa_submission_keeps_the_code_out_of_context_and_records(
     records = pyfidelity_records(caplog)
     assert records
     assert [r for r in records if CODE in record_text(r)] == []
+
+
+async def _probe(self: object) -> None:
+    pass
+
+
+def _code_of(func: Callable[..., object]) -> CodeType:
+    assert isinstance(func, FunctionType)
+    return func.__code__
+
+
+# Every function one of these decorators wraps runs that decorator's single wrapper code.
+CONTEXT_BUILDING_WRAPPERS = {
+    *(
+        _code_of(make("probe")(_probe))
+        for make in (auth_operation, trading_operation, account_operation)
+    ),
+    _code_of(wrap_exceptions(TradingError, "probe")(_probe)),
+}
+
+# Each name was checked to hold no credential. A new parameter of a decorated method fails
+# the test below until its name is added here or to _build_safe_context's sensitive names.
+CONTEXT_SAFE_PARAMETERS = {"save_device", "symbol", "account_number", "allow_unreadable_balances"}
+
+
+def context_building_functions() -> dict[str, FunctionType]:
+    """Return every pyfidelity function whose failure context _build_safe_context builds."""
+    found: dict[str, FunctionType] = {}
+    for info in pkgutil.walk_packages(pyfidelity.__path__, "pyfidelity."):
+        for owner in vars(importlib.import_module(info.name)).values():
+            for member in vars(owner).values() if inspect.isclass(owner) else [owner]:
+                if (
+                    isinstance(member, FunctionType)
+                    and member.__code__ in CONTEXT_BUILDING_WRAPPERS
+                ):
+                    found[f"{member.__module__}.{member.__qualname__}"] = member
+    return found
+
+
+def may_hold_a_plain_value(annotation: object) -> bool:
+    """Say whether a parameter so annotated may get a str, int, float or bool.
+
+    Only those go into context as they are. An annotation this cannot read, such as a
+    Literal or none at all, counts as one that may.
+    """
+    if annotation is Any or annotation is object or annotation is inspect.Parameter.empty:
+        return True
+    origin = get_origin(annotation)
+    if origin is Union or origin is UnionType:
+        return any(may_hold_a_plain_value(arm) for arm in get_args(annotation))
+    cls = origin or annotation
+    if inspect.isclass(cls):
+        return issubclass(cls, (str, int, float, bool))
+    return True
+
+
+def test_decorated_methods_put_only_reviewed_parameters_in_error_context():
+    functions = context_building_functions()
+    assert {
+        "pyfidelity.core.auth.AsyncAuthModule.login",
+        "pyfidelity.core.trading.AsyncTradingModule.place_order",
+        "pyfidelity.core.accounts.AsyncAccountModule.get_accounts",
+    } <= functions.keys()
+
+    in_context: dict[str, set[str]] = {}
+    for name, function in functions.items():
+        original = inspect.unwrap(function)
+        parameters = inspect.signature(original, eval_str=True).parameters.values()
+        args = tuple(
+            f"<{p.name}>"
+            for p in parameters
+            if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+        )
+        kwargs = {p.name: f"<{p.name}>" for p in parameters if p.kind is p.KEYWORD_ONLY}
+        context = _build_safe_context(original, args, kwargs)
+        plain = {p.name for p in parameters if may_hold_a_plain_value(p.annotation)}
+        in_context[name] = plain & context.keys()
+
+    unreviewed = {name: keys - CONTEXT_SAFE_PARAMETERS for name, keys in in_context.items()}
+    assert {name: keys for name, keys in unreviewed.items() if keys} == {}
+    # A name no decorated method has any more is a stale entry, and an empty run proves nothing.
+    assert set[str]().union(*in_context.values()) == CONTEXT_SAFE_PARAMETERS
 
 
 def test_loggable_cleans_nested_and_suffixed_keys():
