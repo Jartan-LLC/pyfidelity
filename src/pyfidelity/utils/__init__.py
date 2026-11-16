@@ -1,7 +1,7 @@
 """Utility modules for Fidelity API.
 
-Provides common utilities for retry logic, logging, validation, and other
-shared functionality used throughout the API.
+Provides logging, input validation and exception wrapping shared across the
+API.
 """
 
 from pyfidelity.utils.logging import get_logger

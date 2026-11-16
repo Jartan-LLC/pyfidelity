@@ -437,17 +437,21 @@ class AsyncAuthModule:
 
     @auth_operation("validate_session")
     async def validate_session(self) -> bool:
-        """Validate current session by checking authentication indicators.
+        """Validate current session by loading a protected page.
 
-        Performs comprehensive session validation by navigating to protected
-        page, checking for login redirects, and validating session cookies.
-        Updates session expiration data based on cookie information.
+        Navigates to the portfolio summary, checks it did not redirect to
+        login, and checks that the FC session cookie has a value. On success,
+        marks the session authenticated, records last_validated_at and sets
+        expires_at to None: FC is a session cookie, with no expiry to track.
 
         Returns:
             True if session is valid and authenticated.
 
         Raises:
-            AuthenticationError: If session is invalid, expired, missing required cookies, or validation fails.
+            AuthenticationError: If the page redirects to login or the FC
+                cookie is missing or empty, which also clears the
+                authentication state, or if validation otherwise fails.
+            BrowserError: If loading the page or reading its cookies fails.
         """
         try:
             # Navigate to the summary page FIRST to prompt any cookie refreshes
