@@ -48,8 +48,8 @@ Put a breaking change first under its heading, starting with "Breaking:".
 - The `TradingError` that `place_order()` or `get_current_price()` raises on an unexpected error
   now holds what you passed: the order in `context["order"]`, which carries only the account's
   last four characters, or the symbol and account number in `context["symbol"]` and
-  `context["account_number"]`. The message shows that symbol; its log record shows the account
-  by its last four characters.
+  `context["account_number"]`. `get_current_price()`'s message shows that symbol; its log record
+  shows the account by its last four characters.
 
 ## [4.0.0-rc.1] - 2026-11-10
 

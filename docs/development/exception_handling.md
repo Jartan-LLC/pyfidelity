@@ -181,7 +181,15 @@ def _build_safe_context(func, args, kwargs) -> Dict[str, Any]:
         if hasattr(param_value, "to_safe_dict"):
             context[param_name] = param_value.to_safe_dict()
         # Skip sensitive parameter names
-        elif param_name.lower() not in ["password", "token", "secret"]:
+        elif param_name.lower() not in [
+            "password",
+            "token",
+            "secret",
+            "key",
+            "credential",
+            "username",
+            "code",
+        ]:
             context[param_name] = param_value
     return context
 ```
