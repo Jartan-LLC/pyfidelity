@@ -152,7 +152,9 @@ def browser_operation(operation: str):
                     context["playwright_error"] = type(e).__name__
 
                 # Log with full traceback
-                logger.exception("Playwright error in %s", operation, extra=_loggable(context))
+                logger.exception(
+                    "Playwright error in %s", operation, extra={"context": _loggable(context)}
+                )
 
                 # Create exception with context
                 browser_error = BrowserError(
@@ -286,7 +288,9 @@ def auth_operation(operation: str):
                 context["operation"] = operation
 
                 # Log with full traceback
-                logger.exception("Authentication error in %s", operation, extra=_loggable(context))
+                logger.exception(
+                    "Authentication error in %s", operation, extra={"context": _loggable(context)}
+                )
 
                 # Create wrapped exception
                 auth_error = AuthenticationError(
@@ -343,7 +347,9 @@ def trading_operation(operation: str):
                 context["operation"] = operation
 
                 # Log with full traceback
-                logger.exception("Trading error in %s", operation, extra=_loggable(context))
+                logger.exception(
+                    "Trading error in %s", operation, extra={"context": _loggable(context)}
+                )
 
                 # Create wrapped exception
                 trading_error = TradingError(
@@ -400,7 +406,9 @@ def account_operation(operation: str):
                 context["operation"] = operation
 
                 # Log with full traceback
-                logger.exception("Account error in %s", operation, extra=_loggable(context))
+                logger.exception(
+                    "Account error in %s", operation, extra={"context": _loggable(context)}
+                )
 
                 # Create wrapped exception
                 account_error = AccountError(
