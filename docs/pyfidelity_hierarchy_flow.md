@@ -82,7 +82,7 @@ The PyFidelity library is structured as an async-first client library for intera
 
 - Handle login flow automation with username/password
 - Manage 2FA flows (app notifications, SMS, TOTP)
-- Session validation and expiration checking
+- Session validation (login redirect and FC cookie)
 - Browser state management for session persistence
 
 **Key Methods**:
