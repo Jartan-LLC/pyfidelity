@@ -150,7 +150,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - `get_positions()` - Download and parse positions CSV
 - `download_positions_csv()` - Download positions data
 - `_parse_positions_csv()` - Parse CSV into Position objects
-- `_fetch_transfer_accounts()` - Fetch every account and its balances in one request
+- `_fetch_transfer_accounts()` - Fetch every account and its balances from the transfer page's account request
 - `_determine_account_type()` - Classify account types from names
 
 **Dependencies**:
@@ -160,7 +160,6 @@ The PyFidelity library is structured as an async-first client library for intera
 - `models.account.Account` - For account data structure
 - `models.position.Position` - For position data structure
 - `config.FidelityConfig` - For URLs and selectors
-- `utils.validators.validate_account_number` - For validation
 - `exceptions` - For account-specific errors
 
 ### Model Layer

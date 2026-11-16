@@ -39,8 +39,8 @@ Put a breaking change first under its heading, starting with "Breaking:".
   in that case. An HTTP error, 401 and 403 included, raises `AccountError` or `TradingError` with
   `status_code`, not `AuthenticationError`.
 - `get_accounts()`, `get_simple_accounts()` and `get_account_numbers()` read every account and its
-  balances in one request to Fidelity, instead of opening the transfer page and selecting each
-  account in its dropdown.
+  balances from the request Fidelity's transfer page makes for them, instead of selecting each
+  account in the transfer page's dropdown.
   - A balance Fidelity reports without an amount (`null`, or no balance field for that account)
     is `None`, as one the page showed as "--" was.
   - `allow_unreadable_balances=True` covers a balance Fidelity reports as something other than an
@@ -52,8 +52,7 @@ Put a breaking change first under its heading, starting with "Breaking:".
     balance cell that never appeared raised `BrowserError`.
 - `get_accounts()` and `get_simple_accounts()` raise `AccountError` with `balance_fields_missing`,
   with or without `allow_unreadable_balances`, when no account in Fidelity's response has a
-  balance field, instead of reporting every balance as `None`. An account whose balance details
-  are not an object has no balance field.
+  balance field. An account whose balance details are not an object has no balance field.
 
 ### Removed
 

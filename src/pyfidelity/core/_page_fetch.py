@@ -5,8 +5,12 @@ Fidelity's scripts keep running in the page, as the web app's own calls do. It n
 page on the origin it calls, and fails with BrowserError otherwise or if the page
 navigates away while the call runs.
 
+The module also reads a CSRF token's <meta> tag from the page or from fetched HTML, and
+decides when a page or a call has landed on Fidelity's login page.
+
 Response bodies hold every account number and balance, and the linked bank accounts'
-account and routing numbers: no body goes into a log record or an exception.
+account and routing numbers: no whole body goes into a log record or an exception, only
+the single values a caller's error names.
 """
 
 import json

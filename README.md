@@ -95,11 +95,13 @@ async def main():
             total = "not shown" if account.total_value is None else f"${account.total_value}"
             print(f"  {account.account_name}: {total}")
 
-        # Place a trade (dry run for safety)
-        if accounts:
+        # Place a trade (dry run for safety) in an account picked by its number, since
+        # the accounts come in no set order. Put in your own account number.
+        account = next((a for a in accounts if a.account_number == "Z12345678"), None)
+        if account is not None:
             order = await client.place_order(
                 Order(
-                    account_number=accounts[0].account_number,
+                    account_number=account.account_number,
                     symbol="AAPL",
                     quantity=Decimal("1"),
                     action=OrderAction.BUY,
