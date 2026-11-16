@@ -19,6 +19,8 @@ from pyfidelity import (
     ValidationError,
 )
 
+pytestmark = pytest.mark.integration
+
 
 def validate_order_data(order: Order) -> list[str]:  # noqa: PLR0912 -- a check per field
     """Validate basic order data structure and return any errors."""
@@ -71,7 +73,6 @@ def validate_order_data(order: Order) -> list[str]:  # noqa: PLR0912 -- a check 
     return errors
 
 
-@pytest.mark.integration
 @pytest.mark.trading
 @pytest.mark.asyncio
 async def test_place_order_market_buy(
@@ -109,7 +110,6 @@ async def test_place_order_market_buy(
     assert order.executed_at is not None
 
 
-@pytest.mark.integration
 @pytest.mark.trading
 @pytest.mark.asyncio
 async def test_place_order_market_sell(
@@ -160,7 +160,6 @@ async def test_place_order_market_sell(
     assert order.executed_at is not None
 
 
-@pytest.mark.integration
 @pytest.mark.trading
 @pytest.mark.asyncio
 async def test_place_order_limit_buy(
@@ -201,7 +200,6 @@ async def test_place_order_limit_buy(
     assert order.executed is True
 
 
-@pytest.mark.integration
 @pytest.mark.trading
 @pytest.mark.asyncio
 async def test_place_order_limit_sell(
@@ -255,7 +253,6 @@ async def test_place_order_limit_sell(
     assert order.executed is True
 
 
-@pytest.mark.integration
 @pytest.mark.trading
 @pytest.mark.asyncio
 async def test_place_order_with_string_parameters(
@@ -283,7 +280,6 @@ async def test_place_order_with_string_parameters(
     assert order.executed is True
 
 
-@pytest.mark.integration
 @pytest.mark.trading
 @pytest.mark.asyncio
 async def test_place_order_extended_hours(
@@ -311,7 +307,6 @@ async def test_place_order_extended_hours(
     assert order.executed is True
 
 
-@pytest.mark.integration
 @pytest.mark.trading
 @pytest.mark.asyncio
 async def test_place_order_penny_stock_handling(
@@ -346,7 +341,6 @@ async def test_place_order_penny_stock_handling(
         )
 
 
-@pytest.mark.integration
 @pytest.mark.trading
 @pytest.mark.asyncio
 async def test_order_data_structure_validation(
@@ -386,7 +380,6 @@ async def test_order_data_structure_validation(
     assert order.dry is True
 
 
-@pytest.mark.integration
 @pytest.mark.trading
 @pytest.mark.asyncio
 async def test_order_validation_errors(
@@ -438,7 +431,6 @@ async def test_order_validation_errors(
         )
 
 
-@pytest.mark.integration
 @pytest.mark.trading
 @pytest.mark.asyncio
 async def test_limit_order_requires_price(
@@ -488,7 +480,6 @@ async def test_limit_order_requires_price(
     assert order.executed is True
 
 
-@pytest.mark.integration
 @pytest.mark.trading
 @pytest.mark.asyncio
 async def test_authentication_required(

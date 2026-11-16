@@ -20,8 +20,9 @@ from pyfidelity import (
 from tests.integration.conftest import SESSION_PATH
 from tests.integration.credentials import get_credentials
 
+pytestmark = pytest.mark.integration
 
-@pytest.mark.integration
+
 @pytest.mark.auth
 @pytest.mark.asyncio
 async def test_establish_async_authentication_session(request: pytest.FixtureRequest):  # noqa: PLR0912 -- a branch per 2FA prompt
@@ -101,7 +102,6 @@ async def test_establish_async_authentication_session(request: pytest.FixtureReq
                 raise  # Re-raise other authentication errors
 
 
-@pytest.mark.integration
 @pytest.mark.auth
 @pytest.mark.asyncio
 async def test_verify_async_session_restoration(client: FidelityAsyncClient):

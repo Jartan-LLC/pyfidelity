@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from run_integration_tests import build_pytest_args
+from run_integration_tests import build_pytest_args, get_test_files
 
 pytestmark = pytest.mark.unit
 
@@ -50,7 +50,7 @@ def test_traceback_style_never_prints_frame_arguments_or_locals(verbose: bool, t
     assert "-l" not in cmd
 
 
-def test_a_bare_pytest_leaves_out_the_integration_tests() -> None:
+def test_naming_the_integration_directory_without_m_collects_nothing() -> None:
     result = collect([sys.executable, "-m", "pytest", "tests/integration"])
 
     assert result.returncode == pytest.ExitCode.NO_TESTS_COLLECTED, result.stdout + result.stderr
@@ -59,14 +59,14 @@ def test_a_bare_pytest_leaves_out_the_integration_tests() -> None:
 
 def test_the_runner_selects_every_integration_test() -> None:
     # --junitxml would write pytest-results.xml into the checkout; -v would cancel -q.
+    args = runner_args(verbose=False)
     cmd = [
-        arg
-        for arg in build_pytest_args(runner_args(verbose=False))
-        if arg != "-v" and not arg.startswith("--junitxml")
+        arg for arg in build_pytest_args(args) if arg != "-v" and not arg.startswith("--junitxml")
     ]
 
     result = collect(cmd)
 
     assert result.returncode == pytest.ExitCode.OK, result.stdout + result.stderr
-    assert "tests/integration/test_02_trading.py::" in result.stdout
+    for test_file in get_test_files(args.test_types):
+        assert f"{test_file}::" in result.stdout
     assert "deselected" not in result.stdout

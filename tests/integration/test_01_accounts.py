@@ -17,6 +17,8 @@ from pyfidelity import (
     PositionType,
 )
 
+pytestmark = pytest.mark.integration
+
 
 def validate_account_data(account: Account) -> list[str]:
     """Validate basic account data structure and return any errors."""
@@ -81,7 +83,6 @@ def validate_position_data(position: Position) -> list[str]:
     return errors
 
 
-@pytest.mark.integration
 @pytest.mark.accounts
 @pytest.mark.asyncio
 async def test_get_accounts(client: FidelityAsyncClient):
@@ -102,7 +103,6 @@ async def test_get_accounts(client: FidelityAsyncClient):
         assert not errors, f"Account {i} validation errors: {', '.join(errors)}"
 
 
-@pytest.mark.integration
 @pytest.mark.accounts
 @pytest.mark.asyncio
 async def test_get_positions(client: FidelityAsyncClient):
@@ -139,7 +139,6 @@ async def test_get_positions(client: FidelityAsyncClient):
             )
 
 
-@pytest.mark.integration
 @pytest.mark.accounts
 @pytest.mark.asyncio
 async def test_account_data_structure(client: FidelityAsyncClient):
@@ -168,7 +167,6 @@ async def test_account_data_structure(client: FidelityAsyncClient):
             assert isinstance(account.last_updated, datetime), "last_updated should be datetime"
 
 
-@pytest.mark.integration
 @pytest.mark.accounts
 @pytest.mark.asyncio
 async def test_position_data_structure(client: FidelityAsyncClient):
@@ -215,7 +213,6 @@ async def test_position_data_structure(client: FidelityAsyncClient):
                     )
 
 
-@pytest.mark.integration
 @pytest.mark.accounts
 @pytest.mark.asyncio
 async def test_accounts_have_positions(client: FidelityAsyncClient):
@@ -252,7 +249,6 @@ async def test_accounts_have_positions(client: FidelityAsyncClient):
                 )
 
 
-@pytest.mark.integration
 @pytest.mark.accounts
 @pytest.mark.asyncio
 async def test_account_consistency(client: FidelityAsyncClient):
