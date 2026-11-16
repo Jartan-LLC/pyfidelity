@@ -25,9 +25,11 @@ WAIT = config.timeouts.element_wait
 
 
 def browser_with_option(*, showing: bool, appears_after_reload: bool = True) -> tuple[Mock, Mock]:
-    """A browser whose account option is showing when the dropdown first opens, or
-    not, and whose option appears, or not, after the reload. Returns the browser and
-    the option the account's locator resolves to."""
+    """A mocked browser and the account option its filtered locator resolves to.
+
+    `showing` sets whether the option is visible when the dropdown first opens;
+    `appears_after_reload` sets whether the wait for it after the reload succeeds.
+    """
     option = Mock(
         is_visible=AsyncMock(return_value=showing),
         wait_for=AsyncMock(

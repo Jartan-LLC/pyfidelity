@@ -250,7 +250,7 @@ class AsyncTradingModule:
             True if the option was clicked, False if it didn't show.
 
         Raises:
-            BrowserError: If the click fails.
+            BrowserError: If checking for the option or clicking it fails.
         """
         option = (await self.browser.locator(options)).filter(has_text=account_number).first
         if wait:
