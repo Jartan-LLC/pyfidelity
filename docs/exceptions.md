@@ -96,7 +96,9 @@ except AccountError as e:
         # shows the value, or only its type for an object or list. A balance
         # it reports without an amount does not raise: it is None.
         print(f"Unreadable {e.context['field']}: {e.context['text']}")
-    elif e.context.get("status_code"):
+    elif e.context.get("balance_fields_missing"):
+        print("Fidelity's response has no balance field: its shape changed")
+    elif e.context.get("status_code", 0) >= 400:
         print(f"Fidelity answered with HTTP {e.context['status_code']}")
 ```
 
@@ -378,7 +380,7 @@ except TradingError as e:
 | **SMSCodeRequiredError** | SMS verification needed | `2fa_type: "sms"` |
 | **TOTPCodeRequiredError** | TOTP app code needed | `2fa_type: "totp"` |
 | **AppNotificationRequiredError** | App approval needed | `2fa_type: "app_notification"` |
-| **TradingError** | Order/trading failures, quotes Fidelity doesn't return | `insufficient_funds`, `position_not_owned`, `account_restricted`, `invalid_order`, `symbol`, `quoted_symbol`, `error_code`, `status_code`, `csurf_token_missing` |
+| **TradingError** | Order/trading failures, quotes Fidelity doesn't return | `insufficient_funds`, `position_not_owned`, `account_restricted`, `invalid_order`, `symbol`, `quoted_symbol`, `error_code`, `error_text`, `last_price`, `status_code`, `csurf_token_missing` |
 | **AccountError** | Account data retrieval issues, unreadable balances | `account_number`, `not_found`, `access_denied`, `field`, `text`, `status_code`, `csrf_token_missing`, `balance_fields_missing` |
 | **BrowserError** | Browser automation failures, including no usable Camoufox browser fetched (none, or an outdated one) | `url`, `selector`, `timeout`, `not_initialized`, `already_open`, `browser_not_fetched`, `off_origin` |
 | **ValidationError** | Input validation failures | `field`, `value`, `requirement` |

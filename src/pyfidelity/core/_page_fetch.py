@@ -5,11 +5,6 @@ Fidelity's scripts keep running in the page, as the web app's own calls do. It n
 page on the origin it calls, and fails with BrowserError otherwise or if the page
 navigates away while the call runs.
 
-Beside fetch(), the module holds what its callers share: reading a <meta> tag's content
-from the page or from fetched HTML, telling whether a page is on the origin a call needs
-and whether a URL is Fidelity's login page, and checking a response's status and reading
-its JSON body.
-
 Response bodies hold every account number and balance, and the linked bank accounts'
 account and routing numbers: no body goes into a log record or an exception.
 """
@@ -18,6 +13,7 @@ import json
 from dataclasses import dataclass
 from decimal import Decimal
 from html.parser import HTMLParser
+from http import HTTPStatus
 from typing import Any, cast
 from urllib.parse import urlsplit
 
@@ -55,6 +51,11 @@ class FetchResponse:
     url: str
     """The URL the response came from, after redirects."""
     text: str
+
+    @property
+    def ok(self) -> bool:
+        """Whether the status is 2xx."""
+        return HTTPStatus.OK <= self.status < HTTPStatus.MULTIPLE_CHOICES
 
 
 async def _evaluate(
@@ -258,7 +259,7 @@ def check_ok(
             status_code, url).
     """
     check_signed_in(response.url, operation=operation, status_code=response.status)
-    if not 200 <= response.status < 300:  # noqa: PLR2004 -- the 2xx range
+    if not response.ok:
         raise error_class(
             f"Fidelity answered with HTTP {response.status}",
             operation=operation,

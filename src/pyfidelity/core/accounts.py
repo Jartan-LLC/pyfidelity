@@ -770,7 +770,7 @@ class AsyncAccountModule:
             )
             _page_fetch.check_signed_in(page.url, operation=operation, status_code=page.status)
             token = _page_fetch.meta_content_in_html(page.text, "csrf-token")
-            if token and 200 <= page.status < 300:  # noqa: PLR2004 -- the 2xx range
+            if token and page.ok:
                 return token
             logger.debug(
                 "%s: no CSRF token in the fetched transfer page (HTTP %s); opening it",

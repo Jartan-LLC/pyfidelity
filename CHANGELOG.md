@@ -47,10 +47,10 @@ Put a breaking change first under its heading, starting with "Breaking:".
   - A failed request raises with or without `allow_unreadable_balances`: `AccountError` with
     `status_code` for an HTTP error, and `BrowserError` with `timeout` when it times out, where a
     balance cell that never appeared raised `BrowserError`.
-  - `get_accounts()` and `get_simple_accounts()` raise `AccountError` with
-    `balance_fields_missing`, with or without `allow_unreadable_balances`, when no account in
-    Fidelity's response has a balance field, instead of reporting every balance as `None`. An
-    account whose balance details are not an object has no balance field.
+- `get_accounts()` and `get_simple_accounts()` raise `AccountError` with `balance_fields_missing`,
+  with or without `allow_unreadable_balances`, when no account in Fidelity's response has a
+  balance field, instead of reporting every balance as `None`. An account whose balance details
+  are not an object has no balance field.
 
 ### Removed
 
