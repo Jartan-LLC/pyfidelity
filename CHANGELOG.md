@@ -19,6 +19,8 @@ Put a breaking change first under its heading, starting with "Breaking:".
 - `mask_account()` and `url_without_query()` in `pyfidelity.exceptions` return an account number
   and a URL as pyfidelity's messages show them, for apps that log or display an exception's
   `context`.
+- `AsyncBrowserManager.get_texts()` returns the text of every element matching a selector,
+  without waiting for one to appear.
 
 ### Changed
 
