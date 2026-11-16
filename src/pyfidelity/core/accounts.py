@@ -55,6 +55,66 @@ class _TransferAccount(NamedTuple):
     balance_detail: dict[str, object]
 
 
+def _parse_transfer_accounts(
+    data: object, *, url: str, status: int, operation: str
+) -> list[_TransferAccount]:
+    """List the accounts in the transfer page's parsed account response.
+
+    Args:
+        data: The parsed response.
+        url: The URL the response came from, for the error.
+        status: The response's HTTP status, for the error.
+        operation: Name of the calling operation, for logs and errors.
+
+    Returns:
+        Every entry with an account number, in response order.
+
+    Raises:
+        AccountError: If no entry has an account number (context: url,
+            status_code, entry_count).
+    """
+    details = _page_fetch.json_object(data).get("brokerageAcctDetails")
+    entries = (
+        [_page_fetch.json_object(entry) for entry in cast("list[object]", details)]
+        if isinstance(details, list)
+        else []
+    )
+
+    listed: list[_TransferAccount] = []
+    for entry in entries:
+        number = entry.get("acctNum")
+        if not isinstance(number, str) or not number:
+            continue
+        name = entry.get("acctName")
+        listed.append(
+            _TransferAccount(
+                number,
+                name.strip() if isinstance(name, str) else "",
+                _page_fetch.json_object(entry.get("balanceDetail")),
+            )
+        )
+
+    # An empty list means the response changed shape: fail loudly instead of
+    # returning [].
+    if not listed:
+        raise AccountError(
+            f"Fidelity's account list has no account number in its {len(entries)} entries",
+            operation=operation,
+            context={"url": url, "status_code": status, "entry_count": len(entries)},
+        )
+
+    # A skipped entry shortens the list callers sum balances over; say so.
+    if len(listed) < len(entries):
+        logger.warning(
+            "%s: Skipped %s of %s account entries that have no account number",
+            operation,
+            len(entries) - len(listed),
+            len(entries),
+        )
+    logger.debug("%s: Listed %s accounts from %s entries", operation, len(listed), len(entries))
+    return listed
+
+
 class AsyncAccountModule:
     """Async account management module for Fidelity account operations.
 
@@ -542,53 +602,10 @@ class AsyncAccountModule:
             body=json.dumps(_ELIGIBILITY_FROM_BODY),
             timeout_ms=config.timeouts.account_load,
         )
-        data = _page_fetch.json_object(
-            _page_fetch.read_json(response, error_class=AccountError, operation=operation)
+        data = _page_fetch.read_json(response, error_class=AccountError, operation=operation)
+        return _parse_transfer_accounts(
+            data, url=response.url, status=response.status, operation=operation
         )
-        details = data.get("brokerageAcctDetails")
-        entries = (
-            [_page_fetch.json_object(entry) for entry in cast("list[object]", details)]
-            if isinstance(details, list)
-            else []
-        )
-
-        listed: list[_TransferAccount] = []
-        for entry in entries:
-            number = entry.get("acctNum")
-            if not isinstance(number, str) or not number:
-                continue
-            name = entry.get("acctName")
-            listed.append(
-                _TransferAccount(
-                    number,
-                    name.strip() if isinstance(name, str) else "",
-                    _page_fetch.json_object(entry.get("balanceDetail")),
-                )
-            )
-
-        # An empty list means the response changed shape: fail loudly instead of
-        # returning [].
-        if not listed:
-            raise AccountError(
-                f"Fidelity's account list has no account number in its {len(entries)} entries",
-                operation=operation,
-                context={
-                    "url": response.url,
-                    "status_code": response.status,
-                    "entry_count": len(entries),
-                },
-            )
-
-        # A skipped entry shortens the list callers sum balances over; say so.
-        if len(listed) < len(entries):
-            logger.warning(
-                "%s: Skipped %s of %s account entries that have no account number",
-                operation,
-                len(entries) - len(listed),
-                len(entries),
-            )
-        logger.debug("%s: Listed %s accounts from %s entries", operation, len(listed), len(entries))
-        return listed
 
     def _read_balance_field(
         self, account: _TransferAccount, field: str, key: str, *, operation: str
@@ -610,7 +627,7 @@ class AsyncAccountModule:
         Raises:
             AccountError: If Fidelity reports something that is not a finite
                 amount: a string, a boolean, an object or list, NaN or Infinity
-                (context: account_number, field, text, url).
+                (context: account_number, field, text).
         """
         value = account.balance_detail.get(key)
         if value is None:
@@ -635,7 +652,6 @@ class AsyncAccountModule:
                 "account_number": account.number,
                 "field": field,
                 "text": text,
-                "url": config.TRANSFER_ELIGIBILITY_FROM_URL,
             },
         )
 

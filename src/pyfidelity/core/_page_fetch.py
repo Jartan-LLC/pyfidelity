@@ -9,7 +9,6 @@ Response bodies hold every account number and balance, and the linked bank accou
 account and routing numbers: no body goes into a log record or an exception.
 """
 
-import contextlib
 import json
 from dataclasses import dataclass
 from decimal import Decimal
@@ -97,7 +96,8 @@ async def fetch(
             page fails it, for example because it navigated away or the
             request did not reach Fidelity (context: url, playwright_error).
     """
-    timeout_ms = timeout_ms or config.timeouts.element_wait
+    if timeout_ms is None:
+        timeout_ms = config.timeouts.element_wait
     result = await _evaluate(
         browser,
         _FETCH_JS,
@@ -219,9 +219,11 @@ def read_json(
             body is not JSON (context: status_code, url, content_type).
     """
     check_ok(response, error_class=error_class, operation=operation)
-    with contextlib.suppress(ValueError):
+    try:
         return json.loads(response.text, parse_float=Decimal, parse_constant=Decimal)
-    # Raised outside an except block: a JSONDecodeError keeps the whole body in its
+    except ValueError:
+        pass
+    # Raised outside the except block: a JSONDecodeError keeps the whole body in its
     # .doc, and even `raise ... from None` leaves it on __context__, which
     # original_exception and get_exception_chain() return.
     raise error_class(

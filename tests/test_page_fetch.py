@@ -1,19 +1,29 @@
 """Unit tests for the calls pyfidelity makes with fetch() inside the logged-in page.
 
-These tests run offline - page.evaluate is mocked, no credentials.
+Most tests mock page.evaluate. The in-page tests run the real script in the locally
+fetched Camoufox browser on a made-up origin whose every request a route answers, so
+nothing reaches the network and no credentials are used; they skip when the browser
+was never fetched (`python -m camoufox fetch`).
 """
 
+import asyncio
+import contextlib
+import json
+from collections.abc import AsyncGenerator
 from decimal import Decimal
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import Route
 
 from pyfidelity.config import config
 from pyfidelity.core import _page_fetch
 from pyfidelity.core._page_fetch import FetchResponse
+from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import AccountError, AuthenticationError, BrowserError, TradingError
+from tests import skip_if_camoufox_not_fetched
 
 pytestmark = pytest.mark.unit
 
@@ -210,3 +220,104 @@ def test_a_redirect_to_login_raises_authentication_error(url: str):
 def test_other_urls_are_not_login_pages(url: str):
     """Only the path decides; a query naming login does not."""
     assert not _page_fetch.is_login_url(url)
+
+
+ORIGIN = "https://pyfidelity.test"
+
+
+@contextlib.asynccontextmanager
+async def page_on_fake_origin() -> AsyncGenerator[AsyncBrowserManager]:
+    """Camoufox on ORIGIN, holding a session cookie, with every request answered by a route.
+
+    /echo answers with the request's method, body and headers as JSON; /slow answers
+    only once the test is over; any other path is refused.
+    """
+    manager = AsyncBrowserManager(headless=True)
+    try:
+        await manager.start()
+    except BrowserError as e:
+        skip_if_camoufox_not_fetched(e)
+        raise
+    released = asyncio.Event()
+
+    async def answer_route(route: Route) -> None:
+        request = route.request
+        path = request.url.removeprefix(ORIGIN)
+        if path == "/":
+            await route.fulfill(content_type="text/html", body="<title>origin</title>")
+        elif path == "/echo":
+            headers = await request.all_headers()
+            await route.fulfill(
+                json={
+                    "method": request.method,
+                    "body": request.post_data,
+                    "cookie": headers.get("cookie"),
+                    "token": headers.get("x-csrf-token"),
+                }
+            )
+        elif path == "/slow":
+            await released.wait()
+            # The page gave up on the request, so Playwright may refuse the answer.
+            with contextlib.suppress(PlaywrightError):
+                await route.fulfill(json={})
+        else:
+            await route.abort()
+
+    try:
+        assert manager.context is not None
+        assert manager.page is not None
+        await manager.context.add_cookies(
+            [{"name": "session", "value": "made-up", "url": f"{ORIGIN}/"}]
+        )
+        await manager.context.route("**/*", answer_route)
+        await manager.page.goto(f"{ORIGIN}/")
+        yield manager
+    finally:
+        released.set()
+        await manager.close()
+
+
+@pytest.mark.asyncio
+async def test_in_page_fetch_sends_the_request_with_the_pages_cookies():
+    """The real script sends a body as a POST and none as a GET, with the headers and the
+    origin's cookies, and returns the status, content type, URL and body."""
+    async with page_on_fake_origin() as browser:
+        posted = await _page_fetch.fetch(
+            browser, f"{ORIGIN}/echo", headers={"x-csrf-token": "t"}, body='{"a": 1}'
+        )
+        got = await _page_fetch.fetch(browser, f"{ORIGIN}/echo")
+
+    assert (posted.status, posted.url) == (200, f"{ORIGIN}/echo")
+    assert posted.content_type.startswith("application/json")
+    assert json.loads(posted.text) == {
+        "method": "POST",
+        "body": '{"a": 1}',
+        "cookie": "session=made-up",
+        "token": "t",
+    }
+    assert json.loads(got.text) == {
+        "method": "GET",
+        "body": None,
+        "cookie": "session=made-up",
+        "token": None,
+    }
+
+
+@pytest.mark.asyncio
+async def test_in_page_fetch_that_times_out_raises_browser_error():
+    """The real script reports its own timeout, which fetch() raises as a timeout."""
+    async with page_on_fake_origin() as browser:
+        with pytest.raises(BrowserError) as excinfo:
+            await _page_fetch.fetch(browser, f"{ORIGIN}/slow", timeout_ms=200)
+
+    assert excinfo.value.context == {"url": f"{ORIGIN}/slow", "timeout": True, "timeout_ms": 200}
+
+
+@pytest.mark.asyncio
+async def test_in_page_fetch_that_fails_raises_browser_error():
+    """A request the network refuses fails in the page and is not taken for a timeout."""
+    async with page_on_fake_origin() as browser:
+        with pytest.raises(BrowserError) as excinfo:
+            await _page_fetch.fetch(browser, f"{ORIGIN}/refused")
+
+    assert excinfo.value.context == {"url": f"{ORIGIN}/refused", "playwright_error": "Error"}

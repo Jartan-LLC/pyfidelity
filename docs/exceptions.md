@@ -92,14 +92,15 @@ except AccountError as e:
     if e.context.get("csv_parsing_error"):
         print("Failed to parse account data")
     elif e.context.get("field") in ("total_value", "available_cash"):
-        # Fidelity reported the balance as something other than an amount.
-        # A balance it reports without an amount does not raise: it is None.
+        # Fidelity reported the balance as something other than an amount; text
+        # shows the value, or only its type for an object or list. A balance
+        # it reports without an amount does not raise: it is None.
         print(f"Unreadable {e.context['field']}: {e.context['text']}")
     elif e.context.get("status_code"):
         print(f"Fidelity answered with HTTP {e.context['status_code']}")
 ```
 
-To get every account instead, pass `allow_unreadable_balances=True` to `get_accounts()` or `get_simple_accounts()`. An unreadable balance is then `None`, and the account's `balance_errors` maps its field name to the `AccountError` that would have been raised. A failed request to Fidelity still raises, with or without the option: `AccountError` with `status_code` for an HTTP error, `BrowserError` with `timeout` when it times out, and `AuthenticationError` when the session is signed out (see [Session Expiration](#session-expiration)). A balance Fidelity reports without an amount is also `None`, but has no entry in `balance_errors`:
+To get every account instead, pass `allow_unreadable_balances=True` to `get_accounts()` or `get_simple_accounts()`. An unreadable balance is then `None`, and the account's `balance_errors` maps its field name to the `AccountError` that would have been raised. A failed request to Fidelity still raises, with or without the option: `AccountError` with `status_code` for an HTTP error, `BrowserError` with `timeout` when it times out, and `AuthenticationError` when Fidelity sends the request to its login page (see [Session Expiration](#session-expiration)). A balance Fidelity reports without an amount is also `None`, but has no entry in `balance_errors`:
 
 ```python
 accounts = await client.get_accounts(allow_unreadable_balances=True)
@@ -326,6 +327,8 @@ except AuthenticationError as e:
         accounts = await client.get_accounts()
 ```
 
+`get_accounts()`, `get_simple_accounts()`, `get_account_numbers()` and `get_current_price()` raise it when Fidelity sends their request to its login page. An HTTP error, 401 and 403 included, raises `AccountError` or `TradingError` with `status_code` instead.
+
 ### Order Validation
 
 ```python
@@ -366,8 +369,8 @@ except TradingError as e:
 | **SMSCodeRequiredError** | SMS verification needed | `2fa_type: "sms"` |
 | **TOTPCodeRequiredError** | TOTP app code needed | `2fa_type: "totp"` |
 | **AppNotificationRequiredError** | App approval needed | `2fa_type: "app_notification"` |
-| **TradingError** | Order/trading failures, quotes Fidelity doesn't return | `insufficient_funds`, `position_not_owned`, `account_restricted`, `invalid_order`, `symbol`, `error_code`, `status_code` |
-| **AccountError** | Account data retrieval issues, unreadable balances | `account_number`, `not_found`, `access_denied`, `field`, `text`, `status_code` |
+| **TradingError** | Order/trading failures, quotes Fidelity doesn't return | `insufficient_funds`, `position_not_owned`, `account_restricted`, `invalid_order`, `symbol`, `quoted_symbol`, `error_code`, `status_code`, `csurf_token_missing` |
+| **AccountError** | Account data retrieval issues, unreadable balances | `account_number`, `not_found`, `access_denied`, `field`, `text`, `status_code`, `csrf_token_missing` |
 | **BrowserError** | Browser automation failures, including no usable Camoufox browser fetched (none, or an outdated one) | `url`, `selector`, `timeout`, `not_initialized`, `already_open`, `browser_not_fetched` |
 | **ValidationError** | Input validation failures | `field`, `value`, `requirement` |
 | **NetworkError** | Network/connection issues | `status_code`, `url` |

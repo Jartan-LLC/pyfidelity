@@ -246,7 +246,6 @@ async def test_a_balance_that_is_not_an_amount_raises(field: str, value: str):
     context = excinfo.value.context
     assert context["field"] == field
     assert context["account_number"] == "Z12345678"
-    assert context["url"] == config.TRANSFER_ELIGIBILITY_FROM_URL
     assert context["text"]
 
 

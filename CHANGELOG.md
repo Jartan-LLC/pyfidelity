@@ -28,16 +28,18 @@ Put a breaking change first under its heading, starting with "Breaking:".
   first or raises `AccountError`. An unknown symbol raises `TradingError`, with Fidelity's
   `error_code` and `error_text` when it sends them, instead of `BrowserError` after the element
   wait.
-- Breaking: when the session is signed out, `get_accounts()`, `get_simple_accounts()`,
-  `get_account_numbers()` and `get_current_price()` raise `AuthenticationError` with
-  `session_validation_error`, as `validate_session()` does, instead of `AccountError` or
-  `BrowserError`. Catch `AuthenticationError` around these calls to log in again.
+- Breaking: when Fidelity sends their request to its login page, `get_accounts()`,
+  `get_simple_accounts()`, `get_account_numbers()` and `get_current_price()` raise
+  `AuthenticationError` with `session_validation_error`, as `validate_session()` does, instead of
+  `AccountError` or `BrowserError`. Catch `AuthenticationError` around these calls to log in again
+  in that case. An HTTP error, 401 and 403 included, raises `AccountError` or `TradingError` with
+  `status_code`, not `AuthenticationError`.
 - `get_accounts()`, `get_simple_accounts()` and `get_account_numbers()` read every account and its
   balances in one request to Fidelity after opening the transfer page, instead of selecting each
   account in the page's dropdown.
   - A balance Fidelity reports without an amount is `None`, as one the page showed as "--" was.
   - `allow_unreadable_balances=True` covers a balance Fidelity reports as something other than an
-    amount; the error's `text` shows what Fidelity sent.
+    amount; the error's `text` shows the value, or only its type for an object or list.
   - A failed request raises with or without `allow_unreadable_balances`: `AccountError` with
     `status_code` for an HTTP error, and `BrowserError` with `timeout` when it times out, where a
     balance cell that never appeared raised `BrowserError`.
