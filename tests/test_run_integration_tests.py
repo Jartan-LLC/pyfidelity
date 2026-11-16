@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from run_integration_tests import build_pytest_args, get_test_files
+from run_integration_tests import build_pytest_args
 
 pytestmark = pytest.mark.unit
 
@@ -70,10 +70,9 @@ def test_the_runner_selects_every_integration_test() -> None:
         arg for arg in build_pytest_args(args) if arg != "-v" and not arg.startswith("--junitxml")
     ]
 
-    # An empty -m replaces addopts' filter, so this collects every test in the runner's files.
-    unfiltered = collect(
-        [sys.executable, "-m", "pytest", *get_test_files(args.test_types), "-m", ""]
-    )
+    # An empty -m replaces addopts' filter, so this collects every integration test, including
+    # any in a file get_test_files() doesn't list.
+    unfiltered = collect([sys.executable, "-m", "pytest", "tests/integration", "-m", ""])
 
     result = collect(cmd)
 
