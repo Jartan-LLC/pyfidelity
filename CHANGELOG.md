@@ -37,12 +37,17 @@ Put a breaking change first under its heading, starting with "Breaking:".
 - `get_accounts()`, `get_simple_accounts()` and `get_account_numbers()` read every account and its
   balances in one request to Fidelity after opening the transfer page, instead of selecting each
   account in the page's dropdown.
-  - A balance Fidelity reports without an amount is `None`, as one the page showed as "--" was.
+  - A balance Fidelity reports without an amount (`null`, or no balance field for that account)
+    is `None`, as one the page showed as "--" was.
   - `allow_unreadable_balances=True` covers a balance Fidelity reports as something other than an
-    amount; the error's `text` shows the value, or only its type for an object or list.
+    amount, including an account whose balance details are not an object; the error's `text`
+    shows the value, or only its type for an object or list.
   - A failed request raises with or without `allow_unreadable_balances`: `AccountError` with
     `status_code` for an HTTP error, and `BrowserError` with `timeout` when it times out, where a
     balance cell that never appeared raised `BrowserError`.
+  - `get_accounts()` and `get_simple_accounts()` raise `AccountError` with
+    `balance_fields_missing`, with or without `allow_unreadable_balances`, when no account in
+    Fidelity's response has a balance field, instead of reporting every balance as `None`.
 
 ### Removed
 

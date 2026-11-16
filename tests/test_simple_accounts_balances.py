@@ -194,15 +194,103 @@ async def test_a_balance_without_an_amount_is_none(account: str, caplog: pytest.
 @pytest.mark.unit
 @pytest.mark.accounts
 @pytest.mark.asyncio
-@pytest.mark.parametrize("detail", ["", ', "balanceDetail": null', ', "balanceDetail": "n/a"'])
+@pytest.mark.parametrize("detail", ["", ', "balanceDetail": null'], ids=["absent", "null"])
 async def test_an_account_without_balance_detail_has_none_balances(detail: str):
-    """An account with no balanceDetail object is listed with None balances."""
-    module, _ = transfer_page(body(f'{{"acctNum": "Z12345678", "acctName": "Individual"{detail}}}'))
+    """An account with no balanceDetail is listed with None balances, as a "--" account
+    was, while another account has its balances."""
+    module, _ = transfer_page(
+        body(entry("Z11111111"), f'{{"acctNum": "Z12345678", "acctName": "Individual"{detail}}}')
+    )
 
-    (account,) = await module.get_simple_accounts()
+    _, account = await module.get_simple_accounts()
 
     assert (account.total_value, account.available_cash) == (None, None)
     assert account.balance_errors == {}
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("detail", "text"), [('"n/a"', "'n/a'"), ("5", "5"), ("true", "True"), ("[]", "list")]
+)
+async def test_a_balance_detail_that_is_not_an_object_is_unreadable(detail: str, text: str):
+    """A balanceDetail that is there but not an object raises; with
+    allow_unreadable_balances both balances are None with an error each."""
+    response = body(
+        entry("Z11111111"),
+        f'{{"acctNum": "Z12345678", "acctName": "x", "balanceDetail": {detail}}}',
+    )
+
+    module, _ = transfer_page(response)
+    with pytest.raises(AccountError) as excinfo:
+        await module.get_simple_accounts()
+    assert excinfo.value.context == {
+        "account_number": "Z12345678",
+        "field": "total_value",
+        "text": text,
+    }
+
+    module, _ = transfer_page(response)
+    _, account = await module.get_simple_accounts(allow_unreadable_balances=True)
+    assert (account.total_value, account.available_cash) == (None, None)
+    assert {name: e.context["text"] for name, e in account.balance_errors.items()} == {
+        "total_value": text,
+        "available_cash": text,
+    }
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kwargs", [{}, {"allow_unreadable_balances": True}])
+@pytest.mark.parametrize(
+    "accounts",
+    [
+        ['{"acctNum": "Z11111111"}', '{"acctNum": "Z22222222"}'],
+        ['{"acctNum": "Z11111111", "balanceDetail": {}}'],
+        ['{"acctNum": "Z11111111", "balanceDetail": null}'],
+        [
+            '{"acctNum": "Z11111111", "balanceDetail": {"totalValue": 1.00, "cash": 2.00}}',
+            '{"acctNum": "Z22222222", "balanceDetail": {"totalValue": 3.00, "cash": 4.00}}',
+        ],
+        ['{"acctNum": "Z11111111", "balanceDetail": "n/a"}'],
+    ],
+    ids=["no-detail", "empty-detail", "null-detail", "renamed-keys", "detail-not-object"],
+)
+async def test_a_response_where_no_account_has_a_balance_field_raises(
+    accounts: list[str], kwargs: dict[str, bool]
+):
+    """No balance key in any account means the response changed shape: get_simple_accounts
+    and get_accounts raise instead of reporting every balance as None, with or without
+    allow_unreadable_balances. get_account_numbers reads no balance and still lists them."""
+    module, _ = transfer_page(body(*accounts))
+    get_positions = AsyncMock()
+    module.get_positions = get_positions
+
+    for method in (module.get_simple_accounts, module.get_accounts):
+        with pytest.raises(AccountError) as excinfo:
+            await method(**kwargs)
+        assert excinfo.value.context["balance_fields_missing"] is True
+        assert excinfo.value.context["account_count"] == len(accounts)
+    get_positions.assert_not_awaited()
+    assert len(await module.get_account_numbers()) == len(accounts)
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+async def test_null_balances_in_every_account_do_not_raise():
+    """A balance key with a null value is a balance field: accounts whose balances are
+    all null are listed with None balances, as "--" accounts were."""
+    module, _ = transfer_page(
+        body(entry("Z11111111", "null", "null"), entry("Z22222222", "null", None))
+    )
+
+    accounts = await module.get_simple_accounts()
+
+    assert [(a.total_value, a.available_cash) for a in accounts] == [(None, None), (None, None)]
+    assert all(a.balance_errors == {} for a in accounts)
 
 
 @pytest.mark.unit

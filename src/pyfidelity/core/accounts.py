@@ -52,7 +52,7 @@ class _TransferAccount(NamedTuple):
 
     number: str
     name: str
-    balance_detail: dict[str, object]
+    balance_detail: object  # as sent: None when absent
 
 
 def _parse_transfer_accounts(
@@ -90,7 +90,7 @@ def _parse_transfer_accounts(
             _TransferAccount(
                 number,
                 name.strip() if isinstance(name, str) else "",
-                _page_fetch.json_object(entry.get("balanceDetail")),
+                entry.get("balanceDetail"),
             )
         )
 
@@ -113,6 +113,25 @@ def _parse_transfer_accounts(
         )
     logger.debug("%s: Listed %s accounts from %s entries", operation, len(listed), len(entries))
     return listed
+
+
+def _has_balance_field(account: _TransferAccount) -> bool:
+    """Whether the account's balanceDetail holds either balance key, even with a null value."""
+    fields = _page_fetch.json_object(account.balance_detail)
+    return any(key in fields for _, key in _BALANCE_KEYS)
+
+
+def _unreadable_balance(
+    account: _TransferAccount, field: str, value: object, *, operation: str
+) -> AccountError:
+    """The error for a balance Fidelity reports as something other than an amount."""
+    # A container's repr could carry other account data into the message.
+    text = repr(value) if isinstance(value, (str, int, Decimal)) else type(value).__name__
+    return AccountError(
+        f"Could not read {field} from Fidelity's balance response: {text}",
+        operation=operation,
+        context={"account_number": account.number, "field": field, "text": text},
+    )
 
 
 class AsyncAccountModule:
@@ -621,15 +640,19 @@ class AsyncAccountModule:
 
         Returns:
             The balance as a finite Decimal, or None if Fidelity reports no
-            amount for it (null, or no such key). Reporting 0 instead would be
-            indistinguishable from an empty account.
+            amount for it (null, no such key, or no balanceDetail). Reporting 0
+            instead would be indistinguishable from an empty account.
 
         Raises:
             AccountError: If Fidelity reports something that is not a finite
-                amount: a string, a boolean, an object or list, NaN or Infinity
-                (context: account_number, field, text).
+                amount: a string, a boolean, an object or list, NaN or
+                Infinity, or a balanceDetail that is not an object (context:
+                account_number, field, text).
         """
-        value = account.balance_detail.get(key)
+        detail = account.balance_detail
+        if detail is not None and not isinstance(detail, dict):
+            raise _unreadable_balance(account, field, detail, operation=operation)
+        value = _page_fetch.json_object(account.balance_detail).get(key)
         if value is None:
             logger.warning(
                 "%s: Fidelity reports no %s for an account; reporting it as None",
@@ -642,18 +665,7 @@ class AsyncAccountModule:
             return Decimal(value)
         if isinstance(value, Decimal) and value.is_finite():
             return value
-
-        # A container's repr could carry other account data into the message.
-        text = repr(value) if isinstance(value, (str, bool, Decimal)) else type(value).__name__
-        raise AccountError(
-            f"Could not read {field} from Fidelity's balance response: {text}",
-            operation=operation,
-            context={
-                "account_number": account.number,
-                "field": field,
-                "text": text,
-            },
-        )
+        raise _unreadable_balance(account, field, value, operation=operation)
 
     @account_operation("get_account_numbers")
     async def get_account_numbers(self) -> list[str]:
@@ -688,7 +700,8 @@ class AsyncAccountModule:
                 something other than an amount does not raise: it is None, and
                 the account's balance_errors maps its field name to the
                 AccountError that would have been raised. It does not cover a
-                failed request, which raises either way.
+                failed request, or a response in which no account has a
+                balance field, which raise either way.
 
         Returns:
             List of Account objects with basic account information and balances.
@@ -700,14 +713,30 @@ class AsyncAccountModule:
             AuthenticationError: If Fidelity sends the request to its login page
                 (context: session_validation_error).
             AccountError: If account data cannot be retrieved or parsed
-                (context: status_code, url for an HTTP error), including, unless
-                allow_unreadable_balances is True, when Fidelity reports any
-                account's total value or available cash as something other than
-                a finite amount (context: account_number, field, text).
+                (context: status_code, url for an HTTP error), if no account
+                in the response has a balance field (context:
+                balance_fields_missing), or, unless allow_unreadable_balances
+                is True, when Fidelity reports any account's total value or
+                available cash as something other than a finite amount
+                (context: account_number, field, text).
             BrowserError: If browser operations fail, including when the request
                 times out.
         """
         listed = await self._fetch_transfer_accounts("get_simple_accounts")
+
+        # One account without balance fields reads as "--"; every account without
+        # them means Fidelity renamed or moved the fields, which must not read as
+        # a list of accounts that show no amount.
+        if not any(_has_balance_field(account) for account in listed):
+            raise AccountError(
+                f"None of the {len(listed)} accounts in Fidelity's response has a balance field",
+                operation="get_simple_accounts",
+                context={
+                    "url": config.TRANSFER_ELIGIBILITY_FROM_URL,
+                    "account_count": len(listed),
+                    "balance_fields_missing": True,
+                },
+            )
 
         accounts: list[Account] = []
         for listed_account in listed:

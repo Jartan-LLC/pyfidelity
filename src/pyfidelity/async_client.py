@@ -525,7 +525,8 @@ class FidelityAsyncClient:
                 something other than an amount does not raise: it is None, and
                 the account's balance_errors maps its field name to the
                 AccountError that would have been raised. It does not cover a
-                failed request, which raises either way.
+                failed request, or a response in which no account has a
+                balance field, which raise either way.
 
         Returns:
             List of Account objects with complete account and position information.
@@ -537,8 +538,10 @@ class FidelityAsyncClient:
                 account request to its login page (context:
                 session_validation_error).
             AccountError: If account or position data cannot be retrieved or parsed
-                (context: status_code, url for an HTTP error), including, unless
-                allow_unreadable_balances is True, when Fidelity reports an
+                (context: status_code, url for an HTTP error), if no account in
+                the response has a balance field (context:
+                balance_fields_missing), or, unless allow_unreadable_balances is
+                True, when Fidelity reports an
                 account's total value or available cash as something other than
                 a finite amount (context: account_number, field, text).
             BrowserError: If browser operations fail, including when the account
@@ -569,8 +572,10 @@ class FidelityAsyncClient:
                 account request to its login page (context:
                 session_validation_error).
             AccountError: If account data cannot be retrieved or parsed
-                (context: status_code, url for an HTTP error), including, unless
-                allow_unreadable_balances is True, when Fidelity reports an
+                (context: status_code, url for an HTTP error), if no account in
+                the response has a balance field (context:
+                balance_fields_missing), or, unless allow_unreadable_balances is
+                True, when Fidelity reports an
                 account's total value or available cash as something other than
                 a finite amount (context: account_number, field, text).
             BrowserError: If browser operations fail, including when the account
