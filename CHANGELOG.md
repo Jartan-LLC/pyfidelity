@@ -108,10 +108,12 @@ Put a breaking change first under its heading, starting with "Breaking:".
   on an unexpected exception and has a parameter named like a log record attribute (`module`,
   `name`, `msg`, …), instead of raising `KeyError` and logging nothing.
 - `validate_session()` and `login()` tell Fidelity's login page by the URL's path (`/login` or
-  `/signin`), as the account and price reads do. `validate_session()` raises `AuthenticationError`
-  with `session_validation_error` when it lands on a `/signin` page, and no longer when the page's
-  URL names "login" only in its query; the error's `context` holds the page's `url`. `login()` no
-  longer looks for a 2FA screen when it lands on the portfolio summary with "login" in the query.
+  `/signin`), as the account and price reads do.
+  - `validate_session()` raises `AuthenticationError` with `session_validation_error` when it lands
+    on a `/signin` page, and no longer when the page's URL names "login" only in its query; the
+    error's `context` holds the page's `url`.
+  - `login()` no longer looks for a 2FA screen when it lands on the portfolio summary with "login"
+    in the query.
 
 ## [4.0.0-rc.1] - 2026-11-10
 
