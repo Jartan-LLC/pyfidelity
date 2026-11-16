@@ -27,9 +27,9 @@ async def _restore_session(headless: bool) -> bool:
         async with FidelityAsyncClient(headless=headless, session_file_path=SESSION_PATH) as client:
             return await client.load_session()
     except AuthenticationError as e:
-        # Session validation or state errors are now part of AuthenticationError
+        # No usable saved session: fall through to login
         if e.context.get("session_validation_error") or e.context.get("session_state_error"):
-            return False  # Expected - proceed to login
+            return False
         raise  # Unexpected auth error
 
 

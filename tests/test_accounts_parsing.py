@@ -431,9 +431,13 @@ def test_missing_columns_raise_with_their_names():
         ("", AccountType.OTHER),
         # Several keywords: the first in this order wins.
         ("Roth Rollover", AccountType.ROTH_IRA),
+        ("Rollover SEP", AccountType.ROLLOVER_IRA),
         ("Rollover Traditional IRA", AccountType.ROLLOVER_IRA),
+        ("SEP SIMPLE", AccountType.SEP_IRA),
         ("Individual IRA", AccountType.TRADITIONAL_IRA),
+        ("Joint IRA", AccountType.TRADITIONAL_IRA),
         ("Joint Trust", AccountType.JOINT),
+        ("Trust HSA", AccountType.TRUST),
         ("Trust Brokerage", AccountType.TRUST),
         ("HSA Brokerage", AccountType.HSA),
     ],
