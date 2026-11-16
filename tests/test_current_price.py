@@ -1,0 +1,251 @@
+"""Unit tests for get_current_price, which asks Fidelity's quote service from the page.
+
+These tests run offline - the page's fetch() is mocked, no credentials.
+"""
+
+import json
+from decimal import Decimal
+from typing import Any
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from pyfidelity.async_client import FidelityAsyncClient
+from pyfidelity.config import config
+from pyfidelity.core.trading import AsyncTradingModule
+from pyfidelity.exceptions import AuthenticationError, TradingError, ValidationError
+
+pytestmark = [pytest.mark.unit, pytest.mark.trading, pytest.mark.asyncio]
+
+CSRF = "quote-token"
+CONTAINER = f"<script>window.cfg = {{ CSURF_TOKEN: '{CSRF}', OTHER: 'x' }};</script>"
+LOGIN_URL = "https://digital.fidelity.com/prgw/digital/login/full-page"
+
+
+def quote(
+    symbol: str = "NOK",
+    last_price: object = "8.07",
+    error_code: str = "0",
+    error_text: str = "",
+) -> dict[str, Any]:
+    """A quote response shaped as Fidelity's."""
+    return {
+        "SYMBOL": symbol,
+        "STATUS": {"ERROR_CODE": error_code, "ERROR_TEXT": error_text},
+        "QUOTE_DATA": {"LAST_PRICE": last_price, "BID_PRICE": "8.06"},
+    }
+
+
+def trading_page(
+    quote_text: str,
+    *,
+    container: str = CONTAINER,
+    status: int = 200,
+    container_status: int = 200,
+    response_url: str | None = None,
+) -> tuple[AsyncTradingModule, Mock]:
+    """A trading module whose page, on Fidelity's summary, answers the container and
+    quote requests."""
+    browser = Mock(url=config.SUMMARY_URL)
+    browser.goto = AsyncMock()
+    browser.requests = []
+
+    async def evaluate(script: str, arg: dict[str, Any]) -> dict[str, Any]:
+        browser.requests.append(arg)
+        if arg["url"] == config.TRADE_CONTAINER_URL:
+            answer, answer_status = container, container_status
+        else:
+            answer, answer_status = quote_text, status
+        return {
+            "timedOut": False,
+            "status": answer_status,
+            "contentType": "application/json",
+            "url": response_url or arg["url"],
+            "text": answer,
+        }
+
+    browser.page.evaluate = AsyncMock(side_effect=evaluate)
+    return AsyncTradingModule(browser), browser
+
+
+async def test_the_last_price_is_read_exactly():
+    """LAST_PRICE becomes a Decimal with the digits Fidelity sent."""
+    module, _ = trading_page(json.dumps(quote()))
+
+    assert await module.get_current_price("NOK") == Decimal("8.07")
+
+
+@pytest.mark.parametrize(("text", "price"), [("1,234.5678", "1234.5678"), ("$0.0012", "0.0012")])
+async def test_a_formatted_last_price_is_read(text: str, price: str):
+    """Commas and a dollar sign are dropped, as the trade ticket's price text had them."""
+    module, _ = trading_page(json.dumps(quote(last_price=text)))
+
+    assert await module.get_current_price("NOK") == Decimal(price)
+
+
+async def test_the_quote_request_is_the_trade_tickets_own():
+    """A GET for the container's token, then a POST of the normalised symbol with it."""
+    module, browser = trading_page(json.dumps(quote()))
+
+    await module.get_current_price(" nok ")
+
+    container, quote_request = browser.requests
+    assert container["url"] == config.TRADE_CONTAINER_URL
+    assert container["method"] == "GET"
+    assert container["body"] is None
+    assert quote_request["url"] == config.TRADE_QUOTE_URL
+    assert quote_request["method"] == "POST"
+    assert quote_request["headers"]["x-csrf-token"] == CSRF
+    assert json.loads(quote_request["body"]) == {"symbols": "NOK"}
+
+
+async def test_no_navigation_on_fidelitys_origin():
+    """A page already on Fidelity's origin makes the requests where it is."""
+    module, browser = trading_page(json.dumps(quote()))
+    browser.url = config.TRANSFER_URL
+
+    await module.get_current_price("NOK")
+
+    browser.goto.assert_not_awaited()
+
+
+@pytest.mark.parametrize("page_url", ["about:blank", "https://digital.fidelity.com.example.test/"])
+async def test_a_page_off_fidelitys_origin_opens_the_summary_first(page_url: str):
+    """fetch() carries the session's cookies only from Fidelity's origin."""
+    module, browser = trading_page(json.dumps(quote()))
+    browser.url = page_url
+
+    await module.get_current_price("NOK")
+
+    browser.goto.assert_awaited_once_with(config.SUMMARY_URL)
+
+
+async def test_an_error_code_raises_trading_error():
+    """Fidelity's error code and text are in the error."""
+    module, _ = trading_page(
+        json.dumps(quote(symbol="ZZZZZ", last_price="", error_code="1", error_text="not found"))
+    )
+
+    with pytest.raises(TradingError, match="not found") as excinfo:
+        await module.get_current_price("ZZZZZ")
+
+    assert excinfo.value.context["symbol"] == "ZZZZZ"
+    assert excinfo.value.context["error_code"] == "1"
+    assert excinfo.value.context["error_text"] == "not found"
+
+
+@pytest.mark.parametrize("response", [{}, {"STATUS": None}, {"STATUS": {"ERROR_CODE": 0}}, []])
+async def test_a_response_without_a_success_status_raises(response: object):
+    """No ERROR_CODE "0" means no quote."""
+    module, _ = trading_page(json.dumps(response))
+
+    with pytest.raises(TradingError) as excinfo:
+        await module.get_current_price("NOK")
+
+    assert "error_code" in excinfo.value.context
+
+
+async def test_a_quote_for_another_symbol_raises():
+    """A quote whose SYMBOL is not the one asked for is not returned."""
+    module, _ = trading_page(json.dumps(quote(symbol="NOKIA")))
+
+    with pytest.raises(TradingError) as excinfo:
+        await module.get_current_price("NOK")
+
+    assert excinfo.value.context["quoted_symbol"] == "NOKIA"
+
+
+@pytest.mark.parametrize("last_price", [None, "", "N/A", "NaN", "Infinity", 8.07, ["8.07"]])
+async def test_a_quote_without_a_finite_last_price_raises(last_price: object):
+    """A missing, non-numeric or non-finite LAST_PRICE raises instead of guessing."""
+    module, _ = trading_page(json.dumps(quote(last_price=last_price)))
+
+    with pytest.raises(TradingError) as excinfo:
+        await module.get_current_price("NOK")
+
+    assert excinfo.value.context["symbol"] == "NOK"
+    assert "last_price" in excinfo.value.context
+
+
+async def test_a_container_without_a_token_raises_before_quoting():
+    """Without the container's CSURF_TOKEN no quote is requested."""
+    module, browser = trading_page(json.dumps(quote()), container="<html></html>")
+
+    with pytest.raises(TradingError) as excinfo:
+        await module.get_current_price("NOK")
+
+    assert excinfo.value.context["csurf_token_missing"] is True
+    assert len(browser.requests) == 1
+
+
+@pytest.mark.parametrize(
+    ("status", "container_status", "url"),
+    [(500, 200, config.TRADE_QUOTE_URL), (200, 403, config.TRADE_CONTAINER_URL)],
+)
+async def test_an_http_error_raises_trading_error(status: int, container_status: int, url: str):
+    """An HTTP error on either request raises TradingError with its status."""
+    module, _ = trading_page(json.dumps(quote()), status=status, container_status=container_status)
+
+    with pytest.raises(TradingError) as excinfo:
+        await module.get_current_price("NOK")
+
+    assert excinfo.value.context["status_code"] in (status, container_status)
+    assert excinfo.value.context["status_code"] != 200
+    assert excinfo.value.context["url"] == url
+
+
+async def test_a_quote_that_is_not_json_raises_trading_error():
+    """A quote body that is not JSON raises TradingError."""
+    module, _ = trading_page("<html>Sorry</html>")
+
+    with pytest.raises(TradingError) as excinfo:
+        await module.get_current_price("NOK")
+
+    assert excinfo.value.context["status_code"] == 200
+
+
+async def test_a_redirect_to_login_raises_authentication_error():
+    """A request Fidelity sends to its login page means the session is signed out."""
+    module, browser = trading_page(json.dumps(quote()), response_url=LOGIN_URL)
+
+    with pytest.raises(AuthenticationError) as excinfo:
+        await module.get_current_price("NOK")
+
+    assert excinfo.value.context["session_validation_error"] is True
+    assert len(browser.requests) == 1
+
+
+@pytest.mark.parametrize("symbol", ["", "NO K", "TOOLONGSYMBOL"])
+async def test_an_invalid_symbol_raises_before_any_request(symbol: str):
+    """The symbol is validated before the page is touched."""
+    module, browser = trading_page(json.dumps(quote()))
+
+    with pytest.raises(ValidationError):
+        await module.get_current_price(symbol)
+
+    browser.page.evaluate.assert_not_awaited()
+
+
+async def test_the_client_quotes_without_an_account():
+    """The client lists no account and selects none: it passes only the symbol on."""
+    client = FidelityAsyncClient()
+    client.auth = Mock(is_authenticated=True)
+    client.accounts = Mock(get_account_numbers=AsyncMock())
+    client.trading = Mock(get_current_price=AsyncMock(return_value=Decimal("1.23")))
+
+    assert await client.get_current_price("AAPL") == Decimal("1.23")
+
+    client.trading.get_current_price.assert_awaited_once_with("AAPL")
+    client.accounts.get_account_numbers.assert_not_awaited()
+
+
+async def test_the_client_requires_authentication():
+    """Without a session the client raises before quoting."""
+    client = FidelityAsyncClient()
+    client.auth = Mock(is_authenticated=False)
+    client.trading = Mock(get_current_price=AsyncMock())
+
+    with pytest.raises(AuthenticationError):
+        await client.get_current_price("AAPL")
+
+    client.trading.get_current_price.assert_not_awaited()

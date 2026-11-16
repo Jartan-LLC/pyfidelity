@@ -649,33 +649,27 @@ class FidelityAsyncClient:
         order = dataclasses.replace(order, created_at=order.created_at or datetime.now(UTC))
         return await self.trading.place_order(order)
 
-    async def get_current_price(self, symbol: str, account_number: str | None = None) -> Decimal:
+    async def get_current_price(self, symbol: str) -> Decimal:
         """Get current market price for given stock symbol.
 
-        Retrieves real-time stock price quote from Fidelity trading interface.
-        Uses first available account if account_number not specified.
+        Asks Fidelity's quote service for the symbol's last price. No account is
+        selected or listed.
 
         Args:
             symbol: Stock ticker symbol to quote.
-            account_number: Account number to use for quote lookup. Uses first account if None.
 
         Returns:
             Current stock price as Decimal.
 
         Raises:
-            AuthenticationError: If not authenticated.
-            TradingError: If unable to get quote for symbol.
-            ValidationError: If symbol or account number is invalid.
-            AccountError: If account_number is not specified and no account can
-                be listed. No balance is read, so an unreadable one does not
-                raise.
+            AuthenticationError: If not authenticated, or if Fidelity sends a
+                request to its login page (context: session_validation_error).
+            TradingError: If unable to get a quote for the symbol, as
+                AsyncTradingModule.get_current_price() describes.
+            ValidationError: If the symbol is invalid.
             BrowserError: If browser operations fail.
         """
         if not self.is_authenticated:
             raise AuthenticationError("Cannot get current price: not authenticated")
 
-        # Get account number
-        if not account_number:
-            account_number = (await self.accounts.get_account_numbers())[0]
-
-        return await self.trading.get_current_price(symbol, account_number)
+        return await self.trading.get_current_price(symbol)

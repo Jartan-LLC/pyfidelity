@@ -3,10 +3,14 @@
 Handles order placement, order management, and trading operations.
 """
 
+import contextlib
+import json
+import re
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from pyfidelity.config import config
+from pyfidelity.core import _page_fetch
 from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import TradingError, ValidationError, mask_account
 from pyfidelity.models.order import Order, OrderAction, OrderType
@@ -25,6 +29,9 @@ logger = get_logger(__name__)
 
 # A limit price above this is entered with 2 decimals; at or below it, with 4.
 MIN_TWO_DECIMAL_PRICE = 0.1
+
+# The token as the trade ticket's container fragment sets it: CSURF_TOKEN: '<token>'
+_CSURF_TOKEN = re.compile(r"CSURF_TOKEN\s*:\s*['\"]([^'\"]+)['\"]")
 
 
 class AsyncTradingModule:
@@ -568,37 +575,125 @@ class AsyncTradingModule:
         order.executed = True
         order.executed_at = datetime.now(UTC)
 
+    async def _quote_token(self, symbol: str) -> str:
+        """Fetch the CSRF token the trade ticket's quote request needs.
+
+        Args:
+            symbol: Symbol being quoted, for the error.
+
+        Returns:
+            The token from the trade ticket's container fragment.
+
+        Raises:
+            AuthenticationError: If Fidelity sends the request to its login page.
+            TradingError: If Fidelity answers with an HTTP error (context:
+                status_code, url) or the fragment holds no token (context:
+                csurf_token_missing).
+            BrowserError: If the request fails or times out in the browser.
+        """
+        response = await _page_fetch.fetch(
+            self.browser, config.TRADE_CONTAINER_URL, headers={"accept": "*/*"}
+        )
+        _page_fetch.check_ok(response, error_class=TradingError, operation="get_current_price")
+        match = _CSURF_TOKEN.search(response.text)
+        if not match:
+            raise TradingError(
+                "The trade ticket's container has no CSURF_TOKEN",
+                operation="get_current_price",
+                context={"symbol": symbol, "url": response.url, "csurf_token_missing": True},
+            )
+        return match.group(1)
+
+    @staticmethod
+    def _last_price(quote: dict[str, object], symbol: str) -> Decimal:
+        """Read the last price from Fidelity's quote response.
+
+        Args:
+            quote: The parsed response.
+            symbol: The symbol requested.
+
+        Returns:
+            The last price as a finite Decimal.
+
+        Raises:
+            TradingError: If Fidelity returned an error instead of a quote
+                (context: error_code, error_text), a quote for another symbol
+                (context: quoted_symbol), or no finite last price (context:
+                last_price).
+        """
+        status = _page_fetch.json_object(quote.get("STATUS"))
+        error_code = status.get("ERROR_CODE")
+        if error_code != "0":
+            error_text = status.get("ERROR_TEXT")
+            raise TradingError(
+                f"Fidelity returned no quote: {error_text}",
+                operation="get_current_price",
+                context={"symbol": symbol, "error_code": error_code, "error_text": error_text},
+            )
+
+        quoted_symbol = quote.get("SYMBOL")
+        if quoted_symbol != symbol:
+            raise TradingError(
+                f"Fidelity returned a quote for {quoted_symbol!r}",
+                operation="get_current_price",
+                context={"symbol": symbol, "quoted_symbol": quoted_symbol},
+            )
+
+        last_price = _page_fetch.json_object(quote.get("QUOTE_DATA")).get("LAST_PRICE")
+        price: Decimal | None = None
+        if isinstance(last_price, str):
+            with contextlib.suppress(InvalidOperation):
+                price = Decimal(last_price.replace("$", "").replace(",", "").strip())
+        if price is None or not price.is_finite():
+            raise TradingError(
+                f"Fidelity's quote has no last price: {last_price!r}",
+                operation="get_current_price",
+                context={"symbol": symbol, "last_price": last_price},
+            )
+        return price
+
     @trading_operation("get_current_price")
-    async def get_current_price(self, symbol: str, account_number: str) -> Decimal:
+    async def get_current_price(self, symbol: str) -> Decimal:
         """Get current stock price for given symbol.
 
-        Navigates to trading page, selects account, enters symbol,
-        and retrieves the current market price quote.
+        Asks Fidelity's quote service, as the trade ticket does, without
+        opening the ticket or selecting an account.
 
         Args:
             symbol: Stock ticker symbol to quote.
-            account_number: Account number to use for quote lookup.
 
         Returns:
             Current stock price as Decimal.
 
         Raises:
-            ValidationError: If symbol or account number is invalid.
-            TradingError: If unable to get quote for symbol.
-            BrowserError: If browser operations fail.
+            ValidationError: If the symbol is invalid.
+            AuthenticationError: If Fidelity sends a request to its login page
+                (context: session_validation_error).
+            TradingError: If unable to get a quote for the symbol (context:
+                symbol, and error_code and error_text when Fidelity returns an
+                error, as it does for an unknown symbol, or status_code and url
+                for an HTTP error).
+            BrowserError: If browser operations fail, including when a request
+                times out.
         """
-        # Validate account and symbol
-        account_number = validate_account_number(account_number)
         symbol = validate_symbol(symbol)
 
-        # Navigate to summary page
-        await self.browser.goto(config.SUMMARY_URL)
+        # fetch() in the page carries the session's cookies only from Fidelity's origin.
+        if not self.browser.url.startswith(f"{config.BASE_URL}/"):
+            await self.browser.goto(config.SUMMARY_URL)
 
-        # Navigate to trading page
-        await self.browser.goto(config.TRADE_URL)
-
-        # Select account
-        await self._select_account(account_number)
-
-        # Enter symbol and get quote
-        return await self._enter_symbol_and_get_quote(symbol)
+        token = await self._quote_token(symbol)
+        response = await _page_fetch.fetch(
+            self.browser,
+            config.TRADE_QUOTE_URL,
+            headers={
+                "accept": "application/json",
+                "content-type": "application/json",
+                "x-csrf-token": token,
+            },
+            body=json.dumps({"symbols": symbol}),
+        )
+        quote = _page_fetch.json_object(
+            _page_fetch.read_json(response, error_class=TradingError, operation="get_current_price")
+        )
+        return self._last_price(quote, symbol)
