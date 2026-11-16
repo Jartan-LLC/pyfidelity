@@ -172,27 +172,13 @@ class Order:
             "quantity": str(self.quantity),
             # Don't include: passwords, full account numbers, etc.
         }
-
-
-# Use in exception handlers
-def _build_safe_context(func, args, kwargs) -> Dict[str, Any]:
-    context = {}
-    for param_name, param_value in bound.arguments.items():
-        if hasattr(param_value, "to_safe_dict"):
-            context[param_name] = param_value.to_safe_dict()
-        # Skip sensitive parameter names
-        elif param_name.lower() not in [
-            "password",
-            "token",
-            "secret",
-            "key",
-            "credential",
-            "username",
-            "code",
-        ]:
-            context[param_name] = param_value
-    return context
 ```
+
+`_build_safe_context()` in `pyfidelity.utils.exception_handlers` builds a wrapped exception's
+context from the method's arguments. It stores `to_safe_dict()` for an argument that has one,
+stores a str, int, float or bool argument unless its parameter name is in that function's list of
+sensitive names, and leaves out every other argument. A new parameter that holds a secret needs its
+name added to that list.
 
 ### 4. Module Boundary Example
 
