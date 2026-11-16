@@ -201,9 +201,6 @@ def is_login_url(url: str) -> bool:
 def check_signed_in(url: str, *, operation: str, status_code: int | None = None) -> None:
     """Raise AuthenticationError if Fidelity sent a page or a call to its login page.
 
-    `AsyncAuthModule.validate_session()` raises the same error, which callers handle
-    alike, with its own test for a login URL (issue 119): change the two together.
-
     Raises:
         AuthenticationError: If `url` is a login page (context:
             session_validation_error, reason, url, and status_code if given).
