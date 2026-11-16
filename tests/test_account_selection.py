@@ -3,6 +3,9 @@
 These tests run offline - mocked browser, no credentials.
 """
 
+from collections.abc import Awaitable, Callable
+from decimal import Decimal
+from typing import Any
 from unittest.mock import AsyncMock, Mock, call
 
 import pytest
@@ -11,6 +14,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from pyfidelity.config import config
 from pyfidelity.core.trading import AsyncTradingModule
 from pyfidelity.exceptions import TradingError
+from pyfidelity.models.order import Order, OrderAction, OrderType
 
 pytestmark = [pytest.mark.unit, pytest.mark.trading, pytest.mark.asyncio]
 
@@ -74,11 +78,31 @@ async def test_reloads_once_and_waits_for_the_option_when_it_is_not_showing():
     ]
 
 
-async def test_raises_trading_error_when_the_option_does_not_appear_after_the_reload():
+def dry_order(trading: AsyncTradingModule) -> Awaitable[Any]:
+    return trading.place_order(
+        Order(
+            account_number=ACCOUNT,
+            symbol="AAPL",
+            quantity=Decimal(1),
+            action=OrderAction.BUY,
+            order_type=OrderType.MARKET,
+            dry=True,
+        )
+    )
+
+
+def price_quote(trading: AsyncTradingModule) -> Awaitable[Any]:
+    return trading.get_current_price("AAPL", ACCOUNT)
+
+
+@pytest.mark.parametrize("operation", [dry_order, price_quote])
+async def test_raises_trading_error_when_the_option_does_not_appear_after_the_reload(
+    operation: Callable[[AsyncTradingModule], Awaitable[Any]],
+):
     browser, option = browser_with_option(showing=False, appears_after_reload=False)
 
     with pytest.raises(TradingError) as excinfo:
-        await AsyncTradingModule(browser).get_current_price("AAPL", ACCOUNT)
+        await operation(AsyncTradingModule(browser))
 
     assert str(excinfo.value) == "Account ***5678 is not in the trade ticket's account list"
     assert excinfo.value.context == {"account_number": ACCOUNT, "account_not_found": True}

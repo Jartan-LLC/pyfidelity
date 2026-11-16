@@ -90,22 +90,29 @@ async def test_preview_error_text_masks_the_account():
 
 @pytest.mark.trading
 @pytest.mark.asyncio
+@pytest.mark.parametrize("showing", [True, False], ids=["showing", "after-reload"])
 async def test_failed_account_option_click_leaves_the_account_out(
-    caplog: pytest.LogCaptureFixture,
+    caplog: pytest.LogCaptureFixture, showing: bool
 ):
     browser = AsyncBrowserManager()
     # Playwright's own text names the locator, account filter included; it reaches
     # only the record's traceback.
     timeout = PlaywrightTimeoutError(f"Locator.click: Timeout, filter(has_text='{ACCOUNT}')")
 
-    with patch.object(browser, "page") as page:
+    with (
+        patch.object(browser, "page") as page,
+        patch.object(browser, "reload_page", AsyncMock()) as reload_page,
+    ):
         page.click = AsyncMock()
         option = page.locator.return_value.filter.return_value.first
-        option.is_visible = AsyncMock(return_value=True)
+        option.is_visible = AsyncMock(return_value=showing)
+        option.wait_for = AsyncMock()
         option.click = AsyncMock(side_effect=timeout)
         page.url = URL
         with caplog.at_level(logging.ERROR), pytest.raises(BrowserError) as excinfo:
             await AsyncTradingModule(browser)._select_account(ACCOUNT)
+
+    assert reload_page.await_count == (0 if showing else 1)
 
     assert ACCOUNT not in str(excinfo.value)
     (record,) = pyfidelity_records(caplog)

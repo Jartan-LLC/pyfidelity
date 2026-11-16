@@ -217,18 +217,18 @@ class AsyncTradingModule:
         """
         options = config.SELECTORS["account_options"]
 
-        await self.browser.click(config.SELECTORS["account_dropdown"])
-        if await self._click_account_option(options, account_number, wait=False):
-            return
+        for reloaded in (False, True):
+            if reloaded:
+                await self.browser.reload_page()
+            await self.browser.click(config.SELECTORS["account_dropdown"])
+            if await self._click_account_option(options, account_number, wait=reloaded):
+                return
 
-        await self.browser.reload_page()
-        await self.browser.click(config.SELECTORS["account_dropdown"])
-        if not await self._click_account_option(options, account_number, wait=True):
-            raise TradingError(
-                f"Account {mask_account(account_number)} is not in the trade ticket's account list",
-                operation="select_account",
-                context={"account_number": account_number, "account_not_found": True},
-            )
+        raise TradingError(
+            f"Account {mask_account(account_number)} is not in the trade ticket's account list",
+            operation="select_account",
+            context={"account_number": account_number, "account_not_found": True},
+        )
 
     @browser_operation("click_account_option")
     async def _click_account_option(self, options: str, account_number: str, *, wait: bool) -> bool:
@@ -238,14 +238,13 @@ class AsyncTradingModule:
         browser_operation reports and logs the first argument as the selector,
         and a failed click must not show the whole account number. Playwright
         resolves the filtered locator when it clicks, so a list that changes after
-        the visibility check still gets the account's own option clicked, never
-        the one at a remembered position.
+        the visibility check still gets the account's own option clicked.
 
         Args:
             options: Selector for the account options.
             account_number: Account number the option's text contains, in any case.
-            wait: Wait the element wait for the option to show; otherwise give up
-                at once if it isn't showing.
+            wait: Wait up to the element wait for the option to show; otherwise
+                return False at once if it isn't showing.
 
         Returns:
             True if the option was clicked, False if it didn't show.
