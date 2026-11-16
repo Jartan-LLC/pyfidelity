@@ -342,3 +342,22 @@ async def test_in_page_fetch_that_fails_raises_browser_error():
             await _page_fetch.fetch(browser, f"{ORIGIN}/refused")
 
     assert excinfo.value.context == {"url": f"{ORIGIN}/refused", "playwright_error": "Error"}
+
+
+@pytest.mark.parametrize(
+    ("html", "token"),
+    [
+        ('<meta name="csrf-token" content="a1">', "a1"),
+        ("<META NAME='csrf-token' CONTENT='a2'>", "a2"),
+        ('<meta name="other" content="x"><meta name="csrf-token" content="a3">', "a3"),
+        ('<meta name="csrf-token" content="a4"><meta name="csrf-token" content="b">', "a4"),
+        ('<meta name="csrf-token">', None),
+        ('<meta name="CSRF-TOKEN" content="x">', None),
+        ('<script>var s = \'<meta name="csrf-token" content="x">\';</script>', None),
+        ("", None),
+    ],
+)
+def test_meta_content_in_html_reads_only_the_named_meta_tag(html: str, token: str | None):
+    """The first <meta> whose name matches exactly gives the token; text inside a script
+    is not a tag."""
+    assert _page_fetch.meta_content_in_html(html, "csrf-token") == token

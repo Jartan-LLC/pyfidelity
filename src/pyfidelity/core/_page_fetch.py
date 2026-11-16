@@ -12,6 +12,7 @@ account and routing numbers: no body goes into a log record or an exception.
 import json
 from dataclasses import dataclass
 from decimal import Decimal
+from html.parser import HTMLParser
 from typing import Any, cast
 from urllib.parse import urlsplit
 
@@ -160,6 +161,47 @@ async def meta_content(browser: AsyncBrowserManager, selector: str) -> str | Non
     return await _evaluate(
         browser, _META_CONTENT_JS, selector, operation="meta_content", url=browser.url
     )
+
+
+def same_origin(url: str, other: str) -> bool:
+    """Whether two URLs share a scheme and host, so fetch() can call one from the other.
+
+    >>> same_origin("https://digital.fidelity.com/a", "https://digital.fidelity.com/b?x=1")
+    True
+    >>> same_origin("about:blank", "https://digital.fidelity.com/b")
+    False
+    """
+    return _origin(url) == _origin(other)
+
+
+class _MetaContentParser(HTMLParser):
+    """Finds the content of the first <meta> with a given name."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__()
+        self.name = name
+        self.content: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag != "meta" or self.content is not None:
+            return
+        values = dict(attrs)
+        if values.get("name") == self.name:
+            self.content = values.get("content")
+
+
+def meta_content_in_html(html: str, name: str) -> str | None:
+    """Return the content of the first <meta name=`name`> in `html`, or None.
+
+    >>> meta_content_in_html('<head><meta content="t0k" name="csrf-token"></head>', "csrf-token")
+    't0k'
+    >>> meta_content_in_html("<head></head>", "csrf-token") is None
+    True
+    """
+    parser = _MetaContentParser(name)
+    parser.feed(html)
+    parser.close()
+    return parser.content
 
 
 def is_login_url(url: str) -> bool:

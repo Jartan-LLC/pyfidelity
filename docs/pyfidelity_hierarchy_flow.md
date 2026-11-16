@@ -327,8 +327,8 @@ FidelityAsyncClient.close()
 FidelityAsyncClient.get_accounts()
 ├── AsyncAccountModule.get_accounts()
 │   ├── AsyncAccountModule.get_simple_accounts()
-│   │   ├── AsyncBrowserManager.goto(TRANSFER_URL)
-│   │   ├── Read the page's CSRF token
+│   │   ├── fetch() in the page: GET TRANSFER_URL [its HTML holds the CSRF token]
+│   │   │   └── AsyncBrowserManager.goto(TRANSFER_URL) [only off Fidelity's origin, or no token in the HTML]
 │   │   ├── fetch() in the page: POST TRANSFER_ELIGIBILITY_FROM_URL [every account and its balances]
 │   │   ├── Determine account types from names
 │   │   └── Map each account's balances to Decimal or None

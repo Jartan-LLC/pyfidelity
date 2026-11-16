@@ -35,8 +35,8 @@ Put a breaking change first under its heading, starting with "Breaking:".
   in that case. An HTTP error, 401 and 403 included, raises `AccountError` or `TradingError` with
   `status_code`, not `AuthenticationError`.
 - `get_accounts()`, `get_simple_accounts()` and `get_account_numbers()` read every account and its
-  balances in one request to Fidelity after opening the transfer page, instead of selecting each
-  account in the page's dropdown.
+  balances in one request to Fidelity, instead of opening the transfer page and selecting each
+  account in its dropdown.
   - A balance Fidelity reports without an amount (`null`, or no balance field for that account)
     is `None`, as one the page showed as "--" was.
   - `allow_unreadable_balances=True` covers a balance Fidelity reports as something other than an

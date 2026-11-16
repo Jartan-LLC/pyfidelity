@@ -686,8 +686,9 @@ class AsyncAccountModule:
     ) -> list[_TransferAccount]:
         """Fetch every account the transfer page lists, with its balances.
 
-        Opens the transfer page for its CSRF token, then makes the page's own
-        request for the accounts money can move from: one response lists them all.
+        Gets the transfer page's CSRF token (see _transfer_page_token()), then
+        makes the page's own request for the accounts money can move from: one
+        response lists them all.
 
         Args:
             operation: Name of the calling operation, for logs and errors.
@@ -708,20 +709,7 @@ class AsyncAccountModule:
                 balance_fields_missing).
             BrowserError: If the request fails or times out in the browser.
         """
-        await self.browser.goto(config.SUMMARY_URL)
-        await self.browser.wait_for_loading()
-        await self.browser.goto(config.TRANSFER_URL)
-        await self.browser.wait_for_loading()
-        _page_fetch.check_signed_in(self.browser.url, operation=operation)
-
-        token = await _page_fetch.meta_content(self.browser, 'meta[name="csrf-token"]')
-        if not token:
-            raise AccountError(
-                "The transfer page has no CSRF token",
-                operation=operation,
-                context={"url": self.browser.url, "csrf_token_missing": True},
-            )
-
+        token = await self._transfer_page_token(operation)
         response = await _page_fetch.fetch(
             self.browser,
             config.TRANSFER_ELIGIBILITY_FROM_URL,
@@ -737,6 +725,54 @@ class AsyncAccountModule:
             operation=operation,
             require_balance_fields=require_balance_fields,
         )
+
+    async def _transfer_page_token(self, operation: str) -> str:
+        """Get the CSRF token the transfer page's account request needs.
+
+        From a page on Fidelity's origin, fetches the transfer page's HTML and
+        reads the token from its <meta name="csrf-token">, without navigating:
+        opening the page costs seconds, the fetch a fraction of one. It opens
+        the page only when the browser is elsewhere, or the fetched HTML holds
+        no token.
+
+        Args:
+            operation: Name of the calling operation, for logs and errors.
+
+        Returns:
+            The token.
+
+        Raises:
+            AuthenticationError: If Fidelity sends the page, fetched or opened,
+                to its login page (context: session_validation_error).
+            AccountError: If the opened page has no CSRF token either
+                (context: csrf_token_missing).
+            BrowserError: If the fetch or the navigation fails.
+        """
+        if _page_fetch.same_origin(self.browser.url, config.TRANSFER_URL):
+            page = await _page_fetch.fetch(
+                self.browser, config.TRANSFER_URL, headers={"accept": "text/html"}
+            )
+            _page_fetch.check_signed_in(page.url, operation=operation, status_code=page.status)
+            token = _page_fetch.meta_content_in_html(page.text, "csrf-token")
+            if token and 200 <= page.status < 300:  # noqa: PLR2004 -- the 2xx range
+                return token
+            logger.debug(
+                "%s: no CSRF token in the fetched transfer page (HTTP %s); opening it",
+                operation,
+                page.status,
+            )
+
+        await self.browser.goto(config.TRANSFER_URL)
+        await self.browser.wait_for_loading()
+        _page_fetch.check_signed_in(self.browser.url, operation=operation)
+        token = await _page_fetch.meta_content(self.browser, 'meta[name="csrf-token"]')
+        if not token:
+            raise AccountError(
+                "The transfer page has no CSRF token",
+                operation=operation,
+                context={"url": self.browser.url, "csrf_token_missing": True},
+            )
+        return token
 
     @account_operation("get_account_numbers")
     async def get_account_numbers(self) -> list[str]:

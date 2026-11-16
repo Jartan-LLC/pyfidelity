@@ -25,6 +25,7 @@ from pyfidelity.exceptions import AccountError, AuthenticationError, BrowserErro
 from pyfidelity.models.account import Account, AccountType
 
 CSRF = "csrf-token-value"
+OPENED_CSRF = "opened-page-token"
 LOGIN_URL = "https://digital.fidelity.com/prgw/digital/login/full-page?AuthRedUrl=x"
 
 # Raw JSON values a balance field can hold that are not amounts.
@@ -55,32 +56,54 @@ def body(*entries: str) -> str:
     return f'{{"brokerageAcctDetails": [{", ".join(entries)}], "cryptoAcctDetails": []}}'
 
 
-def transfer_page(
+def transfer_html(token: str | None) -> str:
+    """The transfer page's HTML as a fetch() of it returns it, with `token` in its meta tag."""
+    meta = "" if token is None else f'<meta content="{token}" name="csrf-token">'
+    return f'<html><head><meta name="viewport" content="x">{meta}</head><body></body></html>'
+
+
+def transfer_page(  # noqa: PLR0913 -- one keyword per part of the page a test varies
     text: str,
     *,
     status: int = 200,
     response_url: str = config.TRANSFER_ELIGIBILITY_FROM_URL,
-    token: str | None = CSRF,
-    page_url: str = config.TRANSFER_URL,
+    html_token: str | None = CSRF,
+    html_status: int = 200,
+    html_url: str = config.TRANSFER_URL,
+    token: str | None = OPENED_CSRF,
+    page_url: str = config.SUMMARY_URL,
+    opens_on: str | None = None,
 ) -> tuple[AsyncAccountModule, Mock]:
-    """An account module whose transfer page answers its account request with `text`."""
+    """An account module whose browser is on `page_url` and whose transfer page answers
+    its account request with `text`.
+
+    A fetch() of the transfer page returns HTML holding `html_token`, from `html_url`.
+    Opening the page lands on `opens_on` (the URL asked for if None), where the meta tag
+    lookup finds `token`. browser.page_gets and browser.requests record the fetch()
+    calls for the page and for the account endpoint.
+    """
     browser = Mock(url=page_url)
-    browser.goto = AsyncMock()
     browser.wait_for_loading = AsyncMock()
+    browser.page_gets = []
     browser.requests = []
 
+    async def goto(url: str, *args: Any, **kwargs: Any) -> None:
+        browser.url = opens_on or url
+
     async def evaluate(script: str, arg: Any) -> Any:
-        if isinstance(arg, str):  # the CSRF meta tag lookup
+        if isinstance(arg, str):  # the opened page's CSRF meta tag lookup
             return token
-        browser.requests.append(arg)
-        return {
-            "timedOut": False,
-            "status": status,
-            "contentType": "application/json",
-            "url": response_url,
-            "text": text,
+        if arg["url"] == config.TRANSFER_URL:
+            browser.page_gets.append(arg)
+            answer = (html_status, "text/html", html_url, transfer_html(html_token))
+        else:
+            browser.requests.append(arg)
+            answer = (status, "application/json", response_url, text)
+        return dict(zip(("status", "contentType", "url", "text"), answer, strict=True)) | {
+            "timedOut": False
         }
 
+    browser.goto = AsyncMock(side_effect=goto)
     browser.page.evaluate = AsyncMock(side_effect=evaluate)
     return AsyncAccountModule(browser), browser
 
@@ -402,16 +425,17 @@ async def test_get_accounts_reports_a_balance_without_an_amount_as_none():
 @pytest.mark.accounts
 @pytest.mark.asyncio
 async def test_the_request_is_the_transfer_pages_own():
-    """One POST to the account endpoint, with the page's CSRF token and its feature flags,
-    after opening the transfer page."""
+    """From a page on Fidelity's origin, a GET of the transfer page's HTML for its CSRF
+    token, then one POST to the account endpoint with that token and the page's feature
+    flags; no navigation."""
     module, browser = one_account("1.00", "1.00")
 
     await module.get_simple_accounts()
 
-    assert [call.args[0] for call in browser.goto.await_args_list] == [
-        config.SUMMARY_URL,
-        config.TRANSFER_URL,
-    ]
+    browser.goto.assert_not_awaited()
+    (page_get,) = browser.page_gets
+    assert page_get["method"] == "GET"
+    assert page_get["headers"] == {"accept": "text/html"}
     (request,) = browser.requests
     assert request["url"] == config.TRANSFER_ELIGIBILITY_FROM_URL
     assert request["method"] == "POST"
@@ -619,18 +643,27 @@ async def test_a_redirect_to_login_raises_authentication_error(method: str, kwar
 @pytest.mark.accounts
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("method", "kwargs"), READS)
+@pytest.mark.parametrize(
+    "page",
+    [
+        {"html_url": LOGIN_URL},
+        {"html_url": LOGIN_URL, "html_token": None},
+        {"page_url": "about:blank", "opens_on": LOGIN_URL},
+    ],
+    ids=["fetched-page", "fetched-page-no-token", "opened-page"],
+)
 async def test_a_transfer_page_redirected_to_login_raises_before_the_request(
-    method: str, kwargs: dict[str, Any]
+    method: str, kwargs: dict[str, Any], page: dict[str, Any]
 ):
-    """A transfer page that opens on the login page raises AuthenticationError and
-    makes no request."""
-    module, browser = transfer_page(body(entry("Z12345678")), page_url=LOGIN_URL)
+    """A transfer page that ends on the login page, fetched or opened, raises
+    AuthenticationError and makes no account request."""
+    module, browser = transfer_page(body(entry("Z12345678")), **page)
 
     with pytest.raises(AuthenticationError) as excinfo:
         await getattr(module, method)(**kwargs)
 
     assert excinfo.value.context["session_validation_error"] is True
-    browser.page.evaluate.assert_not_awaited()
+    assert browser.requests == []
 
 
 @pytest.mark.unit
@@ -641,14 +674,53 @@ async def test_a_transfer_page_redirected_to_login_raises_before_the_request(
 async def test_a_transfer_page_without_a_csrf_token_raises(
     method: str, kwargs: dict[str, Any], token: str | None
 ):
-    """Without the page's CSRF token no request is made."""
-    module, browser = transfer_page(body(entry("Z12345678")), token=token)
+    """Without a CSRF token in the fetched HTML or the opened page, no account request
+    is made."""
+    module, browser = transfer_page(body(entry("Z12345678")), html_token=token, token=token)
 
     with pytest.raises(AccountError) as excinfo:
         await getattr(module, method)(**kwargs)
 
     assert excinfo.value.context["csrf_token_missing"] is True
+    browser.goto.assert_awaited_once_with(config.TRANSFER_URL)
     assert browser.requests == []
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "page",
+    [{"html_token": None}, {"html_token": ""}, {"html_status": 500}, {"html_status": 302}],
+    ids=["no-token", "empty-token", "http-500", "http-302"],
+)
+async def test_fetched_html_without_a_token_falls_back_to_opening_the_page(page: dict[str, Any]):
+    """When the fetched HTML gives no token, the transfer page is opened and its token
+    sent."""
+    module, browser = transfer_page(body(entry("Z12345678")), **page)
+
+    assert await module.get_account_numbers() == ["Z12345678"]
+
+    browser.goto.assert_awaited_once_with(config.TRANSFER_URL)
+    (request,) = browser.requests
+    assert request["headers"]["csrf-token"] == OPENED_CSRF
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page_url", ["about:blank", "https://example.test/elsewhere"])
+async def test_a_page_off_fidelitys_origin_opens_the_transfer_page(page_url: str):
+    """From another origin fetch() cannot call Fidelity, so the transfer page is opened
+    for its token, without a fetch of its HTML."""
+    module, browser = transfer_page(body(entry("Z12345678")), page_url=page_url)
+
+    assert await module.get_account_numbers() == ["Z12345678"]
+
+    browser.goto.assert_awaited_once_with(config.TRANSFER_URL)
+    assert browser.page_gets == []
+    (request,) = browser.requests
+    assert request["headers"]["csrf-token"] == OPENED_CSRF
 
 
 @pytest.mark.unit
@@ -772,6 +844,7 @@ async def test_client_get_account_numbers_requires_authentication():
         await client.get_account_numbers()
 
     browser.goto.assert_not_awaited()
+    browser.page.evaluate.assert_not_awaited()
 
 
 @pytest.mark.unit
