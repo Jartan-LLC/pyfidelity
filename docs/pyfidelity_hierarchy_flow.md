@@ -15,6 +15,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - **AsyncAuthModule** (`core/auth.py`) - Session management and login flows
 - **AsyncBrowserManager** (`core/browser.py`) - Playwright browser automation
 - **AsyncAccountModule** (`core/accounts.py`) - Account data retrieval and processing
+- **Page fetch** (`core/_page_fetch.py`, private) - Calls to Fidelity's JSON endpoints with `fetch()` inside the logged-in page
 
 ### 3. Model Layer
 
@@ -136,7 +137,7 @@ The PyFidelity library is structured as an async-first client library for intera
 
 **Primary Responsibilities**:
 
-- Account data extraction from transfer page dropdowns
+- Account and balance data from the transfer page's JSON request
 - Position data retrieval via CSV download
 - Data parsing and transformation to model objects
 - Account balance and metadata extraction
@@ -149,12 +150,13 @@ The PyFidelity library is structured as an async-first client library for intera
 - `get_positions()` - Download and parse positions CSV
 - `download_positions_csv()` - Download positions data
 - `_parse_positions_csv()` - Parse CSV into Position objects
-- `_parse_account_number_and_nickname()` - Extract account info from dropdowns
+- `_fetch_transfer_accounts()` - Fetch every account and its balances in one request
 - `_determine_account_type()` - Classify account types from names
 
 **Dependencies**:
 
-- `core.browser.AsyncBrowserManager` - For web scraping
+- `core.browser.AsyncBrowserManager` - For page navigation and the positions download
+- `core._page_fetch` - For the account request, made inside the page
 - `models.account.Account` - For account data structure
 - `models.position.Position` - For position data structure
 - `config.FidelityConfig` - For URLs and selectors
@@ -326,10 +328,10 @@ FidelityAsyncClient.get_accounts()
 ├── AsyncAccountModule.get_accounts()
 │   ├── AsyncAccountModule.get_simple_accounts()
 │   │   ├── AsyncBrowserManager.goto(TRANSFER_URL)
-│   │   ├── Parse account dropdown options
-│   │   ├── Extract account numbers and names
+│   │   ├── Read the page's CSRF token
+│   │   ├── fetch() in the page: POST TRANSFER_ELIGIBILITY_FROM_URL [every account and its balances]
 │   │   ├── Determine account types from names
-│   │   └── Get balances for each account
+│   │   └── Map each account's balances to Decimal or None
 │   ├── AsyncAccountModule.get_positions()
 │   │   ├── AsyncAccountModule.download_positions_csv()
 │   │   │   ├── AsyncBrowserManager.goto(POSITIONS_URL)

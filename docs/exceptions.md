@@ -92,18 +92,20 @@ except AccountError as e:
     if e.context.get("csv_parsing_error"):
         print("Failed to parse account data")
     elif e.context.get("field") in ("total_value", "available_cash"):
-        # A balance cell stayed empty or showed a non-finite amount ("$NaN").
-        # A balance Fidelity shows as "--" does not raise: it is None.
-        print(f"Unreadable {e.context['field']}: {e.context['text']!r}")
+        # Fidelity reported the balance as something other than an amount.
+        # A balance it reports without an amount does not raise: it is None.
+        print(f"Unreadable {e.context['field']}: {e.context['text']}")
+    elif e.context.get("status_code"):
+        print(f"Fidelity answered with HTTP {e.context['status_code']}")
 ```
 
-To get every account instead, pass `allow_unreadable_balances=True` to `get_accounts()` or `get_simple_accounts()`. An unreadable balance is then `None`, and the account's `balance_errors` maps its field name to the `AccountError` that would have been raised. A balance cell that never appears on the page still raises `BrowserError`, with or without the option. A balance Fidelity shows as "--" is also `None`, but has no entry in `balance_errors`:
+To get every account instead, pass `allow_unreadable_balances=True` to `get_accounts()` or `get_simple_accounts()`. An unreadable balance is then `None`, and the account's `balance_errors` maps its field name to the `AccountError` that would have been raised. A failed request to Fidelity still raises, with or without the option: `AccountError` with `status_code` for an HTTP error, `BrowserError` with `timeout` when it times out, and `AuthenticationError` when the session is signed out (see [Session Expiration](#session-expiration)). A balance Fidelity reports without an amount is also `None`, but has no entry in `balance_errors`:
 
 ```python
 accounts = await client.get_accounts(allow_unreadable_balances=True)
 for account in accounts:
     for field, error in account.balance_errors.items():
-        print(f"{account.account_number}: unreadable {field}: {error.context['text']!r}")
+        print(f"{account.account_number}: unreadable {field}: {error.context['text']}")
 ```
 
 ### Browser Exceptions
@@ -170,8 +172,7 @@ An exception's message shows an account number by its last four characters and a
 query, but `context` holds the full values. Before you log or display them, pass them through
 `mask_account()` and `url_without_query()` from `pyfidelity.exceptions`, which return them as the
 messages show them. One `BrowserError` still shows the whole account number: the one raised when
-`place_order()` or `get_current_price()` cannot select the account, whose message and
-`context["selector"]` both name it.
+`place_order()` cannot select the account, whose message and `context["selector"]` both name it.
 
 ## Exception Chaining
 
@@ -365,8 +366,8 @@ except TradingError as e:
 | **SMSCodeRequiredError** | SMS verification needed | `2fa_type: "sms"` |
 | **TOTPCodeRequiredError** | TOTP app code needed | `2fa_type: "totp"` |
 | **AppNotificationRequiredError** | App approval needed | `2fa_type: "app_notification"` |
-| **TradingError** | Order/trading failures | `insufficient_funds`, `position_not_owned`, `account_restricted`, `invalid_order` |
-| **AccountError** | Account data retrieval issues, unreadable balances | `account_number`, `not_found`, `access_denied`, `field`, `text` |
+| **TradingError** | Order/trading failures, quotes Fidelity doesn't return | `insufficient_funds`, `position_not_owned`, `account_restricted`, `invalid_order`, `symbol`, `error_code`, `status_code` |
+| **AccountError** | Account data retrieval issues, unreadable balances | `account_number`, `not_found`, `access_denied`, `field`, `text`, `status_code` |
 | **BrowserError** | Browser automation failures, including no usable Camoufox browser fetched (none, or an outdated one) | `url`, `selector`, `timeout`, `not_initialized`, `already_open`, `browser_not_fetched` |
 | **ValidationError** | Input validation failures | `field`, `value`, `requirement` |
 | **NetworkError** | Network/connection issues | `status_code`, `url` |

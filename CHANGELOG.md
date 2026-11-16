@@ -20,8 +20,34 @@ Put a breaking change first under its heading, starting with "Breaking:".
   and a URL as pyfidelity's messages show them, for apps that log or display an exception's
   `context`.
 
+### Changed
+
+- Breaking: `get_current_price()`, on `FidelityAsyncClient` and `AsyncTradingModule`, takes only
+  the symbol; remove `account_number` from calls. It reads the price from Fidelity's quote service
+  instead of opening the trade ticket and selecting an account, so it no longer lists your accounts
+  first or raises `AccountError`. An unknown symbol raises `TradingError`, with Fidelity's
+  `error_code` and `error_text` when it sends them, instead of `BrowserError` after the element
+  wait.
+- Breaking: when the session is signed out, `get_accounts()`, `get_simple_accounts()`,
+  `get_account_numbers()` and `get_current_price()` raise `AuthenticationError` with
+  `session_validation_error`, as `validate_session()` does, instead of `AccountError` or
+  `BrowserError`. Catch `AuthenticationError` around these calls to log in again.
+- `get_accounts()`, `get_simple_accounts()` and `get_account_numbers()` read every account and its
+  balances in one request to Fidelity after opening the transfer page, instead of selecting each
+  account in the page's dropdown.
+  - A balance Fidelity reports without an amount is `None`, as one the page showed as "--" was.
+  - `allow_unreadable_balances=True` covers a balance Fidelity reports as something other than an
+    amount; the error's `text` shows what Fidelity sent.
+  - A failed request raises with or without `allow_unreadable_balances`: `AccountError` with
+    `status_code` for an HTTP error, and `BrowserError` with `timeout` when it times out, where a
+    balance cell that never appeared raised `BrowserError`.
+
 ### Removed
 
+- Breaking: the `FidelityConfig.SELECTORS` keys `total_account_value`, `cash_available_withdraw`,
+  `total_account_value_legacy` and `cash_available_withdraw_legacy`, and `BALANCE_READ_ATTEMPTS`
+  and `BALANCE_READ_INTERVAL` in `pyfidelity.core.accounts`. pyfidelity no longer reads balances
+  from the page; remove reads of them.
 - Breaking: `BrowserConfig.timeout` and the `FIDELITY_TIMEOUT` environment variable that set it.
   Setting it never changed a timeout. Remove reads of `config.browser.timeout` and
   `BrowserConfig(timeout=...)`; the timeouts pyfidelity uses are in `config.timeouts`.
@@ -32,16 +58,16 @@ Put a breaking change first under its heading, starting with "Breaking:".
   account doesn't hold, instead of "Order preview failed - no place order button found" after a
   10-second wait. Order-preview errors pyfidelity doesn't recognise raise `TradingError` with
   Fidelity's message ("Order error: …").
-- `get_simple_accounts()`, `get_current_price()` and `place_order()` fail with `BrowserError`
-  after the element wait (`config.timeouts.element_wait`, 10 seconds by default) when a balance or
-  the last price never appears on the page, instead of after 30 seconds.
+- `place_order()` fails with `BrowserError` after the element wait
+  (`config.timeouts.element_wait`, 10 seconds by default) when the last price never appears on the
+  page, instead of after 30 seconds.
 - pyfidelity's exception messages, and its warning and error log records with the context they
   carry, show an account by its last four characters, a page URL without its query and the session
   file by its name, instead of the whole value. An exception's `context` still holds the full
   values.
   - Two cases still show them: tracebacks in those records include Playwright's and Fidelity's own
-    error text, and when `place_order()` or `get_current_price()` cannot select the account, the
-    `BrowserError` text and its record show the whole account number.
+    error text, and when `place_order()` cannot select the account, the `BrowserError` text and
+    its record show the whole account number.
 
 ## [4.0.0-rc.1] - 2026-11-10
 
