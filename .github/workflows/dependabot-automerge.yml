@@ -14,8 +14,30 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - uses: fastify/github-action-merge-dependabot@73ec4cbb5e56df5591eae286972d5b2201ffe90f # v3.15.0
+      # In a private repository, GitHub's call that turns auto-merge on does turn it on,
+      # yet answers "Resource not accessible by integration" to this job's token, so the
+      # action fails after doing its work. The next step decides the job from the PR.
+      - id: merge
+        continue-on-error: true
+        uses: fastify/github-action-merge-dependabot@73ec4cbb5e56df5591eae286972d5b2201ffe90f # v3.15.0
         with:
           target: minor
           merge-method: squash
           use-github-auto-merge: true
+
+      - name: Check the PR is approved and set to auto-merge
+        if: steps.merge.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          auto_merge="$(gh api "$PR" --jq '.auto_merge.merge_method // "off"')"
+          approved="$(gh api "$PR/reviews?per_page=100" --jq 'any(.[];
+            .user.login == "github-actions[bot]" and .state == "APPROVED"
+            and .commit_id == env.HEAD_SHA)')"
+          if [ "$auto_merge" != squash ] || [ "$approved" != true ]; then
+            echo "::error::Wanted an approval of $HEAD_SHA and squash auto-merge;" \
+              "found approved=$approved, auto-merge=$auto_merge"
+            exit 1
+          fi
