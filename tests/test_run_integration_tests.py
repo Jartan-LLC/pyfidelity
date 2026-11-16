@@ -3,6 +3,9 @@
 A failed login's traceback must not carry the password: frame arguments
 (`--tb=long`, `--tb=auto`) and locals (`--showlocals`) would put it into the
 output and the JUnit XML.
+
+`addopts` in pyproject.toml deselects the integration tests, so the runner must
+select them with a `-m` of its own: pytest keeps the last `-m` it is given.
 """
 
 from argparse import Namespace
@@ -33,3 +36,11 @@ def test_traceback_style_never_prints_frame_arguments_or_locals(verbose: bool, t
     assert [arg for arg in cmd if arg.startswith("--tb")] == [tb]
     assert "--showlocals" not in cmd
     assert "-l" not in cmd
+
+
+def test_marker_expression_selects_the_integration_tests() -> None:
+    cmd = build_pytest_args(runner_args(verbose=False))
+    pytest_args = cmd[cmd.index("pytest") + 1 :]
+
+    marker_expressions = [pytest_args[i + 1] for i, arg in enumerate(pytest_args) if arg == "-m"]
+    assert marker_expressions[-1:] == ["integration"]

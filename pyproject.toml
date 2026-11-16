@@ -133,7 +133,9 @@ convention = "google"
 # that stops matching its code fails the suite. It also imports every module under
 # `src` on every run — the cost of the gate.
 testpaths = ["tests", "src"]
-addopts = "--strict-markers --strict-config --doctest-modules"
+# The integration tests log in to a real Fidelity account, so a bare `pytest` leaves them
+# out. A later `-m` replaces this one: run_integration_tests.py passes `-m integration`.
+addopts = "--strict-markers --strict-config --doctest-modules -m 'not integration'"
 xfail_strict = true
 asyncio_default_fixture_loop_scope = "function"
 # pyfidelity reuses the session's Camoufox fingerprint on purpose and filters
