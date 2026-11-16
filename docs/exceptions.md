@@ -169,9 +169,7 @@ except TradingError as e:
 An exception's message shows an account number by its last four characters and a URL without its
 query, but `context` holds the full values. Before you log or display them, pass them through
 `mask_account()` and `url_without_query()` from `pyfidelity.exceptions`, which return them as the
-messages show them. One `BrowserError` still shows the whole account number: the one raised when
-`place_order()` or `get_current_price()` cannot select the account, whose message and
-`context["selector"]` both name it.
+messages show them.
 
 ## Exception Chaining
 
