@@ -25,7 +25,8 @@ Put a breaking change first under its heading, starting with "Breaking:".
 - Breaking: `get_current_price()`, on `FidelityAsyncClient` and `AsyncTradingModule`, takes only
   the symbol; remove `account_number` from calls. It reads the price from Fidelity's quote service
   instead of opening the trade ticket and selecting an account, so it no longer lists your accounts
-  first or raises `AccountError`. An unknown symbol raises `TradingError`, with Fidelity's
+  first or raises `AccountError`.
+- Breaking: `get_current_price()` raises `TradingError` for an unknown symbol, with Fidelity's
   `error_code` and `error_text` when it sends them, instead of `BrowserError` after the element
   wait.
 - Breaking: `get_accounts()`, `get_simple_accounts()`, `get_account_numbers()` and

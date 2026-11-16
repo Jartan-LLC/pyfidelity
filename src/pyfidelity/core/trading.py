@@ -29,6 +29,8 @@ logger = get_logger(__name__)
 # A limit price above this is entered with 2 decimals; at or below it, with 4.
 MIN_TWO_DECIMAL_PRICE = 0.1
 
+_GET_CURRENT_PRICE = "get_current_price"
+
 # The token as the trade ticket's container fragment sets it: CSURF_TOKEN: '<token>'
 _CSURF_TOKEN = re.compile(r"CSURF_TOKEN\s*:\s*['\"]([^'\"]+)['\"]")
 
@@ -45,12 +47,15 @@ def _parse_price(text: str) -> Decimal:
     return Decimal(text.replace("$", "").replace(",", "").strip())
 
 
-def _check_quote(quote: dict[str, object], symbol: str) -> None:
-    """Raise unless Fidelity's quote response is a quote for `symbol`.
+def _check_quote(quote: dict[str, object], symbol: str) -> dict[str, object]:
+    """Return the quote's QUOTE_DATA, if Fidelity's quote response is a quote for `symbol`.
 
     Args:
         quote: The parsed response.
         symbol: The symbol requested.
+
+    Returns:
+        QUOTE_DATA, or an empty object if the response has none.
 
     Raises:
         TradingError: If the response has no STATUS.ERROR_CODE (context:
@@ -63,14 +68,14 @@ def _check_quote(quote: dict[str, object], symbol: str) -> None:
     if error_code is None:
         raise TradingError(
             "Fidelity's quote response has no STATUS.ERROR_CODE",
-            operation="get_current_price",
+            operation=_GET_CURRENT_PRICE,
             context={"symbol": symbol},
         )
     if error_code != "0":
         error_text = status.get("ERROR_TEXT")
         raise TradingError(
             f"Fidelity returned no quote: {error_text}",
-            operation="get_current_price",
+            operation=_GET_CURRENT_PRICE,
             context={"symbol": symbol, "error_code": error_code, "error_text": error_text},
         )
 
@@ -78,16 +83,17 @@ def _check_quote(quote: dict[str, object], symbol: str) -> None:
     if quoted_symbol != symbol:
         raise TradingError(
             f"Fidelity returned a quote for {quoted_symbol!r}",
-            operation="get_current_price",
+            operation=_GET_CURRENT_PRICE,
             context={"symbol": symbol, "quoted_symbol": quoted_symbol},
         )
+    return _page_fetch.object_or_empty(quote.get("QUOTE_DATA"))
 
 
-def _last_price(quote: dict[str, object], symbol: str) -> Decimal:
-    """Read the last price from a quote _check_quote() accepted.
+def _last_price(quote_data: dict[str, object], symbol: str) -> Decimal:
+    """Read the last price from the QUOTE_DATA _check_quote() returns.
 
     Args:
-        quote: The parsed response.
+        quote_data: The quote's QUOTE_DATA.
         symbol: The symbol requested, for the error.
 
     Returns:
@@ -97,21 +103,20 @@ def _last_price(quote: dict[str, object], symbol: str) -> Decimal:
         TradingError: If the quote has no finite last price (context:
             symbol, last_price).
     """
-    last_price = _page_fetch.object_or_empty(quote.get("QUOTE_DATA")).get("LAST_PRICE")
-    no_price = TradingError(
+    last_price = quote_data.get("LAST_PRICE")
+    if isinstance(last_price, str):
+        try:
+            price = _parse_price(last_price)
+        except InvalidOperation:
+            pass
+        else:
+            if price.is_finite():
+                return price
+    raise TradingError(
         f"Fidelity's quote has no last price: {last_price!r}",
-        operation="get_current_price",
+        operation=_GET_CURRENT_PRICE,
         context={"symbol": symbol, "last_price": last_price},
     )
-    if not isinstance(last_price, str):
-        raise no_price
-    try:
-        price = _parse_price(last_price)
-    except InvalidOperation:
-        raise no_price from None
-    if not price.is_finite():
-        raise no_price
-    return price
 
 
 class AsyncTradingModule:
@@ -673,17 +678,17 @@ class AsyncTradingModule:
         response = await _page_fetch.fetch(
             self.browser, config.TRADE_CONTAINER_URL, headers={"accept": "*/*"}
         )
-        _page_fetch.check_ok(response, error_class=TradingError, operation="get_current_price")
+        _page_fetch.check_ok(response, error_class=TradingError, operation=_GET_CURRENT_PRICE)
         match = _CSURF_TOKEN.search(response.text)
         if not match:
             raise TradingError(
                 "The trade ticket's container has no CSURF_TOKEN",
-                operation="get_current_price",
+                operation=_GET_CURRENT_PRICE,
                 context={"symbol": symbol, "url": response.url, "csurf_token_missing": True},
             )
         return match.group(1)
 
-    @trading_operation("get_current_price")
+    @trading_operation(_GET_CURRENT_PRICE)
     async def get_current_price(self, symbol: str) -> Decimal:
         """Get current stock price for given symbol.
 
@@ -708,8 +713,7 @@ class AsyncTradingModule:
         """
         symbol = validate_symbol(symbol)
 
-        # fetch() calls Fidelity only from a page on Fidelity's origin.
-        if not self.browser.url.startswith(f"{config.BASE_URL}/"):
+        if not _page_fetch.same_origin(self.browser.url, config.TRADE_QUOTE_URL):
             await self.browser.goto(config.SUMMARY_URL)
 
         token = await self._quote_token(symbol)
@@ -724,7 +728,6 @@ class AsyncTradingModule:
             body=json.dumps({"symbols": symbol}),
         )
         quote = _page_fetch.object_or_empty(
-            _page_fetch.read_json(response, error_class=TradingError, operation="get_current_price")
+            _page_fetch.read_json(response, error_class=TradingError, operation=_GET_CURRENT_PRICE)
         )
-        _check_quote(quote, symbol)
-        return _last_price(quote, symbol)
+        return _last_price(_check_quote(quote, symbol), symbol)

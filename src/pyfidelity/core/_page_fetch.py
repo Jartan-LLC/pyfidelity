@@ -5,6 +5,11 @@ Fidelity's scripts keep running in the page, as the web app's own calls do. It n
 page on the origin it calls, and fails with BrowserError otherwise or if the page
 navigates away while the call runs.
 
+Beside fetch(), the module holds what its callers share: reading a <meta> tag's content
+from the page or from fetched HTML, telling whether a page is on the origin a call needs
+and whether a URL is Fidelity's login page, and checking a response's status and reading
+its JSON body.
+
 Response bodies hold every account number and balance, and the linked bank accounts'
 account and routing numbers: no body goes into a log record or an exception.
 """
