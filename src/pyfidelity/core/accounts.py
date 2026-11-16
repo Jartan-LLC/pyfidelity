@@ -35,8 +35,9 @@ BALANCE_READ_INTERVAL = 0.2
 # comparing.
 CASH_SYMBOLS = ("FCASH", "SPAXX", "FDRXX", "FDVXX")
 
-# Nickname keywords and the account type each names. The first match wins, so
-# "Roth IRA" and "Rollover IRA" must come before the bare "ira".
+# Nickname keywords and the account type each names. The first match wins, so the
+# order decides between keywords in one nickname: each specific IRA type must come
+# before "ira", which its own nicknames ("Roth IRA", "SEP IRA") contain too.
 ACCOUNT_TYPE_KEYWORDS: tuple[tuple[tuple[str, ...], AccountType], ...] = (
     (("roth",), AccountType.ROTH_IRA),
     (("rollover",), AccountType.ROLLOVER_IRA),
