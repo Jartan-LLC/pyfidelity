@@ -14,7 +14,7 @@ from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 from types import CodeType, FunctionType, UnionType
-from typing import Any, Union, get_args, get_origin
+from typing import Any, Union, cast, get_args, get_origin
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -288,6 +288,8 @@ def _code_of(func: Callable[..., object]) -> CodeType:
 
 
 # Every function one of these decorators wraps runs that decorator's single wrapper code.
+# context_building_functions finds decorated methods by that code, so a decorator that
+# returned a second, conditional wrapper would drop its methods without failing anything.
 CONTEXT_BUILDING_WRAPPERS = {
     *(
         _code_of(make("probe")(_probe))
@@ -298,6 +300,7 @@ CONTEXT_BUILDING_WRAPPERS = {
 
 # Each name was checked to hold no credential. A new parameter of a decorated method fails
 # the test below until its name is added here or to _build_safe_context's sensitive names.
+# A name here is trusted on every decorated method, not only the one it was reviewed on.
 CONTEXT_SAFE_PARAMETERS = {"save_device", "symbol", "account_number", "allow_unreadable_balances"}
 
 
@@ -307,11 +310,16 @@ def context_building_functions() -> dict[str, FunctionType]:
     for info in pkgutil.walk_packages(pyfidelity.__path__, "pyfidelity."):
         for owner in vars(importlib.import_module(info.name)).values():
             for member in vars(owner).values() if inspect.isclass(owner) else [owner]:
+                function: object = member
+                if isinstance(member, (classmethod, staticmethod)):
+                    function = cast(
+                        "classmethod[Any, ..., Any] | staticmethod[..., Any]", member
+                    ).__func__
                 if (
-                    isinstance(member, FunctionType)
-                    and member.__code__ in CONTEXT_BUILDING_WRAPPERS
+                    isinstance(function, FunctionType)
+                    and function.__code__ in CONTEXT_BUILDING_WRAPPERS
                 ):
-                    found[f"{member.__module__}.{member.__qualname__}"] = member
+                    found[f"{function.__module__}.{function.__qualname__}"] = function
     return found
 
 
@@ -356,7 +364,7 @@ def test_decorated_methods_put_only_reviewed_parameters_in_error_context():
 
     unreviewed = {name: keys - CONTEXT_SAFE_PARAMETERS for name, keys in in_context.items()}
     assert {name: keys for name, keys in unreviewed.items() if keys} == {}
-    # A name no decorated method has any more is a stale entry, and an empty run proves nothing.
+    # An entry no decorated method uses is stale, and an empty run proves nothing.
     assert set[str]().union(*in_context.values()) == CONTEXT_SAFE_PARAMETERS
 
 

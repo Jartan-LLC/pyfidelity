@@ -178,11 +178,13 @@ class Order:
 context from the method's arguments. It stores `to_safe_dict()` for an argument that has one,
 stores a str, int, float or bool argument unless its parameter name is in that function's list of
 sensitive names, and leaves out every other argument. A new parameter that holds a secret needs its
-name added to that list. On a method decorated with `@auth_operation`, `@trading_operation`,
-`@account_operation` or `@wrap_exceptions`, a new parameter whose annotation allows such a value fails
+name added to that list.
+
 `test_decorated_methods_put_only_reviewed_parameters_in_error_context` in `tests/test_redaction.py`
-until its name is on that list or, if it holds no credential, on the test's
-`CONTEXT_SAFE_PARAMETERS`.
+covers the methods decorated with `@auth_operation`, `@trading_operation`, `@account_operation` or
+`@wrap_exceptions`, and fails when one gains a parameter whose annotation allows a str, int, float
+or bool. To make it pass, add the name to the sensitive names, or, if the parameter holds no
+credential, to the test's `CONTEXT_SAFE_PARAMETERS`.
 
 ### 4. Module Boundary Example
 
