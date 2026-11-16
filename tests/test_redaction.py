@@ -88,6 +88,33 @@ async def test_preview_error_text_masks_the_account():
     assert excinfo.value.context["account_number"] == ACCOUNT
 
 
+@pytest.mark.trading
+@pytest.mark.asyncio
+async def test_failed_account_option_click_leaves_the_account_out(
+    caplog: pytest.LogCaptureFixture,
+):
+    browser = AsyncBrowserManager()
+    dropdown = config.SELECTORS["account_dropdown"]
+
+    async def click(selector: str, **_: object) -> None:
+        if selector != dropdown:
+            raise PlaywrightTimeoutError("Timeout")
+
+    with patch.object(browser, "page") as page:
+        page.click = AsyncMock(side_effect=click)
+        page.locator.return_value.all_text_contents = AsyncMock(
+            return_value=[f"Individual {ACCOUNT}"]
+        )
+        page.url = URL
+        with caplog.at_level(logging.ERROR), pytest.raises(BrowserError) as excinfo:
+            await AsyncTradingModule(browser)._select_account(ACCOUNT)
+
+    assert ACCOUNT not in str(excinfo.value)
+    (record,) = pyfidelity_records(caplog)
+    assert ACCOUNT not in str(record.__dict__)
+    assert ACCOUNT not in caplog.text
+
+
 @pytest.mark.auth
 @pytest.mark.asyncio
 async def test_unknown_2fa_screen_text_shows_the_url_without_its_query():

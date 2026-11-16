@@ -198,25 +198,52 @@ class AsyncTradingModule:
             order.limit_price = validate_price(order.limit_price)
 
     async def _select_account(self, account_number: str) -> None:
-        """Select the trading account from dropdown.
+        """Select the trading account from the trade ticket's account dropdown.
 
-        Clicks account dropdown and selects the specified account.
-        Includes retry logic if account option is not immediately visible.
+        Opens the dropdown and clicks the first visible option whose text contains
+        the account number. If none does, reloads the page and reopens the dropdown
+        once. The option is clicked by its position, never by a selector naming the
+        account: a failed click's BrowserError and log record show the selector.
 
         Args:
             account_number: Account number to select for trading.
-        """
-        # Click account dropdown
-        await self.browser.click(config.SELECTORS["account_dropdown"])
 
-        # Check account option appears
-        account_option = config.get_account_option_selector(account_number)
-        if not await self.browser.is_visible(account_option):
+        Raises:
+            TradingError: If no option names the account after the reload.
+            BrowserError: If browser operations fail.
+        """
+        options = config.SELECTORS["account_options"]
+
+        await self.browser.click(config.SELECTORS["account_dropdown"])
+        index = await self._find_account_option(account_number)
+        if index is None:
             await self.browser.reload_page()
             await self.browser.click(config.SELECTORS["account_dropdown"])
+            await self.browser.wait_for_selector(options)
+            index = await self._find_account_option(account_number)
+        if index is None:
+            raise TradingError(
+                f"Account {mask_account(account_number)} is not in the trade ticket's account list",
+                operation="select_account",
+                context={"account_number": account_number, "account_not_found": True},
+            )
 
-        # Select the account
-        await self.browser.click(account_option)
+        await self.browser.click(f"{options} >> nth={index}")
+
+    async def _find_account_option(self, account_number: str) -> int | None:
+        """Return the position of the first visible account option naming the account.
+
+        Args:
+            account_number: Account number to look for in the option texts.
+
+        Returns:
+            The option's position among the visible options, or None if none
+            names the account.
+        """
+        options = await self.browser.locator(config.SELECTORS["account_options"])
+        wanted = account_number.upper()
+        texts = await options.all_text_contents()
+        return next((i for i, text in enumerate(texts) if wanted in text.upper()), None)
 
     async def _enter_symbol_and_get_quote(self, symbol: str) -> Decimal:
         """Enter stock symbol and retrieve current market quote.
