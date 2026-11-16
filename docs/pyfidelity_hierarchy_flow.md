@@ -412,14 +412,14 @@ Nothing retries an operation: applications choose their own retry strategy, and 
 ### 4. Error Handling Hierarchy
 
 - Specific exception types for different error categories
-- Each core module raises its own error type from errors outside pyfidelity; nothing retries automatically
+- Each core module raises its own error type from errors outside pyfidelity
 
 ### 5. Configuration Management
 
 - Centralized configuration with environment variable support
 - Separate concerns for browser and timeout settings
 
-### 6. Data Model Validation
+### 6. Input Validation and Typed Models
 
 - Input validation in `utils/validators.py`, called where input enters the core modules; the models themselves validate nothing
 - Type safety through dataclasses and enums
