@@ -44,12 +44,14 @@ async def test_reloads_once_when_no_option_names_the_account():
 
     await AsyncTradingModule(browser)._select_account(ACCOUNT)
 
-    browser.reload_page.assert_awaited_once()
-    browser.wait_for_selector.assert_awaited_once_with(OPTIONS)
-    assert browser.click.await_args_list == [
-        call(DROPDOWN),
-        call(DROPDOWN),
-        call(f"{OPTIONS} >> nth=0"),
+    assert browser.mock_calls == [
+        call.click(DROPDOWN),
+        call.get_texts(OPTIONS),
+        call.reload_page(),
+        call.click(DROPDOWN),
+        call.wait_for_selector(OPTIONS),
+        call.get_texts(OPTIONS),
+        call.click(f"{OPTIONS} >> nth=0"),
     ]
 
 

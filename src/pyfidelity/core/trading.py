@@ -70,7 +70,9 @@ class AsyncTradingModule:
             Order object updated with execution details and timestamps.
 
         Raises:
-            TradingError: If trading operation fails (invalid order, insufficient funds, restricted account, execution failure, etc).
+            TradingError: If trading operation fails (invalid order, insufficient funds,
+                restricted account, execution failure, etc), or the trade ticket doesn't
+                list the account (`context["account_not_found"]`).
             ValidationError: If order parameters are invalid.
             BrowserError: If browser operations fail.
         """
@@ -217,31 +219,30 @@ class AsyncTradingModule:
         options = config.SELECTORS["account_options"]
 
         await self.browser.click(config.SELECTORS["account_dropdown"])
-        index = await self._find_account_option(options, account_number)
-        if index is None:
+        option = await self._account_option_selector(options, account_number)
+        if option is None:
             await self.browser.reload_page()
             await self.browser.click(config.SELECTORS["account_dropdown"])
             await self.browser.wait_for_selector(options)
-            index = await self._find_account_option(options, account_number)
-        if index is None:
+            option = await self._account_option_selector(options, account_number)
+        if option is None:
             raise TradingError(
                 f"Account {mask_account(account_number)} is not in the trade ticket's account list",
                 operation="select_account",
                 context={"account_number": account_number, "account_not_found": True},
             )
 
-        await self.browser.click(f"{options} >> nth={index}")
+        await self.browser.click(option)
 
-    async def _find_account_option(self, options: str, account_number: str) -> int | None:
-        """Return the position of the first option naming the account.
+    async def _account_option_selector(self, options: str, account_number: str) -> str | None:
+        """Return a selector for the first option naming the account, by its position.
 
         Args:
-            options: Selector for the account options; the position is valid
-                only for a ``>> nth=`` on this same selector.
+            options: Selector for the account options.
             account_number: Account number to look for in the option texts.
 
         Returns:
-            The option's position among those the selector matches, or None if
+            `options` narrowed to that option with `>> nth=`, or None if
             none names the account.
 
         Raises:
@@ -249,7 +250,8 @@ class AsyncTradingModule:
         """
         wanted = account_number.upper()
         texts = await self.browser.get_texts(options)
-        return next((i for i, text in enumerate(texts) if wanted in text.upper()), None)
+        index = next((i for i, text in enumerate(texts) if wanted in text.upper()), None)
+        return None if index is None else f"{options} >> nth={index}"
 
     async def _enter_symbol_and_get_quote(self, symbol: str) -> Decimal:
         """Enter stock symbol and retrieve current market quote.
@@ -617,7 +619,8 @@ class AsyncTradingModule:
 
         Raises:
             ValidationError: If symbol or account number is invalid.
-            TradingError: If unable to get quote for symbol.
+            TradingError: If unable to get quote for symbol, or the trade ticket
+                doesn't list the account (`context["account_not_found"]`).
             BrowserError: If browser operations fail.
         """
         # Validate account and symbol
