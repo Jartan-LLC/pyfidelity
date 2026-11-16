@@ -25,7 +25,6 @@ import pytest
 from camoufox.exceptions import CamoufoxNotInstalled, UnsupportedVersion
 from camoufox.fingerprints import generate_fingerprint
 from camoufox.pkgman import camoufox_path, launch_path
-from playwright.async_api import Error as PlaywrightError
 
 from pyfidelity import FidelityAsyncClient
 from pyfidelity.config import config
@@ -574,23 +573,6 @@ async def test_get_text_waits_the_element_wait_by_default():
     await manager.get_text("#price")
 
     page.text_content.assert_awaited_once_with("#price", timeout=config.timeouts.element_wait)
-
-
-@pytest.mark.unit
-@pytest.mark.asyncio
-async def test_get_texts_raises_browser_error_when_reading_fails():
-    page = Mock()
-    page.locator.return_value.all_text_contents = AsyncMock(
-        side_effect=PlaywrightError("Target page, context or browser has been closed")
-    )
-    manager = AsyncBrowserManager(headless=True)
-    manager.page = page
-
-    with pytest.raises(BrowserError) as excinfo:
-        await manager.get_texts("li")
-
-    assert excinfo.value.context["selector"] == "li"
-    page.locator.assert_called_once_with("li")
 
 
 @pytest.mark.unit

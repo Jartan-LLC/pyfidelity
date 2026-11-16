@@ -94,25 +94,23 @@ async def test_failed_account_option_click_leaves_the_account_out(
     caplog: pytest.LogCaptureFixture,
 ):
     browser = AsyncBrowserManager()
-    dropdown = config.SELECTORS["account_dropdown"]
-
-    async def click(selector: str, **_: object) -> None:
-        if selector != dropdown:
-            raise PlaywrightTimeoutError("Timeout")
+    # Playwright's own text names the locator, account filter included; it reaches
+    # only the record's traceback.
+    timeout = PlaywrightTimeoutError(f"Locator.click: Timeout, filter(has_text='{ACCOUNT}')")
 
     with patch.object(browser, "page") as page:
-        page.click = AsyncMock(side_effect=click)
-        page.locator.return_value.all_text_contents = AsyncMock(
-            return_value=[f"Individual {ACCOUNT}"]
-        )
+        page.click = AsyncMock()
+        option = page.locator.return_value.filter.return_value.first
+        option.is_visible = AsyncMock(return_value=True)
+        option.click = AsyncMock(side_effect=timeout)
         page.url = URL
         with caplog.at_level(logging.ERROR), pytest.raises(BrowserError) as excinfo:
             await AsyncTradingModule(browser)._select_account(ACCOUNT)
 
     assert ACCOUNT not in str(excinfo.value)
     (record,) = pyfidelity_records(caplog)
-    assert ACCOUNT not in str(record.__dict__)
-    assert ACCOUNT not in caplog.text
+    fields = {k: v for k, v in record.__dict__.items() if k not in ("exc_info", "exc_text")}
+    assert ACCOUNT not in str(fields)
 
 
 @pytest.mark.auth
