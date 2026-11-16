@@ -703,11 +703,17 @@ class AsyncTradingModule:
 
         Raises:
             ValidationError: If the symbol is invalid.
-            AuthenticationError: If Fidelity sends the opened summary page or a
-                request to its login page (context: session_validation_error).
+            AuthenticationError: If Fidelity sends the summary page it opens,
+                or a request for the quote, to its login page (context:
+                session_validation_error).
             TradingError: If unable to get a quote for the symbol (context:
-                symbol, and error_code and error_text when Fidelity returns an
-                error, or status_code and url for an HTTP error).
+                symbol, with error_code and error_text when Fidelity returns
+                an error, quoted_symbol when the quote is for another symbol,
+                last_price when it has no last price, or csurf_token_missing
+                when the trade ticket holds no token), or if Fidelity answers
+                with an HTTP error or a body that is not JSON (context:
+                status_code, url, and content_type for a body that is not
+                JSON).
             BrowserError: If browser operations fail, including when a request
                 times out.
         """

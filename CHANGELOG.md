@@ -26,9 +26,8 @@ Put a breaking change first under its heading, starting with "Breaking:".
   accounts in the transfer page dropdown's order, and pyfidelity guarantees no order. Find an
   account by its `account_number`, not by its position in the list.
 - Breaking: `get_current_price()`, on `FidelityAsyncClient` and `AsyncTradingModule`, takes only
-  the symbol; remove `account_number` from calls. It reads the price from Fidelity's quote service
-  instead of opening the trade ticket and selecting an account, so it no longer lists your accounts
-  first or raises `AccountError`.
+  the symbol; remove `account_number` from calls. It no longer lists your accounts first or raises
+  `AccountError`.
 - Breaking: `get_current_price()` raises `TradingError` for an unknown symbol, with Fidelity's
   `error_code` and `error_text` when it sends them, instead of `BrowserError` after the element
   wait.
@@ -38,9 +37,9 @@ Put a breaking change first under its heading, starting with "Breaking:".
   `AccountError` or `BrowserError`. Catch `AuthenticationError` around these calls to log in again
   in that case. An HTTP error, 401 and 403 included, raises `AccountError` or `TradingError` with
   `status_code`, not `AuthenticationError`.
-- `get_accounts()`, `get_simple_accounts()` and `get_account_numbers()` read every account and its
-  balances from the request Fidelity's transfer page makes for them, instead of selecting each
-  account in the transfer page's dropdown.
+- `get_accounts()`, `get_simple_accounts()` and `get_account_numbers()` no longer take longer for
+  each account you hold, and a change to the transfer page's account dropdown or balance cells no
+  longer breaks them.
   - A balance Fidelity reports without an amount (`null`, or no balance field for that account)
     is `None`, as one the page showed as "--" was.
   - `allow_unreadable_balances=True` covers a balance Fidelity reports as something other than an

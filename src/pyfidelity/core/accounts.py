@@ -29,7 +29,7 @@ logger = get_logger(__name__)
 CASH_SYMBOLS = ("FCASH", "SPAXX", "FDRXX", "FDVXX")
 
 # The feature flags the transfer page sends with its own request for the accounts
-# money can move from; they decide which accounts the response lists.
+# money can move from.
 _ELIGIBILITY_FROM_BODY = {
     "isAccountV2Enabled": True,
     "isSE401KEnabled": True,
