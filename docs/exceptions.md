@@ -81,6 +81,8 @@ except TradingError as e:
         print(f"Trading error: {e}")
 ```
 
+When the trade ticket's account list shows no account at all after a reload, `place_order()` and `get_current_price()` raise `BrowserError` instead of a `TradingError` with `account_not_found`.
+
 ### Account Exceptions
 
 ```python
