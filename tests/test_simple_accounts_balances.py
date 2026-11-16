@@ -216,11 +216,11 @@ async def test_an_account_without_balance_detail_has_none_balances(detail: str):
 )
 async def test_a_balance_detail_that_is_not_an_object_is_unreadable(detail: str, text: str):
     """A balanceDetail that is there but not an object raises; with
-    allow_unreadable_balances both balances are None with an error each."""
-    response = body(
-        entry("Z11111111"),
-        f'{{"acctNum": "Z12345678", "acctName": "x", "balanceDetail": {detail}}}',
-    )
+    allow_unreadable_balances both balances are None with an error each. It has no
+    balance field, so as the only account it raises balance_fields_missing even with
+    allow_unreadable_balances."""
+    unreadable = f'{{"acctNum": "Z12345678", "acctName": "x", "balanceDetail": {detail}}}'
+    response = body(entry("Z11111111"), unreadable)
 
     module, _ = transfer_page(response)
     with pytest.raises(AccountError) as excinfo:
@@ -238,6 +238,11 @@ async def test_a_balance_detail_that_is_not_an_object_is_unreadable(detail: str,
         "total_value": text,
         "available_cash": text,
     }
+
+    module, _ = transfer_page(body(unreadable))
+    with pytest.raises(AccountError) as excinfo:
+        await module.get_simple_accounts(allow_unreadable_balances=True)
+    assert excinfo.value.context["balance_fields_missing"] is True
 
 
 @pytest.mark.unit

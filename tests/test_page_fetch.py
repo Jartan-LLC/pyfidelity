@@ -153,7 +153,7 @@ def test_read_json_keeps_exact_numbers():
         operation="op",
     )
 
-    fields = _page_fetch.json_object(data)
+    fields = _page_fetch.object_or_empty(data)
     nan = fields.pop("d")
     assert fields == {"a": Decimal("0.1"), "b": Decimal("1234567.89"), "c": 7}
     assert isinstance(fields["c"], int)

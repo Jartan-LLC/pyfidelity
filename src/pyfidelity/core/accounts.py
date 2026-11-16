@@ -73,9 +73,9 @@ def _parse_transfer_accounts(
         AccountError: If no entry has an account number (context: url,
             status_code, entry_count).
     """
-    details = _page_fetch.json_object(data).get("brokerageAcctDetails")
+    details = _page_fetch.object_or_empty(data).get("brokerageAcctDetails")
     entries = (
-        [_page_fetch.json_object(entry) for entry in cast("list[object]", details)]
+        [_page_fetch.object_or_empty(entry) for entry in cast("list[object]", details)]
         if isinstance(details, list)
         else []
     )
@@ -116,8 +116,12 @@ def _parse_transfer_accounts(
 
 
 def _has_balance_field(account: _TransferAccount) -> bool:
-    """Whether the account's balanceDetail holds either balance key, even with a null value."""
-    fields = _page_fetch.json_object(account.balance_detail)
+    """Whether the account's balanceDetail holds either balance key, even with a null value.
+
+    A balanceDetail that is not an object holds no key, so a response in which every
+    account has one raises balance_fields_missing rather than reading as unreadable.
+    """
+    fields = _page_fetch.object_or_empty(account.balance_detail)
     return any(key in fields for _, key in _BALANCE_KEYS)
 
 
@@ -132,6 +136,86 @@ def _unreadable_balance(
         operation=operation,
         context={"account_number": account.number, "field": field, "text": text},
     )
+
+
+def _read_balance_field(
+    account: _TransferAccount, field: str, key: str, *, operation: str
+) -> Decimal | None:
+    """Read one balance of an account from Fidelity's response.
+
+    Args:
+        account: The account, as the response lists it.
+        field: Name of the balance, for the error ("total_value" or
+            "available_cash").
+        key: The balance's key in the account's balanceDetail.
+        operation: Name of the calling operation, for logs and errors.
+
+    Returns:
+        The balance as a finite Decimal, or None if Fidelity reports no
+        amount for it (null, no such key, or no balanceDetail). Reporting 0
+        instead would be indistinguishable from an empty account.
+
+    Raises:
+        AccountError: If Fidelity reports something that is not a finite
+            amount: a string, a boolean, an object or list, NaN or
+            Infinity, or a balanceDetail that is not an object (context:
+            account_number, field, text).
+    """
+    detail = account.balance_detail
+    if detail is not None and not isinstance(detail, dict):
+        raise _unreadable_balance(account, field, detail, operation=operation)
+    value = _page_fetch.object_or_empty(account.balance_detail).get(key)
+    if value is None:
+        logger.warning(
+            "%s: Fidelity reports no %s for an account; reporting it as None",
+            operation,
+            field,
+        )
+        return None
+    # bool is an int: True must not read as $1.
+    if isinstance(value, int) and not isinstance(value, bool):
+        return Decimal(value)
+    if isinstance(value, Decimal) and value.is_finite():
+        return value
+    raise _unreadable_balance(account, field, value, operation=operation)
+
+
+def _read_balances(
+    account: _TransferAccount, *, allow_unreadable: bool, operation: str
+) -> tuple[dict[str, Decimal | None], dict[str, AccountError]]:
+    """Read every balance of an account from Fidelity's response.
+
+    Args:
+        account: The account, as the response lists it.
+        allow_unreadable: If True, an unreadable balance is None and its error
+            is returned instead of raised.
+        operation: Name of the calling operation, for logs and errors.
+
+    Returns:
+        Each balance by field name, and the error for each balance that could
+        not be read.
+
+    Raises:
+        AccountError: If a balance is unreadable and allow_unreadable is False,
+            as _read_balance_field() raises it.
+    """
+    balances: dict[str, Decimal | None] = {}
+    errors: dict[str, AccountError] = {}
+    for field, key in _BALANCE_KEYS:
+        try:
+            balances[field] = _read_balance_field(account, field, key, operation=operation)
+        except AccountError as e:
+            if not allow_unreadable:
+                raise
+            logger.warning(
+                "%s: could not read %s for an account (%s); reporting it as None",
+                operation,
+                field,
+                e.context["text"],
+            )
+            balances[field] = None
+            errors[field] = e
+    return balances, errors
 
 
 class AsyncAccountModule:
@@ -626,47 +710,6 @@ class AsyncAccountModule:
             data, url=response.url, status=response.status, operation=operation
         )
 
-    def _read_balance_field(
-        self, account: _TransferAccount, field: str, key: str, *, operation: str
-    ) -> Decimal | None:
-        """Read one balance of an account from Fidelity's response.
-
-        Args:
-            account: The account, as the response lists it.
-            field: Name of the balance, for the error ("total_value" or
-                "available_cash").
-            key: The balance's key in the account's balanceDetail.
-            operation: Name of the calling operation, for logs and errors.
-
-        Returns:
-            The balance as a finite Decimal, or None if Fidelity reports no
-            amount for it (null, no such key, or no balanceDetail). Reporting 0
-            instead would be indistinguishable from an empty account.
-
-        Raises:
-            AccountError: If Fidelity reports something that is not a finite
-                amount: a string, a boolean, an object or list, NaN or
-                Infinity, or a balanceDetail that is not an object (context:
-                account_number, field, text).
-        """
-        detail = account.balance_detail
-        if detail is not None and not isinstance(detail, dict):
-            raise _unreadable_balance(account, field, detail, operation=operation)
-        value = _page_fetch.json_object(account.balance_detail).get(key)
-        if value is None:
-            logger.warning(
-                "%s: Fidelity reports no %s for an account; reporting it as None",
-                operation,
-                field,
-            )
-            return None
-        # bool is an int: True must not read as $1.
-        if isinstance(value, int) and not isinstance(value, bool):
-            return Decimal(value)
-        if isinstance(value, Decimal) and value.is_finite():
-            return value
-        raise _unreadable_balance(account, field, value, operation=operation)
-
     @account_operation("get_account_numbers")
     async def get_account_numbers(self) -> list[str]:
         """Get the number of every account, without reading any balance.
@@ -701,7 +744,9 @@ class AsyncAccountModule:
                 the account's balance_errors maps its field name to the
                 AccountError that would have been raised. It does not cover a
                 failed request, or a response in which no account has a
-                balance field, which raise either way.
+                balance field, which raise either way. A balanceDetail that is
+                not an object has no balance field, so the option covers it
+                only when another account in the response has one.
 
         Returns:
             List of Account objects with basic account information and balances.
@@ -731,33 +776,16 @@ class AsyncAccountModule:
             raise AccountError(
                 f"None of the {len(listed)} accounts in Fidelity's response has a balance field",
                 operation="get_simple_accounts",
-                context={
-                    "url": config.TRANSFER_ELIGIBILITY_FROM_URL,
-                    "account_count": len(listed),
-                    "balance_fields_missing": True,
-                },
+                context={"account_count": len(listed), "balance_fields_missing": True},
             )
 
         accounts: list[Account] = []
         for listed_account in listed:
-            balances: dict[str, Decimal | None] = {}
-            balance_errors: dict[str, AccountError] = {}
-            for field, key in _BALANCE_KEYS:
-                try:
-                    balances[field] = self._read_balance_field(
-                        listed_account, field, key, operation="get_simple_accounts"
-                    )
-                except AccountError as e:
-                    if not allow_unreadable_balances:
-                        raise
-                    logger.warning(
-                        "get_simple_accounts: could not read %s for an account (%s); reporting it as None",
-                        field,
-                        e.context["text"],
-                    )
-                    balances[field] = None
-                    balance_errors[field] = e
-
+            balances, balance_errors = _read_balances(
+                listed_account,
+                allow_unreadable=allow_unreadable_balances,
+                operation="get_simple_accounts",
+            )
             accounts.append(
                 Account(
                     listed_account.number,

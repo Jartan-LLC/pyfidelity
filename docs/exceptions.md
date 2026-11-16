@@ -100,7 +100,7 @@ except AccountError as e:
         print(f"Fidelity answered with HTTP {e.context['status_code']}")
 ```
 
-To get every account instead, pass `allow_unreadable_balances=True` to `get_accounts()` or `get_simple_accounts()`. An unreadable balance is then `None`, and the account's `balance_errors` maps its field name to the `AccountError` that would have been raised. A failed request to Fidelity still raises, with or without the option: `AccountError` with `status_code` for an HTTP error, `BrowserError` with `timeout` when it times out, and `AuthenticationError` when Fidelity sends the request to its login page (see [Session Expiration](#session-expiration)). So does a response in which no account has a balance field: `AccountError` with `balance_fields_missing`. A balance Fidelity reports without an amount is also `None`, but has no entry in `balance_errors`:
+To get every account instead, pass `allow_unreadable_balances=True` to `get_accounts()` or `get_simple_accounts()`. An unreadable balance is then `None`, and the account's `balance_errors` maps its field name to the `AccountError` that would have been raised. A failed request to Fidelity still raises, with or without the option: `AccountError` with `status_code` for an HTTP error, `BrowserError` with `timeout` when it times out, and `AuthenticationError` when Fidelity sends the request to its login page (see [Session Expiration](#session-expiration)). So does a response in which no account has a balance field: `AccountError` with `balance_fields_missing`. An account whose balance details are not an object has no balance field, so the option covers it only when another account in the response has one. A balance Fidelity reports without an amount is also `None`, but has no entry in `balance_errors`:
 
 ```python
 accounts = await client.get_accounts(allow_unreadable_balances=True)
@@ -327,7 +327,7 @@ except AuthenticationError as e:
         accounts = await client.get_accounts()
 ```
 
-`get_accounts()`, `get_simple_accounts()`, `get_account_numbers()` and `get_current_price()` raise it when Fidelity sends their request to its login page. An HTTP error, 401 and 403 included, raises `AccountError` or `TradingError` with `status_code` instead.
+`get_accounts()`, `get_simple_accounts()`, `get_account_numbers()` and `get_current_price()` raise `AuthenticationError` when the request they make ends on Fidelity's login page. An HTTP error, 401 and 403 included, raises `AccountError` or `TradingError` with `status_code` instead.
 
 ### Order Validation
 

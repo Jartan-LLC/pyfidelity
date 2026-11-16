@@ -237,12 +237,12 @@ def read_json(
     )
 
 
-def json_object(value: object) -> dict[str, object]:
+def object_or_empty(value: object) -> dict[str, object]:
     """Return `value` as a JSON object, or an empty one if it is not an object.
 
-    >>> json_object({"a": 1})
+    >>> object_or_empty({"a": 1})
     {'a': 1}
-    >>> json_object(None)
+    >>> object_or_empty(None)
     {}
     """
     return cast("dict[str, object]", value) if isinstance(value, dict) else {}

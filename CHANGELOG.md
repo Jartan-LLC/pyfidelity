@@ -28,9 +28,9 @@ Put a breaking change first under its heading, starting with "Breaking:".
   first or raises `AccountError`. An unknown symbol raises `TradingError`, with Fidelity's
   `error_code` and `error_text` when it sends them, instead of `BrowserError` after the element
   wait.
-- Breaking: when Fidelity sends their request to its login page, `get_accounts()`,
-  `get_simple_accounts()`, `get_account_numbers()` and `get_current_price()` raise
-  `AuthenticationError` with `session_validation_error`, as `validate_session()` does, instead of
+- Breaking: `get_accounts()`, `get_simple_accounts()`, `get_account_numbers()` and
+  `get_current_price()` raise `AuthenticationError` with `session_validation_error`, as
+  `validate_session()` does, when the request they make ends on Fidelity's login page, instead of
   `AccountError` or `BrowserError`. Catch `AuthenticationError` around these calls to log in again
   in that case. An HTTP error, 401 and 403 included, raises `AccountError` or `TradingError` with
   `status_code`, not `AuthenticationError`.
@@ -40,14 +40,16 @@ Put a breaking change first under its heading, starting with "Breaking:".
   - A balance Fidelity reports without an amount (`null`, or no balance field for that account)
     is `None`, as one the page showed as "--" was.
   - `allow_unreadable_balances=True` covers a balance Fidelity reports as something other than an
-    amount, including an account whose balance details are not an object; the error's `text`
-    shows the value, or only its type for an object or list.
+    amount, including an account whose balance details are not an object when another account in
+    the response has a balance field; the error's `text` shows the value, or only its type for an
+    object or list.
   - A failed request raises with or without `allow_unreadable_balances`: `AccountError` with
     `status_code` for an HTTP error, and `BrowserError` with `timeout` when it times out, where a
     balance cell that never appeared raised `BrowserError`.
   - `get_accounts()` and `get_simple_accounts()` raise `AccountError` with
     `balance_fields_missing`, with or without `allow_unreadable_balances`, when no account in
-    Fidelity's response has a balance field, instead of reporting every balance as `None`.
+    Fidelity's response has a balance field, instead of reporting every balance as `None`. An
+    account whose balance details are not an object has no balance field.
 
 ### Removed
 

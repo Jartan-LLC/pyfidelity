@@ -46,6 +46,61 @@ def _parse_price(text: str) -> Decimal:
     return Decimal(text.replace("$", "").replace(",", "").strip())
 
 
+def _last_price(quote: dict[str, object], symbol: str) -> Decimal:
+    """Read the last price from Fidelity's quote response.
+
+    Args:
+        quote: The parsed response.
+        symbol: The symbol requested.
+
+    Returns:
+        The last price as a finite Decimal.
+
+    Raises:
+        TradingError: If the response has no STATUS.ERROR_CODE (context:
+            symbol); if Fidelity returned an error instead of a quote
+            (context: error_code, error_text); if the quote is for another
+            symbol (context: quoted_symbol); or if it has no finite last
+            price (context: last_price).
+    """
+    status = _page_fetch.object_or_empty(quote.get("STATUS"))
+    error_code = status.get("ERROR_CODE")
+    if error_code is None:
+        raise TradingError(
+            "Fidelity's quote response has no STATUS.ERROR_CODE",
+            operation="get_current_price",
+            context={"symbol": symbol},
+        )
+    if error_code != "0":
+        error_text = status.get("ERROR_TEXT")
+        raise TradingError(
+            f"Fidelity returned no quote: {error_text}",
+            operation="get_current_price",
+            context={"symbol": symbol, "error_code": error_code, "error_text": error_text},
+        )
+
+    quoted_symbol = quote.get("SYMBOL")
+    if quoted_symbol != symbol:
+        raise TradingError(
+            f"Fidelity returned a quote for {quoted_symbol!r}",
+            operation="get_current_price",
+            context={"symbol": symbol, "quoted_symbol": quoted_symbol},
+        )
+
+    last_price = _page_fetch.object_or_empty(quote.get("QUOTE_DATA")).get("LAST_PRICE")
+    price: Decimal | None = None
+    if isinstance(last_price, str):
+        with contextlib.suppress(InvalidOperation):
+            price = _parse_price(last_price)
+    if price is None or not price.is_finite():
+        raise TradingError(
+            f"Fidelity's quote has no last price: {last_price!r}",
+            operation="get_current_price",
+            context={"symbol": symbol, "last_price": last_price},
+        )
+    return price
+
+
 class AsyncTradingModule:
     """Async trading module for Fidelity trading operations.
 
@@ -615,61 +670,6 @@ class AsyncTradingModule:
             )
         return match.group(1)
 
-    @staticmethod
-    def _last_price(quote: dict[str, object], symbol: str) -> Decimal:
-        """Read the last price from Fidelity's quote response.
-
-        Args:
-            quote: The parsed response.
-            symbol: The symbol requested.
-
-        Returns:
-            The last price as a finite Decimal.
-
-        Raises:
-            TradingError: If the response has no STATUS.ERROR_CODE, Fidelity
-                returned an error instead of a quote (context: error_code,
-                error_text), a quote for another symbol
-                (context: quoted_symbol), or no finite last price (context:
-                last_price).
-        """
-        status = _page_fetch.json_object(quote.get("STATUS"))
-        error_code = status.get("ERROR_CODE")
-        if error_code is None:
-            raise TradingError(
-                "Fidelity's quote response has no STATUS.ERROR_CODE",
-                operation="get_current_price",
-                context={"symbol": symbol},
-            )
-        if error_code != "0":
-            error_text = status.get("ERROR_TEXT")
-            raise TradingError(
-                f"Fidelity returned no quote: {error_text}",
-                operation="get_current_price",
-                context={"symbol": symbol, "error_code": error_code, "error_text": error_text},
-            )
-
-        quoted_symbol = quote.get("SYMBOL")
-        if quoted_symbol != symbol:
-            raise TradingError(
-                f"Fidelity returned a quote for {quoted_symbol!r}",
-                operation="get_current_price",
-                context={"symbol": symbol, "quoted_symbol": quoted_symbol},
-            )
-
-        last_price = _page_fetch.json_object(quote.get("QUOTE_DATA")).get("LAST_PRICE")
-        price: Decimal | None = None
-        if isinstance(last_price, str):
-            with contextlib.suppress(InvalidOperation):
-                price = _parse_price(last_price)
-        if price is None or not price.is_finite():
-            raise TradingError(
-                f"Fidelity's quote has no last price: {last_price!r}",
-                operation="get_current_price",
-                context={"symbol": symbol, "last_price": last_price},
-            )
-        return price
-
     @trading_operation("get_current_price")
     async def get_current_price(self, symbol: str) -> Decimal:
         """Get current stock price for given symbol.
@@ -710,7 +710,7 @@ class AsyncTradingModule:
             },
             body=json.dumps({"symbols": symbol}),
         )
-        quote = _page_fetch.json_object(
+        quote = _page_fetch.object_or_empty(
             _page_fetch.read_json(response, error_class=TradingError, operation="get_current_price")
         )
-        return self._last_price(quote, symbol)
+        return _last_price(quote, symbol)

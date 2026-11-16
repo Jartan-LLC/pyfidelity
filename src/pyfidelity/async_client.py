@@ -526,7 +526,9 @@ class FidelityAsyncClient:
                 the account's balance_errors maps its field name to the
                 AccountError that would have been raised. It does not cover a
                 failed request, or a response in which no account has a
-                balance field, which raise either way.
+                balance field, which raise either way. A balanceDetail that is
+                not an object has no balance field, so the option covers it
+                only when another account in the response has one.
 
         Returns:
             List of Account objects with complete account and position information.
@@ -541,9 +543,9 @@ class FidelityAsyncClient:
                 (context: status_code, url for an HTTP error), if no account in
                 the response has a balance field (context:
                 balance_fields_missing), or, unless allow_unreadable_balances is
-                True, when Fidelity reports an
-                account's total value or available cash as something other than
-                a finite amount (context: account_number, field, text).
+                True, when Fidelity reports an account's total value or
+                available cash as something other than a finite amount
+                (context: account_number, field, text).
             BrowserError: If browser operations fail, including when the account
                 request times out.
         """
@@ -575,9 +577,9 @@ class FidelityAsyncClient:
                 (context: status_code, url for an HTTP error), if no account in
                 the response has a balance field (context:
                 balance_fields_missing), or, unless allow_unreadable_balances is
-                True, when Fidelity reports an
-                account's total value or available cash as something other than
-                a finite amount (context: account_number, field, text).
+                True, when Fidelity reports an account's total value or
+                available cash as something other than a finite amount
+                (context: account_number, field, text).
             BrowserError: If browser operations fail, including when the account
                 request times out.
         """
