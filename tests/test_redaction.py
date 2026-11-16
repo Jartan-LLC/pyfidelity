@@ -289,8 +289,8 @@ def code_of(func: Callable[..., object]) -> CodeType:
 
 
 # Every function one of these decorators wraps runs that decorator's single wrapper code.
-# context_building_functions finds decorated methods by that code, so a decorator that
-# returned a second, conditional wrapper would drop its methods without failing anything.
+# context_building_functions finds decorated methods by that code, so each decorator must keep
+# returning one wrapper code object: a method given a second wrapper would go unchecked.
 CONTEXT_BUILDING_WRAPPERS = {
     *(
         code_of(make("probe")(probe))
@@ -299,9 +299,10 @@ CONTEXT_BUILDING_WRAPPERS = {
     code_of(wrap_exceptions(TradingError, "probe")(probe)),
 }
 
-# Each name was checked to hold no credential. A new parameter of a decorated method fails
-# the test below until its name is added here or to _build_safe_context's sensitive names.
-# A name here is trusted on every decorated method, not only the one it was reviewed on.
+# Each name was checked to hold no credential. A new plain-valued parameter of a decorated
+# method fails the test below until its name is added here or to _build_safe_context's
+# sensitive names. A name here is trusted on every decorated method, not only the one it was
+# reviewed on.
 CONTEXT_SAFE_PARAMETERS = {"save_device", "symbol", "account_number", "allow_unreadable_balances"}
 
 
@@ -368,8 +369,9 @@ def may_hold_a_plain_value(annotation: object) -> bool:
 def plain_parameters_in_context(member: MemberFunction) -> set[str]:
     """Return the parameters that may hold a plain value and that _build_safe_context keeps.
 
-    The probe call passes each parameter a string naming it. A classmethod's first parameter
-    gets a class instead, as in a real call: a string there would put `cls` into context.
+    The probe call passes each parameter but `*args` and `**kwargs` a string naming it. A
+    classmethod's first parameter gets a class instead, as in a real call: a string there
+    would put `cls` into context.
     """
     original = inspect.unwrap(member.function)
     parameters = inspect.signature(original, eval_str=True).parameters.values()

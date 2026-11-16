@@ -185,8 +185,9 @@ covers the methods decorated with `@auth_operation`, `@trading_operation`, `@acc
 `@wrap_exceptions`, and fails when one gains a parameter whose annotation allows a str, int, float
 or bool and whose name is neither a sensitive name nor on the test's `CONTEXT_SAFE_PARAMETERS`. To
 make it pass, add the name to the sensitive names, or, if the parameter holds no credential, to
-`CONTEXT_SAFE_PARAMETERS`. The test also fails when a name on `CONTEXT_SAFE_PARAMETERS` is no longer
-the name of such a parameter on any decorated method, or is also a sensitive name; remove that entry.
+`CONTEXT_SAFE_PARAMETERS`. The test also fails on a `CONTEXT_SAFE_PARAMETERS` entry that is also a
+sensitive name, or that is not the name of a parameter allowing a str, int, float or bool on any
+decorated method; remove that entry.
 
 ### 4. Module Boundary Example
 
