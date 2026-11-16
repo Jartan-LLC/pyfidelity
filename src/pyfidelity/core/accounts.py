@@ -131,8 +131,7 @@ class AsyncAccountModule:
         Returns:
             Decimal representation of the currency value, or None if the text
             is empty or does not parse (e.g. "--", "n/a"). Text such as "NaN"
-            parses to a non-finite Decimal; callers that need a finite amount
-            check for it.
+            parses to a non-finite Decimal.
         """
         if not value:
             return None
@@ -580,6 +579,14 @@ class AsyncAccountModule:
                 },
             )
 
+        # A skipped entry shortens the list callers sum balances over; say so.
+        if len(listed) < len(entries):
+            logger.warning(
+                "%s: Skipped %s of %s account entries that have no account number",
+                operation,
+                len(entries) - len(listed),
+                len(entries),
+            )
         logger.debug("%s: Listed %s accounts from %s entries", operation, len(listed), len(entries))
         return listed
 

@@ -134,15 +134,26 @@ async def test_an_error_code_raises_trading_error():
     assert excinfo.value.context["error_text"] == "not found"
 
 
-@pytest.mark.parametrize("response", [{}, {"STATUS": None}, {"STATUS": {"ERROR_CODE": 0}}, []])
-async def test_a_response_without_a_success_status_raises(response: object):
-    """No ERROR_CODE "0" means no quote."""
+@pytest.mark.parametrize("response", [{}, {"STATUS": None}, {"STATUS": {}}, []])
+async def test_a_response_without_an_error_code_raises_as_a_shape_change(response: object):
+    """A response with no ERROR_CODE is not reported as Fidelity refusing the symbol."""
     module, _ = trading_page(json.dumps(response))
+
+    with pytest.raises(TradingError, match=r"no STATUS\.ERROR_CODE") as excinfo:
+        await module.get_current_price("NOK")
+
+    assert "no quote" not in str(excinfo.value)
+    assert excinfo.value.context == {"symbol": "NOK"}
+
+
+async def test_a_numeric_error_code_is_not_success():
+    """Only the string "0" means a quote."""
+    module, _ = trading_page(json.dumps({"STATUS": {"ERROR_CODE": 0}}))
 
     with pytest.raises(TradingError) as excinfo:
         await module.get_current_price("NOK")
 
-    assert "error_code" in excinfo.value.context
+    assert excinfo.value.context["error_code"] == 0
 
 
 async def test_a_quote_for_another_symbol_raises():
@@ -165,6 +176,15 @@ async def test_a_quote_without_a_finite_last_price_raises(last_price: object):
 
     assert excinfo.value.context["symbol"] == "NOK"
     assert "last_price" in excinfo.value.context
+
+
+async def test_a_double_quoted_container_token_is_read():
+    """The token is a JavaScript string literal, in either kind of quotes."""
+    module, browser = trading_page(json.dumps(quote()), container=f'{{CSURF_TOKEN: "{CSRF}"}}')
+
+    await module.get_current_price("NOK")
+
+    assert browser.requests[1]["headers"]["x-csrf-token"] == CSRF
 
 
 async def test_a_container_without_a_token_raises_before_quoting():

@@ -142,6 +142,28 @@ async def test_name_and_type_come_from_the_account_name():
 @pytest.mark.unit
 @pytest.mark.accounts
 @pytest.mark.asyncio
+async def test_an_entry_without_an_account_number_is_skipped_with_a_warning(
+    caplog: pytest.LogCaptureFixture,
+):
+    """The other accounts are returned, and a warning counts the skipped entry without
+    naming any account."""
+    module, _ = transfer_page(
+        body(entry("Z11111111"), '{"acctName": "Individual", "balanceDetail": {}}')
+    )
+
+    with caplog.at_level(logging.WARNING, logger=accounts_module.__name__):
+        accounts = await module.get_simple_accounts()
+
+    assert [a.account_number for a in accounts] == ["Z11111111"]
+    (record,) = [r for r in caplog.records if r.name == accounts_module.__name__]
+    assert record.levelno == logging.WARNING
+    assert "1 of 2" in record.getMessage()
+    assert "1111" not in record.getMessage()
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "account",
     [
@@ -457,6 +479,7 @@ async def test_a_body_that_is_not_json_raises_account_error(
 
     assert excinfo.value.context["status_code"] == 200
     assert excinfo.value.__cause__ is None
+    assert excinfo.value.__context__ is None
 
 
 @pytest.mark.unit
@@ -577,7 +600,7 @@ async def test_a_failed_response_body_is_never_logged_or_raised(
     text: str, status: int, caplog: pytest.LogCaptureFixture
 ):
     """The response body holds account and routing numbers: none of it reaches a log
-    record, the error's message or its context."""
+    record, the error's message or context, or an exception in its chain."""
     module, _ = transfer_page(text, status=status)
 
     with caplog.at_level(logging.DEBUG), pytest.raises(AccountError) as excinfo:
@@ -586,6 +609,7 @@ async def test_a_failed_response_body_is_never_logged_or_raised(
     exposed = " ".join(
         [str(excinfo.value), repr(excinfo.value.context), caplog.text]
         + [repr(vars(record)) for record in caplog.records]
+        + [repr(vars(e)) for e in excinfo.value.get_exception_chain()]
     )
     for planted in (PLANTED_ACCOUNT, PLANTED_BANK_ACCOUNT, PLANTED_ROUTING):
         assert planted not in exposed

@@ -122,6 +122,19 @@ async def test_meta_content_passes_the_selector():
     assert browser.page.evaluate.await_args.args[1] == 'meta[name="csrf-token"]'
 
 
+@pytest.mark.asyncio
+async def test_a_failed_meta_lookup_names_itself_not_a_fetch():
+    """The lookup makes no request, so its error does not report one."""
+    browser = browser_answering(PlaywrightError("Execution context was destroyed"))
+
+    with pytest.raises(BrowserError) as excinfo:
+        await _page_fetch.meta_content(browser, 'meta[name="csrf-token"]')
+
+    assert excinfo.value.operation == "meta_content"
+    assert "fetch" not in str(excinfo.value)
+    assert excinfo.value.context["url"] == config.SUMMARY_URL
+
+
 def test_read_json_keeps_exact_numbers():
     """Decimals keep the digits sent; integers stay int; NaN is a non-finite Decimal."""
     data = _page_fetch.read_json(
@@ -152,14 +165,16 @@ def test_an_http_error_raises_the_callers_error(
 
 
 def test_a_body_that_is_not_json_raises_without_the_body():
-    """The error neither chains the decode error, which holds the body, nor quotes it."""
+    """The error neither chains nor keeps the decode error, which holds the body in its
+    .doc, and does not quote the body."""
     with pytest.raises(TradingError) as excinfo:
         _page_fetch.read_json(
             response(text="<html>Z12345678</html>"), error_class=TradingError, operation="op"
         )
 
     assert excinfo.value.__cause__ is None
-    assert excinfo.value.__suppress_context__ is True
+    assert excinfo.value.__context__ is None
+    assert excinfo.value.get_exception_chain() == [excinfo.value]
     assert "Z12345678" not in str(excinfo.value)
     assert "Z12345678" not in repr(excinfo.value.context)
 

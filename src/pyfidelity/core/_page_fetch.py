@@ -9,6 +9,7 @@ Response bodies hold every account number and balance, and the linked bank accou
 account and routing numbers: no body goes into a log record or an exception.
 """
 
+import contextlib
 import json
 from dataclasses import dataclass
 from decimal import Decimal
@@ -51,18 +52,20 @@ class FetchResponse:
     text: str
 
 
-async def _evaluate(browser: AsyncBrowserManager, script: str, arg: object, *, url: str) -> Any:
+async def _evaluate(
+    browser: AsyncBrowserManager, script: str, arg: object, *, operation: str, url: str
+) -> Any:
     """Run `script` in the page, turning a failure into BrowserError with `url` in its context."""
     if not browser.page:
         raise BrowserError(
-            "Browser not initialized", operation="fetch", context={"not_initialized": True}
+            "Browser not initialized", operation=operation, context={"not_initialized": True}
         )
     try:
         return await browser.page.evaluate(script, arg)
     except PlaywrightError as e:
         raise BrowserError(
-            "Browser operation 'fetch' failed",
-            operation="fetch",
+            f"Browser operation '{operation}' failed",
+            operation=operation,
             context={"url": url, "playwright_error": type(e).__name__},
         ) from e
 
@@ -105,6 +108,7 @@ async def fetch(
             "body": body,
             "timeoutMs": timeout_ms,
         },
+        operation="fetch",
         url=url,
     )
     if result["timedOut"]:
@@ -131,7 +135,9 @@ async def meta_content(browser: AsyncBrowserManager, selector: str) -> str | Non
     Raises:
         BrowserError: If the browser is not started or the page fails the lookup.
     """
-    return await _evaluate(browser, _META_CONTENT_JS, selector, url=browser.url)
+    return await _evaluate(
+        browser, _META_CONTENT_JS, selector, operation="meta_content", url=browser.url
+    )
 
 
 def is_login_url(url: str) -> bool:
@@ -213,19 +219,20 @@ def read_json(
             body is not JSON (context: status_code, url, content_type).
     """
     check_ok(response, error_class=error_class, operation=operation)
-    try:
+    with contextlib.suppress(ValueError):
         return json.loads(response.text, parse_float=Decimal, parse_constant=Decimal)
-    except ValueError:
-        # Not chained: a JSONDecodeError keeps the whole body in its .doc.
-        raise error_class(
-            "Fidelity's response is not JSON",
-            operation=operation,
-            context={
-                "status_code": response.status,
-                "url": response.url,
-                "content_type": response.content_type,
-            },
-        ) from None
+    # Raised outside an except block: a JSONDecodeError keeps the whole body in its
+    # .doc, and even `raise ... from None` leaves it on __context__, which
+    # original_exception and get_exception_chain() return.
+    raise error_class(
+        "Fidelity's response is not JSON",
+        operation=operation,
+        context={
+            "status_code": response.status,
+            "url": response.url,
+            "content_type": response.content_type,
+        },
+    )
 
 
 def json_object(value: object) -> dict[str, object]:

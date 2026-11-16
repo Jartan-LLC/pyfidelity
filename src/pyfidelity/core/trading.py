@@ -34,6 +34,18 @@ MIN_TWO_DECIMAL_PRICE = 0.1
 _CSURF_TOKEN = re.compile(r"CSURF_TOKEN\s*:\s*['\"]([^'\"]+)['\"]")
 
 
+def _parse_price(text: str) -> Decimal:
+    """Parse a price as Fidelity writes it, with or without "$" and ",".
+
+    >>> _parse_price("$1,234.5678")
+    Decimal('1234.5678')
+
+    Raises:
+        InvalidOperation: If what remains is not a number.
+    """
+    return Decimal(text.replace("$", "").replace(",", "").strip())
+
+
 class AsyncTradingModule:
     """Async trading module for Fidelity trading operations.
 
@@ -257,8 +269,7 @@ class AsyncTradingModule:
 
         # Get last price
         price_text = await self.browser.get_text(config.XPATH_SELECTORS["last_price"])
-        price_clean = price_text.replace("$", "").replace(",", "").strip()
-        return Decimal(price_clean)
+        return _parse_price(price_text)
 
     async def _enable_extended_hours(
         self,
@@ -616,13 +627,20 @@ class AsyncTradingModule:
             The last price as a finite Decimal.
 
         Raises:
-            TradingError: If Fidelity returned an error instead of a quote
-                (context: error_code, error_text), a quote for another symbol
+            TradingError: If the response has no STATUS.ERROR_CODE, Fidelity
+                returned an error instead of a quote (context: error_code,
+                error_text), a quote for another symbol
                 (context: quoted_symbol), or no finite last price (context:
                 last_price).
         """
         status = _page_fetch.json_object(quote.get("STATUS"))
         error_code = status.get("ERROR_CODE")
+        if error_code is None:
+            raise TradingError(
+                "Fidelity's quote response has no STATUS.ERROR_CODE",
+                operation="get_current_price",
+                context={"symbol": symbol},
+            )
         if error_code != "0":
             error_text = status.get("ERROR_TEXT")
             raise TradingError(
@@ -643,7 +661,7 @@ class AsyncTradingModule:
         price: Decimal | None = None
         if isinstance(last_price, str):
             with contextlib.suppress(InvalidOperation):
-                price = Decimal(last_price.replace("$", "").replace(",", "").strip())
+                price = _parse_price(last_price)
         if price is None or not price.is_finite():
             raise TradingError(
                 f"Fidelity's quote has no last price: {last_price!r}",
@@ -671,8 +689,7 @@ class AsyncTradingModule:
                 (context: session_validation_error).
             TradingError: If unable to get a quote for the symbol (context:
                 symbol, and error_code and error_text when Fidelity returns an
-                error, as it does for an unknown symbol, or status_code and url
-                for an HTTP error).
+                error, or status_code and url for an HTTP error).
             BrowserError: If browser operations fail, including when a request
                 times out.
         """
