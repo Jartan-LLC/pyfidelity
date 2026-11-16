@@ -8,6 +8,7 @@ import pytest
 import pytest_asyncio
 
 from pyfidelity import AuthenticationError, FidelityAsyncClient
+from pyfidelity.exceptions import mask_account
 from pyfidelity.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -73,13 +74,25 @@ async def client(request: pytest.FixtureRequest) -> AsyncGenerator[FidelityAsync
 
 @pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def test_account_number(request: pytest.FixtureRequest) -> str:
-    """Get the first available account number for testing.
+    """Get the account the trading tests place their orders in.
+
+    The --account-number option, once get_simple_accounts() lists it. Without the
+    option, a dry run takes the first account listed: pyfidelity guarantees no order,
+    so that can be any of them, which only a live order would make matter.
 
     Returns:
-        str: Account number of the first available account
+        str: The account number.
+
     Raises:
+        pytest.fail: If --dry=false is given without --account-number, or the
+            account given is not listed.
         pytest.skip: If no accounts are available for testing
     """
+    chosen = request.config.getoption("--account-number")
+    if not chosen and request.config.getoption("--dry") == "false":
+        pytest.fail(
+            "--account-number is required with --dry=false: live orders need an account you chose"
+        )
     headless = request.config.getoption("--headless") == "true"
 
     client: FidelityAsyncClient | None = None
@@ -88,7 +101,15 @@ async def test_account_number(request: pytest.FixtureRequest) -> str:
         accounts = await client.get_simple_accounts()
         if not accounts:
             pytest.skip("No accounts available for testing")
-        return accounts[0].account_number
+        if not chosen:
+            return accounts[0].account_number
+        chosen = chosen.strip().upper()
+        if chosen not in {account.account_number for account in accounts}:
+            pytest.fail(
+                f"--account-number {mask_account(chosen)} is not among the {len(accounts)} "
+                "accounts get_simple_accounts() lists"
+            )
+        return chosen
     finally:
         if client is not None:
             await client.close()
