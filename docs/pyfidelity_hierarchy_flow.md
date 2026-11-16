@@ -65,9 +65,11 @@ The PyFidelity library is structured as an async-first client library for intera
 - `core.browser.AsyncBrowserManager` - For browser automation
 - `core.auth.AsyncAuthModule` - For authentication operations
 - `core.accounts.AsyncAccountModule` - For account operations
+- `core.trading.AsyncTradingModule` - For order placement and price quotes
 - `models.session.SessionData` - For session state management
 - `models.account.Account` - For account data structures
 - `models.position.Position` - For position data structures
+- `models.order.Order` - For order data structures
 - `utils.logging` - For its logger
 
 ### Core Modules
@@ -120,7 +122,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - `close()` - Clean browser shutdown and resource cleanup
 - `goto()` - Navigate to URLs with loading detection
 - `wait_for_loading()` - Wait for Fidelity loading indicators
-- `click()`, `fill()`, `select_option()` - Element interaction
+- `click()`, `fill()`, `type_text()`, `select_option()` - Element interaction
 - `get_cookies()` - Extract session cookies
 - `get_state()` - Extract browser state for persistence
 - `is_visible()` - Element visibility checking
@@ -441,6 +443,7 @@ async_client.py
 ├── core.browser.AsyncBrowserManager
 ├── core.auth.AsyncAuthModule
 ├── core.accounts.AsyncAccountModule
+├── core.trading.AsyncTradingModule
 ├── models.*
 ├── exceptions.*
 └── utils.logging
