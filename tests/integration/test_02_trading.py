@@ -31,26 +31,23 @@ def validate_order_data(order: Order) -> list[str]:
         (order.order_type is None, "order_type is missing"),
         (order.dry is None, "dry is missing"),
     )
-    # Each field's value, the type it must have, whether it may be None, and the
-    # error if it is neither
-    type_checks: tuple[tuple[object, type[object], bool, str], ...] = (
-        (order.account_number, str, False, "account_number should be string"),
-        (order.symbol, str, False, "symbol should be string"),
-        (order.quantity, Decimal, False, "quantity should be Decimal"),
-        (order.action, OrderAction, False, "action should be OrderAction enum"),
-        (order.order_type, OrderType, False, "order_type should be OrderType enum"),
-        (order.dry, bool, False, "dry should be boolean"),
-        (order.limit_price, Decimal, True, "limit_price should be Decimal if present"),
-        (order.extended_hours, bool, False, "extended_hours should be boolean"),
-        (order.push_penny, bool, False, "push_penny should be boolean"),
-        (order.executed, bool, False, "executed should be boolean"),
-        (order.created_at, datetime, True, "created_at should be datetime if present"),
-        (order.executed_at, datetime, True, "executed_at should be datetime if present"),
+    # Each field's value, the types it may have, and the error if it has none of them
+    type_checks: tuple[tuple[object, type[object] | tuple[type[object], ...], str], ...] = (
+        (order.account_number, str, "account_number should be string"),
+        (order.symbol, str, "symbol should be string"),
+        (order.quantity, Decimal, "quantity should be Decimal"),
+        (order.action, OrderAction, "action should be OrderAction enum"),
+        (order.order_type, OrderType, "order_type should be OrderType enum"),
+        (order.dry, bool, "dry should be boolean"),
+        (order.limit_price, (Decimal, type(None)), "limit_price should be Decimal if present"),
+        (order.extended_hours, bool, "extended_hours should be boolean"),
+        (order.push_penny, bool, "push_penny should be boolean"),
+        (order.executed, bool, "executed should be boolean"),
+        (order.created_at, (datetime, type(None)), "created_at should be datetime if present"),
+        (order.executed_at, (datetime, type(None)), "executed_at should be datetime if present"),
     )
     return [error for failed, error in presence_checks if failed] + [
-        error
-        for value, expected, optional, error in type_checks
-        if not (optional and value is None) and not isinstance(value, expected)
+        error for value, expected, error in type_checks if not isinstance(value, expected)
     ]
 
 
