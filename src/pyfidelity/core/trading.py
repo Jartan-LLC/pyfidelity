@@ -209,18 +209,20 @@ class AsyncTradingModule:
             account_number: Account number to select for trading.
 
         Raises:
-            TradingError: If no option names the account after the reload.
-            BrowserError: If browser operations fail.
+            TradingError: If options are listed after the reload but none names
+                the account.
+            BrowserError: If no option appears after the reload, or browser
+                operations fail.
         """
         options = config.SELECTORS["account_options"]
 
         await self.browser.click(config.SELECTORS["account_dropdown"])
-        index = await self._find_account_option(account_number)
+        index = await self._find_account_option(options, account_number)
         if index is None:
             await self.browser.reload_page()
             await self.browser.click(config.SELECTORS["account_dropdown"])
             await self.browser.wait_for_selector(options)
-            index = await self._find_account_option(account_number)
+            index = await self._find_account_option(options, account_number)
         if index is None:
             raise TradingError(
                 f"Account {mask_account(account_number)} is not in the trade ticket's account list",
@@ -230,19 +232,23 @@ class AsyncTradingModule:
 
         await self.browser.click(f"{options} >> nth={index}")
 
-    async def _find_account_option(self, account_number: str) -> int | None:
-        """Return the position of the first visible account option naming the account.
+    async def _find_account_option(self, options: str, account_number: str) -> int | None:
+        """Return the position of the first option naming the account.
 
         Args:
+            options: Selector for the account options; the position is valid
+                only for a ``>> nth=`` on this same selector.
             account_number: Account number to look for in the option texts.
 
         Returns:
-            The option's position among the visible options, or None if none
-            names the account.
+            The option's position among those the selector matches, or None if
+            none names the account.
+
+        Raises:
+            BrowserError: If reading the option texts fails.
         """
-        options = await self.browser.locator(config.SELECTORS["account_options"])
         wanted = account_number.upper()
-        texts = await options.all_text_contents()
+        texts = await self.browser.get_texts(options)
         return next((i for i, text in enumerate(texts) if wanted in text.upper()), None)
 
     async def _enter_symbol_and_get_quote(self, symbol: str) -> Decimal:

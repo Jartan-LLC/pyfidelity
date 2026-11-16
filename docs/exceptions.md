@@ -75,6 +75,8 @@ except TradingError as e:
         print("Account is restricted from trading")
     elif e.context.get("invalid_order"):
         print(f"Order validation failed: {e.context.get('reason')}")
+    elif e.context.get("account_not_found"):
+        print("The trade ticket doesn't list this account")
     else:
         print(f"Trading error: {e}")
 ```
@@ -363,7 +365,7 @@ except TradingError as e:
 | **SMSCodeRequiredError** | SMS verification needed | `2fa_type: "sms"` |
 | **TOTPCodeRequiredError** | TOTP app code needed | `2fa_type: "totp"` |
 | **AppNotificationRequiredError** | App approval needed | `2fa_type: "app_notification"` |
-| **TradingError** | Order/trading failures | `insufficient_funds`, `position_not_owned`, `account_restricted`, `invalid_order` |
+| **TradingError** | Order/trading failures | `insufficient_funds`, `position_not_owned`, `account_restricted`, `invalid_order`, `account_not_found` |
 | **AccountError** | Account data retrieval issues, unreadable balances | `account_number`, `not_found`, `access_denied`, `field`, `text` |
 | **BrowserError** | Browser automation failures, including no usable Camoufox browser fetched (none, or an outdated one) | `url`, `selector`, `timeout`, `not_initialized`, `already_open`, `browser_not_fetched` |
 | **ValidationError** | Input validation failures | `field`, `value`, `requirement` |

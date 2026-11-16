@@ -25,7 +25,8 @@ Put a breaking change first under its heading, starting with "Breaking:".
 - Breaking: `place_order()` and `get_current_price()` raise `TradingError`, with
   `context["account_not_found"]` set, when the trade ticket's account list doesn't show the
   account after a page reload, instead of `BrowserError` after the element wait. Where you caught
-  `BrowserError` for that case, catch `TradingError`.
+  `BrowserError` for that case, catch `TradingError`. An account list that shows no account at
+  all after the reload still raises `BrowserError`.
 
 ### Removed
 

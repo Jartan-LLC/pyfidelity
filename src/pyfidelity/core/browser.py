@@ -514,6 +514,31 @@ class AsyncBrowserManager:
 
         return await self.page.text_content(selector, timeout=timeout_ms) or ""
 
+    @browser_operation("get_texts")
+    async def get_texts(self, selector: str) -> list[str]:
+        """Get the text content of every element matching the selector.
+
+        Reads the elements present now, without waiting for any to appear.
+
+        Args:
+            selector: CSS selector or XPath for the target elements.
+
+        Returns:
+            Each matching element's text content, in page order; empty if none
+            matches.
+
+        Raises:
+            BrowserError: If browser is not initialized or reading the texts fails.
+        """
+        if not self.page:
+            raise BrowserError(
+                "Browser not initialized",
+                operation="get_texts",
+                context={"not_initialized": True},
+            )
+
+        return await self.page.locator(selector).all_text_contents()
+
     @browser_operation("select_option")
     async def select_option(self, selector: str, value: str, timeout_ms: int | None = None) -> None:
         """Select an option from a dropdown element.
