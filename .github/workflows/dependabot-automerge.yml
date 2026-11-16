@@ -16,7 +16,8 @@ jobs:
     steps:
       # In a private repository, the enablePullRequestAutoMerge mutation turns auto-merge on
       # but returns "Resource not accessible by integration" to GITHUB_TOKEN, so the action
-      # fails after doing its work. The next step decides the job from the PR.
+      # fails after doing its work. The next step decides the job from the PR. Drop
+      # continue-on-error and that step once the mutation stops returning the error (#91).
       - id: merge
         continue-on-error: true
         uses: fastify/github-action-merge-dependabot@73ec4cbb5e56df5591eae286972d5b2201ffe90f # v3.15.0
@@ -29,13 +30,13 @@ jobs:
         if: steps.merge.outcome == 'failure'
         env:
           GH_TOKEN: ${{ github.token }}
-          PR: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
+          PR_API: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          auto_merge="$(gh api "$PR" --jq '.auto_merge.merge_method // "off"')"
+          auto_merge="$(gh api "$PR_API" --jq '.auto_merge.merge_method // "off"')"
           # --paginate runs --jq on each page, so the filter prints matching reviews rather
           # than one boolean for the whole list.
-          approvals="$(gh api --paginate "$PR/reviews?per_page=100" --jq '.[] | select(
+          approvals="$(gh api --paginate "$PR_API/reviews?per_page=100" --jq '.[] | select(
             .user.login == "github-actions[bot]" and .state == "APPROVED"
             and .commit_id == env.HEAD_SHA) | .id')"
           approved=false
