@@ -203,7 +203,7 @@ def _build_safe_context(
 
     Args:
         func: The function being wrapped
-        args: Positional arguments passed to the function
+        args: Positional arguments passed to the function, with ``self`` for a method
         kwargs: Keyword arguments passed to the function
 
     Returns:
@@ -234,6 +234,9 @@ def _build_safe_context(
                 "secret",
                 "key",
                 "credential",
+                # login()'s username and submit_2fa()'s one-time code
+                "username",
+                "code",
             ]:
                 context[param_name] = param_value
 
@@ -276,7 +279,7 @@ def auth_operation(operation: str):
                 raise
             except Exception as e:
                 # Build context
-                context = _build_safe_context(func, args, kwargs)
+                context = _build_safe_context(func, (self, *args), kwargs)
                 context["operation"] = operation
 
                 # Log with full traceback
@@ -333,7 +336,7 @@ def trading_operation(operation: str):
                 raise
             except Exception as e:
                 # Build context with sanitized order data
-                context = _build_safe_context(func, args, kwargs)
+                context = _build_safe_context(func, (self, *args), kwargs)
                 context["operation"] = operation
 
                 # Log with full traceback
@@ -390,7 +393,7 @@ def account_operation(operation: str):
                 raise
             except Exception as e:
                 # Build context
-                context = _build_safe_context(func, args, kwargs)
+                context = _build_safe_context(func, (self, *args), kwargs)
                 context["operation"] = operation
 
                 # Log with full traceback

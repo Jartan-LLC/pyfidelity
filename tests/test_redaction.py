@@ -186,6 +186,90 @@ async def test_logged_external_error_context_is_cleaned(caplog: pytest.LogCaptur
     assert excinfo.value.context["account_number"] == ACCOUNT
 
 
+def record_text(record: logging.LogRecord) -> str:
+    # What a handler can write: the formatted message and traceback, and the extras.
+    return logging.Formatter().format(record) + str(record.__dict__)
+
+
+@pytest.mark.trading
+@pytest.mark.asyncio
+async def test_failed_order_records_and_text_name_the_account_by_its_suffix(
+    caplog: pytest.LogCaptureFixture,
+):
+    browser = Mock(goto=AsyncMock(side_effect=RuntimeError("page crashed")))
+    order = Order(
+        account_number=ACCOUNT,
+        symbol="NOK",
+        quantity=Decimal(1),
+        action=OrderAction.BUY,
+        order_type=OrderType.MARKET,
+    )
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(TradingError) as excinfo:
+        await AsyncTradingModule(browser).place_order(order)
+
+    records = pyfidelity_records(caplog)
+    (error_record,) = [r for r in records if r.levelno == logging.ERROR]
+    assert error_record.__dict__["order"] == order.to_safe_dict()
+    assert [r for r in records if ACCOUNT in record_text(r)] == []
+    assert ACCOUNT not in str(excinfo.value)
+
+
+@pytest.mark.trading
+@pytest.mark.asyncio
+async def test_failed_quote_records_and_text_name_the_account_by_its_suffix(
+    caplog: pytest.LogCaptureFixture,
+):
+    browser = Mock(goto=AsyncMock(side_effect=RuntimeError("page crashed")))
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(TradingError) as excinfo:
+        await AsyncTradingModule(browser).get_current_price("NOK", ACCOUNT)
+
+    records = pyfidelity_records(caplog)
+    (error_record,) = [r for r in records if r.levelno == logging.ERROR]
+    assert error_record.__dict__["account_number"] == "***5678"
+    assert [r for r in records if ACCOUNT in record_text(r)] == []
+    assert ACCOUNT not in str(excinfo.value)
+    assert excinfo.value.context["account_number"] == ACCOUNT
+
+
+USERNAME = "login-name-sentinel"
+PASSWORD = "password-sentinel"  # noqa: S105 - a marker to search records for
+CODE = "2fa-code-sentinel"
+
+
+@pytest.mark.auth
+@pytest.mark.asyncio
+async def test_failed_login_keeps_the_credentials_out_of_context_and_records(
+    caplog: pytest.LogCaptureFixture,
+):
+    browser = Mock(start=AsyncMock(side_effect=RuntimeError("launch failed")), close=AsyncMock())
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(AuthenticationError) as excinfo:
+        await AsyncAuthModule(browser).login(USERNAME, PASSWORD, False)
+
+    assert excinfo.value.context == {"save_device": False, "operation": "login"}
+    records = pyfidelity_records(caplog)
+    assert records
+    assert [r for r in records if USERNAME in record_text(r) or PASSWORD in record_text(r)] == []
+
+
+@pytest.mark.auth
+@pytest.mark.asyncio
+async def test_failed_2fa_submission_keeps_the_code_out_of_context_and_records(
+    caplog: pytest.LogCaptureFixture,
+):
+    browser = Mock(type_text=AsyncMock(side_effect=RuntimeError("code input gone")))
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(AuthenticationError) as excinfo:
+        await AsyncAuthModule(browser).submit_2fa(CODE, False)
+
+    assert excinfo.value.context == {"save_device": False, "operation": "submit_2fa"}
+    records = pyfidelity_records(caplog)
+    assert records
+    assert [r for r in records if CODE in record_text(r)] == []
+
+
 def test_loggable_cleans_nested_and_suffixed_keys():
     context = {
         "Account_Number": ACCOUNT,

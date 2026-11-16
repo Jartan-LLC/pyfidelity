@@ -6,13 +6,14 @@ and traceback chains are maintained.
 """
 
 from decimal import Decimal
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from pyfidelity.core.browser import AsyncBrowserManager
+from pyfidelity.core.trading import AsyncTradingModule
 from pyfidelity.exceptions import (
     AccountError,
     AppNotificationRequiredError,
@@ -25,6 +26,11 @@ from pyfidelity.exceptions import (
     TwoFactorRequiredError,
 )
 from pyfidelity.models.order import Order, OrderAction, OrderType
+from pyfidelity.utils.exception_handlers import (
+    account_operation,
+    auth_operation,
+    trading_operation,
+)
 
 
 class TestExceptionHierarchy:
@@ -244,8 +250,65 @@ class TestOrderSanitization:
         assert safe_dict["account_suffix"] == "123"
 
 
+class AuthQuoter:
+    @auth_operation("quote")
+    async def quote(self, symbol: str) -> None:
+        raise RuntimeError("page crashed")
+
+
+class TradeQuoter:
+    @trading_operation("quote")
+    async def quote(self, symbol: str) -> None:
+        raise RuntimeError("page crashed")
+
+
+class AccountQuoter:
+    @account_operation("quote")
+    async def quote(self, symbol: str) -> None:
+        raise RuntimeError("page crashed")
+
+
 class TestExceptionWrapping:
     """Test that external exceptions are properly wrapped."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("owner", "error_class"),
+        [
+            (AuthQuoter, AuthenticationError),
+            (TradeQuoter, TradingError),
+            (AccountQuoter, AccountError),
+        ],
+    )
+    async def test_wrapped_failure_context_holds_the_first_argument(
+        self,
+        owner: type[AuthQuoter | TradeQuoter | AccountQuoter],
+        error_class: type[FidelityAPIError],
+    ):
+        with pytest.raises(error_class) as exc_info:
+            await owner().quote("AAPL")
+
+        assert exc_info.value.context == {"symbol": "AAPL", "operation": "quote"}
+
+    @pytest.mark.trading
+    @pytest.mark.asyncio
+    async def test_failed_order_context_holds_the_orders_safe_dict(self):
+        browser = Mock(goto=AsyncMock(side_effect=RuntimeError("page crashed")))
+        order = Order(
+            account_number="Z12345678",
+            symbol="AAPL",
+            quantity=Decimal(1),
+            action=OrderAction.BUY,
+            order_type=OrderType.MARKET,
+        )
+
+        with pytest.raises(TradingError) as exc_info:
+            await AsyncTradingModule(browser).place_order(order)
+
+        assert exc_info.value.context == {
+            "order": order.to_safe_dict(),
+            "operation": "place_order",
+        }
 
     @pytest.mark.asyncio
     async def test_playwright_timeout_wrapped(self):
