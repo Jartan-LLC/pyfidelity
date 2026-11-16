@@ -30,7 +30,9 @@ also runs the dependency audit, which is advisory. CI alone runs the tests on ea
 supported Python and builds the dev container when a change touches its inputs.
 
 `make check` doesn't run the integration tests: they log in to a real Fidelity account, so
-they run by hand (`make test-integration`), only when the maintainer asks.
+they run by hand (`make test-integration`), only when the maintainer asks. A bare `pytest`
+leaves them out too; they run only with `-m integration`, which `make test-integration`
+passes.
 
 ## Conventions
 
