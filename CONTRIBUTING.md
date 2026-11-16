@@ -33,8 +33,9 @@ supported Python and builds the dev container when a change touches its inputs.
 they run by hand (`make test-integration`), only when the maintainer asks. A bare `pytest`
 leaves them out too, through a default `-m 'not integration'`, so `pytest tests/integration`
 alone collects nothing. Any `-m` of your own replaces that default, and the integration
-tests also carry the `auth`, `accounts` and `trading` markers: `pytest -m trading` runs
-them. To run one category of unit tests, use `-m 'trading and not integration'`.
+tests also carry the `auth`, `accounts` and `trading` markers: `pytest -m trading` also
+runs them, which logs in to the real account. To run one category of unit tests, use
+`-m 'trading and not integration'`.
 
 ## Conventions
 

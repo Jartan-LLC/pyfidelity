@@ -1,11 +1,13 @@
 """Unit tests for the pytest command lines that select or leave out the integration tests.
 
-A failed login's traceback must not carry the password: frame arguments
-(`--tb=long`, `--tb=auto`) and locals (`--showlocals`) would put it into the
-output and the JUnit XML.
+The traceback tests check the runner's traceback options. A failed login's
+traceback must not carry the password: frame arguments (`--tb=long`, `--tb=auto`)
+and locals (`--showlocals`) would put it into the output and the JUnit XML.
 
-The selection tests run pytest with `--collect-only` only: collecting imports the
-integration tests but runs none, so nothing contacts Fidelity.
+The selection tests check which runs collect the integration tests: the runner's
+command line selects all of them, and a run without a `-m` of its own selects none.
+They run pytest with `--collect-only` only: collecting imports the integration tests
+but runs none, so nothing contacts Fidelity.
 """
 
 import subprocess
@@ -41,6 +43,10 @@ def collect(cmd: list[str]) -> subprocess.CompletedProcess[str]:
     )
 
 
+def node_ids(result: subprocess.CompletedProcess[str]) -> set[str]:
+    return {line for line in result.stdout.splitlines() if "::" in line}
+
+
 @pytest.mark.parametrize(("verbose", "tb"), [(True, "--tb=native"), (False, "--tb=short")])
 def test_traceback_style_never_prints_frame_arguments_or_locals(verbose: bool, tb: str) -> None:
     cmd = build_pytest_args(runner_args(verbose))
@@ -64,9 +70,12 @@ def test_the_runner_selects_every_integration_test() -> None:
         arg for arg in build_pytest_args(args) if arg != "-v" and not arg.startswith("--junitxml")
     ]
 
+    # An empty -m replaces addopts' filter, so this collects every test in the runner's files.
+    unfiltered = collect(
+        [sys.executable, "-m", "pytest", *get_test_files(args.test_types), "-m", ""]
+    )
+
     result = collect(cmd)
 
     assert result.returncode == pytest.ExitCode.OK, result.stdout + result.stderr
-    for test_file in get_test_files(args.test_types):
-        assert f"{test_file}::" in result.stdout
-    assert "deselected" not in result.stdout
+    assert node_ids(result) == node_ids(unfiltered)
