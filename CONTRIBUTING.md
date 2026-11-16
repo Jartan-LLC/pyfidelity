@@ -31,8 +31,8 @@ supported Python and builds the dev container when a change touches its inputs.
 
 `make check` doesn't run the integration tests: they log in to a real Fidelity account, so
 they run by hand (`make test-integration`), only when the maintainer asks. A bare `pytest`
-leaves them out too; they run only with `-m integration`, which `make test-integration`
-passes.
+leaves them out too, so `pytest tests/integration` alone collects nothing; they run only
+with `-m integration`, which `make test-integration` passes.
 
 ## Conventions
 

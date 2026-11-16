@@ -1,20 +1,25 @@
-"""Unit tests for run_integration_tests.py's pytest command line.
+"""Unit tests for the pytest command lines that select or leave out the integration tests.
 
 A failed login's traceback must not carry the password: frame arguments
 (`--tb=long`, `--tb=auto`) and locals (`--showlocals`) would put it into the
 output and the JUnit XML.
 
-`addopts` in pyproject.toml deselects the integration tests, so the runner must
-select them with a `-m` of its own: pytest keeps the last `-m` it is given.
+The selection tests run pytest with `--collect-only` only: collecting imports the
+integration tests but runs none, so nothing contacts Fidelity.
 """
 
+import subprocess
+import sys
 from argparse import Namespace
+from pathlib import Path
 
 import pytest
 
 from run_integration_tests import build_pytest_args
 
 pytestmark = pytest.mark.unit
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def runner_args(verbose: bool) -> Namespace:
@@ -29,6 +34,13 @@ def runner_args(verbose: bool) -> Namespace:
     )
 
 
+def collect(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+    # From the repo root, so pytest reads pyproject.toml's addopts.
+    return subprocess.run(  # noqa: S603 -- fixed interpreter, test-owned arguments
+        [*cmd, "--collect-only", "-q"], capture_output=True, text=True, check=False, cwd=ROOT
+    )
+
+
 @pytest.mark.parametrize(("verbose", "tb"), [(True, "--tb=native"), (False, "--tb=short")])
 def test_traceback_style_never_prints_frame_arguments_or_locals(verbose: bool, tb: str) -> None:
     cmd = build_pytest_args(runner_args(verbose))
@@ -38,9 +50,23 @@ def test_traceback_style_never_prints_frame_arguments_or_locals(verbose: bool, t
     assert "-l" not in cmd
 
 
-def test_marker_expression_selects_the_integration_tests() -> None:
-    cmd = build_pytest_args(runner_args(verbose=False))
-    pytest_args = cmd[cmd.index("pytest") + 1 :]
+def test_a_bare_pytest_leaves_out_the_integration_tests() -> None:
+    result = collect([sys.executable, "-m", "pytest", "tests/integration"])
 
-    marker_expressions = [pytest_args[i + 1] for i, arg in enumerate(pytest_args) if arg == "-m"]
-    assert marker_expressions[-1:] == ["integration"]
+    assert result.returncode == pytest.ExitCode.NO_TESTS_COLLECTED, result.stdout + result.stderr
+    assert "::" not in result.stdout
+
+
+def test_the_runner_selects_every_integration_test() -> None:
+    # --junitxml would write pytest-results.xml into the checkout; -v would cancel -q.
+    cmd = [
+        arg
+        for arg in build_pytest_args(runner_args(verbose=False))
+        if arg != "-v" and not arg.startswith("--junitxml")
+    ]
+
+    result = collect(cmd)
+
+    assert result.returncode == pytest.ExitCode.OK, result.stdout + result.stderr
+    assert "tests/integration/test_02_trading.py::" in result.stdout
+    assert "deselected" not in result.stdout

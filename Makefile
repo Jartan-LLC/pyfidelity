@@ -33,7 +33,7 @@ fix:  ## Apply ruff's safe fixes and formatting via its pre-commit hooks (git-tr
 typecheck:  ## Static type check (pyright, strict)
 	pyright
 
-test:  ## Run the unit suite (matches CI; pyproject's addopts leave out the integration tests)
+test:  ## Run the unit suite (matches CI; excludes the integration tests)
 	pytest
 
 test-integration:  ## Run the integration tests against Fidelity, by hand only: make test-integration ARGS='--test-ticker X'
