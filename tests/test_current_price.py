@@ -240,6 +240,25 @@ async def test_a_redirect_to_login_raises_authentication_error():
     assert len(browser.requests) == 1
 
 
+@pytest.mark.parametrize("login_url", [LOGIN_URL, "https://login.fidelity.example.test/signin"])
+async def test_a_summary_page_opened_on_login_raises_before_any_request(login_url: str):
+    """A summary page that ends on a login page, on Fidelity's host or another,
+    raises AuthenticationError and requests neither token nor quote."""
+    module, browser = trading_page(json.dumps(quote()))
+    browser.url = "about:blank"
+
+    def goto(url: str) -> None:
+        browser.url = login_url
+
+    browser.goto.side_effect = goto
+
+    with pytest.raises(AuthenticationError) as excinfo:
+        await module.get_current_price("NOK")
+
+    assert excinfo.value.context["session_validation_error"] is True
+    assert browser.requests == []
+
+
 @pytest.mark.parametrize("symbol", ["", "NO K", "TOOLONGSYMBOL"])
 async def test_an_invalid_symbol_raises_before_any_request(symbol: str):
     """The symbol is validated before the page is touched."""

@@ -66,6 +66,8 @@ async def _evaluate(
     browser: AsyncBrowserManager, script: str, arg: object, *, operation: str, url: str
 ) -> Any:
     """Run `script` in the page, turning a failure into BrowserError with `url` in its context."""
+    # Both callers read browser.url first, which already raises for an unstarted
+    # browser; this guard is there to narrow browser.page for pyright.
     if not browser.page:
         raise BrowserError(
             "Browser not initialized", operation=operation, context={"not_initialized": True}
@@ -227,6 +229,9 @@ def is_login_url(url: str) -> bool:
 
 def check_signed_in(url: str, *, operation: str, status_code: int | None = None) -> None:
     """Raise AuthenticationError if Fidelity sent a page or a call to its login page.
+
+    `AsyncAuthModule.validate_session()` raises the same error, which callers handle
+    alike, with its own test for a login URL (issue 119): change the two together.
 
     Raises:
         AuthenticationError: If `url` is a login page (context:

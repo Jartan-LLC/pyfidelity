@@ -703,8 +703,8 @@ class AsyncTradingModule:
 
         Raises:
             ValidationError: If the symbol is invalid.
-            AuthenticationError: If Fidelity sends a request to its login page
-                (context: session_validation_error).
+            AuthenticationError: If Fidelity sends the opened summary page or a
+                request to its login page (context: session_validation_error).
             TradingError: If unable to get a quote for the symbol (context:
                 symbol, and error_code and error_text when Fidelity returns an
                 error, or status_code and url for an HTTP error).
@@ -715,6 +715,7 @@ class AsyncTradingModule:
 
         if not _page_fetch.same_origin(self.browser.url, config.TRADE_QUOTE_URL):
             await self.browser.goto(config.SUMMARY_URL)
+            _page_fetch.check_signed_in(self.browser.url, operation=_GET_CURRENT_PRICE)
 
         token = await self._quote_token(symbol)
         response = await _page_fetch.fetch(
