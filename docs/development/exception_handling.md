@@ -183,8 +183,10 @@ name added to that list.
 `test_decorated_methods_put_only_reviewed_parameters_in_error_context` in `tests/test_redaction.py`
 covers the methods decorated with `@auth_operation`, `@trading_operation`, `@account_operation` or
 `@wrap_exceptions`, and fails when one gains a parameter whose annotation allows a str, int, float
-or bool. To make it pass, add the name to the sensitive names, or, if the parameter holds no
-credential, to the test's `CONTEXT_SAFE_PARAMETERS`.
+or bool and whose name is neither a sensitive name nor on the test's `CONTEXT_SAFE_PARAMETERS`. To
+make it pass, add the name to the sensitive names, or, if the parameter holds no credential, to
+`CONTEXT_SAFE_PARAMETERS`. The test also fails when a name on `CONTEXT_SAFE_PARAMETERS` is no longer
+the name of such a parameter on any decorated method, or is also a sensitive name; remove that entry.
 
 ### 4. Module Boundary Example
 
