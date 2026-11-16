@@ -234,7 +234,7 @@ def _build_safe_context(
                 "secret",
                 "key",
                 "credential",
-                # login()'s username and submit_2fa()'s one-time code
+                # A username and a one-time code are credentials too.
                 "username",
                 "code",
             ]:

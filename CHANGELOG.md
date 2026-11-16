@@ -46,7 +46,7 @@ Put a breaking change first under its heading, starting with "Breaking:".
   argument, the `AuthenticationError`'s `context` and its error log record no longer hold your
   password under `"username"`.
 - The `TradingError` that `place_order()` or `get_current_price()` raises on an unexpected error
-  holds what you passed, which it left out: the order in `context["order"]`, with the account's
+  now holds what you passed: the order in `context["order"]`, which carries only the account's
   last four characters, or the symbol and account number in `context["symbol"]` and
   `context["account_number"]`. The message shows that symbol; its log record shows the account
   by its last four characters.

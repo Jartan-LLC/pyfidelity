@@ -30,6 +30,7 @@ from pyfidelity.utils.exception_handlers import (
     account_operation,
     auth_operation,
     trading_operation,
+    wrap_exceptions,
 )
 
 
@@ -268,6 +269,12 @@ class AccountQuoter:
         raise RuntimeError("page crashed")
 
 
+class WrappedQuoter:
+    @wrap_exceptions(TradingError, "quote")
+    async def quote(self, symbol: str) -> None:
+        raise RuntimeError("page crashed")
+
+
 class TestExceptionWrapping:
     """Test that external exceptions are properly wrapped."""
 
@@ -289,6 +296,13 @@ class TestExceptionWrapping:
             await owner().quote("AAPL")
 
         assert exc_info.value.context == {"symbol": "AAPL", "operation": "quote"}
+
+    @pytest.mark.asyncio
+    async def test_wrap_exceptions_failure_context_holds_the_first_argument(self):
+        with pytest.raises(TradingError) as exc_info:
+            await WrappedQuoter().quote("AAPL")
+
+        assert exc_info.value.context == {"symbol": "AAPL"}
 
     @pytest.mark.trading
     @pytest.mark.asyncio
