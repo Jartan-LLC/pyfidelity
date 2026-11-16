@@ -24,8 +24,8 @@ Put a breaking change first under its heading, starting with "Breaking:".
 
 - Breaking: the error log records pyfidelity writes when an unexpected exception fails a browser,
   login, trading or account operation carry their context (`operation`, `account_number`, `url`,
-  `order`, …) in one `context` dict, as its other error records already do, instead of as record
-  attributes. A log handler or format that reads `record.account_number` or `%(url)s` reads
+  `order`, …) in one `context` dict, as pyfidelity's other error records already do, instead of as
+  record attributes. A log handler or format that reads `record.account_number` or `%(url)s` reads
   `record.context["account_number"]` instead.
 
 ### Removed
