@@ -1,0 +1,239 @@
+"""Calls to Fidelity's JSON endpoints, made with fetch() inside the logged-in page.
+
+A call leaves through the browser's own network stack with the page's cookies, while
+Fidelity's scripts keep running in the page, as the web app's own calls do. It needs a
+page on Fidelity's origin, and fails with BrowserError if the page navigates away while
+the call runs.
+
+Response bodies hold every account number and balance, and the linked bank accounts'
+account and routing numbers: no body goes into a log record or an exception.
+"""
+
+import json
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any, cast
+from urllib.parse import urlsplit
+
+from playwright.async_api import Error as PlaywrightError
+
+from pyfidelity.config import config
+from pyfidelity.core.browser import AsyncBrowserManager
+from pyfidelity.exceptions import AuthenticationError, BrowserError, FidelityAPIError
+
+# AbortSignal.timeout() also covers reading the body. A timeout is returned rather
+# than thrown so that Python can tell it apart from every other failure.
+_FETCH_JS = """async ({url, method, headers, body, timeoutMs}) => {
+    try {
+        const r = await fetch(url, {
+            method, headers, body, credentials: "include", signal: AbortSignal.timeout(timeoutMs),
+        });
+        const text = await r.text();
+        return {timedOut: false, status: r.status, contentType: r.headers.get("content-type") ?? "",
+                url: r.url, text};
+    } catch (e) {
+        if (e.name === "TimeoutError") return {timedOut: true};
+        throw e;
+    }
+}"""
+
+_META_CONTENT_JS = 'selector => document.querySelector(selector)?.getAttribute("content") ?? null'
+
+
+@dataclass(frozen=True)
+class FetchResponse:
+    """What a fetch() call in the page got back."""
+
+    status: int
+    content_type: str
+    url: str
+    """The URL the response came from, after redirects."""
+    text: str
+
+
+async def _evaluate(browser: AsyncBrowserManager, script: str, arg: object, *, url: str) -> Any:
+    """Run `script` in the page, turning a failure into BrowserError with `url` in its context."""
+    if not browser.page:
+        raise BrowserError(
+            "Browser not initialized", operation="fetch", context={"not_initialized": True}
+        )
+    try:
+        return await browser.page.evaluate(script, arg)
+    except PlaywrightError as e:
+        raise BrowserError(
+            "Browser operation 'fetch' failed",
+            operation="fetch",
+            context={"url": url, "playwright_error": type(e).__name__},
+        ) from e
+
+
+async def fetch(
+    browser: AsyncBrowserManager,
+    url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    body: str | None = None,
+    timeout_ms: int | None = None,
+) -> FetchResponse:
+    """Call `url` from the browser's page and return what came back.
+
+    Args:
+        browser: Browser whose page makes the call; it must be on Fidelity's origin.
+        url: URL to call.
+        headers: Request headers.
+        body: Request body, sent with POST; without one the call is a GET.
+        timeout_ms: How long the call and reading its body may take, in
+            milliseconds. Uses config.timeouts.element_wait if None.
+
+    Returns:
+        The response, whatever its status.
+
+    Raises:
+        BrowserError: If the browser is not started (context: not_initialized),
+            the call times out (context: url, timeout, timeout_ms), or the
+            page fails it, for example because it navigated away or the
+            request did not reach Fidelity (context: url, playwright_error).
+    """
+    timeout_ms = timeout_ms or config.timeouts.element_wait
+    result = await _evaluate(
+        browser,
+        _FETCH_JS,
+        {
+            "url": url,
+            "method": "GET" if body is None else "POST",
+            "headers": headers or {},
+            "body": body,
+            "timeoutMs": timeout_ms,
+        },
+        url=url,
+    )
+    if result["timedOut"]:
+        raise BrowserError(
+            f"Browser operation 'fetch' timed out after {timeout_ms} ms",
+            operation="fetch",
+            context={"url": url, "timeout": True, "timeout_ms": timeout_ms},
+        )
+    return FetchResponse(
+        status=result["status"],
+        content_type=result["contentType"],
+        url=result["url"],
+        text=result["text"],
+    )
+
+
+async def meta_content(browser: AsyncBrowserManager, selector: str) -> str | None:
+    """Return the content attribute of the page's first element matching `selector`.
+
+    Returns:
+        The attribute's value, or None if no element matches or it has no
+        content attribute.
+
+    Raises:
+        BrowserError: If the browser is not started or the page fails the lookup.
+    """
+    return await _evaluate(browser, _META_CONTENT_JS, selector, url=browser.url)
+
+
+def is_login_url(url: str) -> bool:
+    """Whether `url` is one of Fidelity's login pages, where it sends a signed-out session.
+
+    >>> is_login_url("https://digital.fidelity.com/prgw/digital/login/full-page")
+    True
+    >>> is_login_url("https://digital.fidelity.com/ftgw/digital/transfer/?quicktransfer=cash-shares")
+    False
+    """
+    path = urlsplit(url).path.lower()
+    return "/login" in path or "/signin" in path
+
+
+def check_signed_in(url: str, *, operation: str, status_code: int | None = None) -> None:
+    """Raise AuthenticationError if Fidelity sent a page or a call to its login page.
+
+    Raises:
+        AuthenticationError: If `url` is a login page (context:
+            session_validation_error, reason, url, and status_code if given).
+    """
+    if not is_login_url(url):
+        return
+    context: dict[str, Any] = {
+        "session_validation_error": True,
+        "reason": "redirected_to_login",
+        "url": url,
+    }
+    if status_code is not None:
+        context["status_code"] = status_code
+    raise AuthenticationError(
+        "Session is not valid: redirected to login", operation=operation, context=context
+    )
+
+
+def check_ok(
+    response: FetchResponse, *, error_class: type[FidelityAPIError], operation: str
+) -> None:
+    """Raise if the response is a redirect to login or an HTTP error.
+
+    Args:
+        response: The response to check.
+        error_class: Exception raised for an HTTP error.
+        operation: Name of the calling operation, for the error.
+
+    Raises:
+        AuthenticationError: If Fidelity sent the call to its login page.
+        FidelityAPIError: An `error_class` if the status is not 2xx (context:
+            status_code, url).
+    """
+    check_signed_in(response.url, operation=operation, status_code=response.status)
+    if not 200 <= response.status < 300:  # noqa: PLR2004 -- the 2xx range
+        raise error_class(
+            f"Fidelity answered with HTTP {response.status}",
+            operation=operation,
+            context={"status_code": response.status, "url": response.url},
+        )
+
+
+def read_json(
+    response: FetchResponse, *, error_class: type[FidelityAPIError], operation: str
+) -> object:
+    """Check the response as check_ok() does, then parse its body as JSON.
+
+    Numbers parse to int or Decimal, never float, so an amount keeps the exact
+    digits Fidelity sent. NaN and Infinity parse to non-finite Decimals.
+
+    Args:
+        response: The response to read.
+        error_class: Exception raised for an HTTP error or a body that is not JSON.
+        operation: Name of the calling operation, for the error.
+
+    Returns:
+        The parsed body.
+
+    Raises:
+        AuthenticationError: If Fidelity sent the call to its login page.
+        FidelityAPIError: An `error_class` if the status is not 2xx, or the
+            body is not JSON (context: status_code, url, content_type).
+    """
+    check_ok(response, error_class=error_class, operation=operation)
+    try:
+        return json.loads(response.text, parse_float=Decimal, parse_constant=Decimal)
+    except ValueError:
+        # Not chained: a JSONDecodeError keeps the whole body in its .doc.
+        raise error_class(
+            "Fidelity's response is not JSON",
+            operation=operation,
+            context={
+                "status_code": response.status,
+                "url": response.url,
+                "content_type": response.content_type,
+            },
+        ) from None
+
+
+def json_object(value: object) -> dict[str, object]:
+    """Return `value` as a JSON object, or an empty one if it is not an object.
+
+    >>> json_object({"a": 1})
+    {'a': 1}
+    >>> json_object(None)
+    {}
+    """
+    return cast("dict[str, object]", value) if isinstance(value, dict) else {}

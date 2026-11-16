@@ -5,16 +5,15 @@ Handles account listing, details, holdings, and balance information.
 
 import asyncio
 import csv
-import re
+import json
 import tempfile
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import NamedTuple
-
-from playwright.async_api import Locator
+from typing import NamedTuple, cast
 
 from pyfidelity.config import config
+from pyfidelity.core import _page_fetch
 from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import AccountError, BrowserError
 from pyfidelity.models.account import Account, AccountType
@@ -24,23 +23,36 @@ from pyfidelity.utils.logging import get_logger
 
 logger = get_logger(__name__)
 
-# How often, and how long apart in seconds, _read_balance re-reads a balance
-# cell that does not show an amount yet: about 2 s in all.
-BALANCE_READ_ATTEMPTS = 10
-BALANCE_READ_INTERVAL = 0.2
-
 # Money market and cash core positions. Base symbols: the positions CSV marks a
 # core position with a trailing "**" (FCASH**, SPAXX**), which is stripped before
 # comparing.
 CASH_SYMBOLS = ("FCASH", "SPAXX", "FDRXX", "FDVXX")
 
+# The feature flags the transfer page sends with its own request for the accounts
+# money can move from; they decide which accounts the response lists.
+_ELIGIBILITY_FROM_BODY = {
+    "isAccountV2Enabled": True,
+    "isSE401KEnabled": True,
+    "isPOAEnabled": True,
+    "isBankWireOutModeEnabled": False,
+    "isBankWireOutModeNewEligibleAccountsAPIEnabled": True,
+    "isEFTOutModeEnabled": False,
+    "isRMDHandoffOutModeEnabled": False,
+}
 
-class _ListedAccount(NamedTuple):
-    """An account as the transfer page's "From" dropdown lists it."""
+# Account balance field -> its key in the response's balanceDetail.
+_BALANCE_KEYS = (
+    ("total_value", "totalAcctVal"),
+    ("available_cash", "totalAcctCashToWithdraw"),
+)
+
+
+class _TransferAccount(NamedTuple):
+    """An account as the transfer page's account request lists it."""
 
     number: str
     name: str
-    option_value: str  # the option's value attribute, which selects it
+    balance_detail: dict[str, object]
 
 
 class AsyncAccountModule:
@@ -69,41 +81,6 @@ class AsyncAccountModule:
             browser_manager: AsyncBrowserManager instance for browser operations.
         """
         self.browser = browser_manager
-
-    def _parse_account_number_and_nickname(
-        self, text: str
-    ) -> tuple[str, str] | None:  # TODO refactor
-        """Parse account number and nickname from dropdown option text.
-
-        Extracts account number (in parentheses) and nickname (before parentheses)
-        from dropdown option text using regex patterns.
-
-        Args:
-            text: Raw dropdown option text containing account info.
-
-        Returns:
-            Tuple of (account_number, nickname) if parsing successful, None otherwise.
-
-        Raises:
-            re.error: If regex pattern compilation or matching fails.
-            AttributeError: If string methods fail on invalid input.
-        """
-        if not text:
-            return None
-
-        # Collapse the newlines and indentation the pvd-select shadow DOM emits
-        # around option text. The nickname regex is anchored with ^ and '.' does
-        # not match newlines, so leading whitespace would make every option fail.
-        text = " ".join(text.split())
-
-        # Regex to match account number in parentheses
-        account_match = re.search(r"(?<=\()(Z|\d)\d{6,}(?=\))", text)
-        # Regex to match nickname before parentheses
-        nickname_match = re.search(r"^.+?(?=\()", text)
-
-        if account_match and nickname_match:
-            return account_match.group(0), nickname_match.group(0).strip()
-        return None
 
     def _determine_account_type(self, nickname: str) -> AccountType:  # noqa: PLR0911 -- a return per account type
         """Determine account type from account nickname.
@@ -524,222 +501,152 @@ class AsyncAccountModule:
         # Parse positions from CSV data
         return self._parse_positions_csv(positions_data)
 
-    async def _detect_balance_selectors(self) -> tuple[str, str]:
-        """Determine which transfer-page balance markup the current UI renders.
+    async def _fetch_transfer_accounts(self, operation: str) -> list[_TransferAccount]:
+        """Fetch every account the transfer page lists, with its balances.
 
-        Must be called with an account already selected in the "From" dropdown,
-        since the balances only render after a selection. The current "Move
-        money" UI uses a pvd description list inside the tc-source shadow DOM;
-        the legacy UI used a pvd table.
-
-        Waits once on a selector list covering every variant, then checks which
-        one rendered. A sequential wait per variant would make each non-current
-        layout an expected timeout, logged as an error by @browser_operation.
-
-        Returns:
-            Tuple of (total_value_selector, available_cash_selector).
-
-        Raises:
-            AccountError: If neither markup variant appears.
-        """
-        variants = (
-            ("description-list", "total_account_value", "cash_available_withdraw"),
-            (
-                "table",
-                "total_account_value_legacy",
-                "cash_available_withdraw_legacy",
-            ),
-        )
-        total_selectors = [config.SELECTORS[total_key] for _, total_key, _ in variants]
-
-        def not_found() -> AccountError:
-            return AccountError(
-                "Could not find account balances on the transfer page in any known "
-                "layout. Fidelity likely changed the balance markup.",
-                operation="get_simple_accounts",
-                context={
-                    "url": self.browser.url,
-                    "tried_selectors": total_selectors,
-                },
-            )
-
-        try:
-            await self.browser.wait_for_selector(", ".join(total_selectors))
-        except BrowserError as e:
-            raise not_found() from e
-
-        for variant, total_key, cash_key in variants:
-            if await self.browser.is_visible(config.SELECTORS[total_key]):
-                logger.debug("_detect_balance_selectors: using %s markup", variant)
-                return config.SELECTORS[total_key], config.SELECTORS[cash_key]
-
-        # Matched during the wait, then re-rendered away before the check.
-        raise not_found()
-
-    async def _read_balance(
-        self, selector: str, *, field: str, account_number: str, operation: str
-    ) -> Decimal | None:
-        """Read one balance of the selected account from the transfer page.
-
-        Re-reads the cell for up to BALANCE_READ_ATTEMPTS tries until it shows
-        an amount, since it may still be filling in after the selection.
+        Opens the transfer page for its CSRF token, then makes the page's own
+        request for the accounts money can move from: one response lists them all.
 
         Args:
-            selector: Selector of the balance cell.
-            field: Name of the balance, for the error ("total_value" or
-                "available_cash").
-            account_number: Account the balance belongs to, for the error.
             operation: Name of the calling operation, for logs and errors.
 
         Returns:
-            The balance as a finite Decimal, or None if the cell keeps showing
-            text that is not an amount (e.g. "--", "n/a"): Fidelity shows no
-            amount for this account. Reporting 0 instead would be
+            The accounts in response order.
+
+        Raises:
+            AuthenticationError: If Fidelity sends the page or the request to
+                its login page (context: session_validation_error).
+            AccountError: If the page has no CSRF token (context:
+                csrf_token_missing), Fidelity answers with an HTTP error or a
+                body that is not JSON (context: status_code, url), or the
+                response lists no account.
+            BrowserError: If the request fails or times out in the browser.
+        """
+        await self.browser.goto(config.SUMMARY_URL)
+        await self.browser.wait_for_loading()
+        await self.browser.goto(config.TRANSFER_URL)
+        await self.browser.wait_for_loading()
+        _page_fetch.check_signed_in(self.browser.url, operation=operation)
+
+        token = await _page_fetch.meta_content(self.browser, 'meta[name="csrf-token"]')
+        if not token:
+            raise AccountError(
+                "The transfer page has no CSRF token",
+                operation=operation,
+                context={"url": self.browser.url, "csrf_token_missing": True},
+            )
+
+        response = await _page_fetch.fetch(
+            self.browser,
+            config.TRANSFER_ELIGIBILITY_FROM_URL,
+            headers={"accept": "*/*", "content-type": "application/json", "csrf-token": token},
+            body=json.dumps(_ELIGIBILITY_FROM_BODY),
+            timeout_ms=config.timeouts.account_load,
+        )
+        data = _page_fetch.json_object(
+            _page_fetch.read_json(response, error_class=AccountError, operation=operation)
+        )
+        details = data.get("brokerageAcctDetails")
+        entries = (
+            [_page_fetch.json_object(entry) for entry in cast("list[object]", details)]
+            if isinstance(details, list)
+            else []
+        )
+
+        listed: list[_TransferAccount] = []
+        for entry in entries:
+            number = entry.get("acctNum")
+            if not isinstance(number, str) or not number:
+                continue
+            name = entry.get("acctName")
+            listed.append(
+                _TransferAccount(
+                    number,
+                    name.strip() if isinstance(name, str) else "",
+                    _page_fetch.json_object(entry.get("balanceDetail")),
+                )
+            )
+
+        # An empty list means the response changed shape: fail loudly instead of
+        # returning [].
+        if not listed:
+            raise AccountError(
+                f"Fidelity's account list has no account number in its {len(entries)} entries",
+                operation=operation,
+                context={
+                    "url": response.url,
+                    "status_code": response.status,
+                    "entry_count": len(entries),
+                },
+            )
+
+        logger.debug("%s: Listed %s accounts from %s entries", operation, len(listed), len(entries))
+        return listed
+
+    def _read_balance_field(
+        self, account: _TransferAccount, field: str, key: str, *, operation: str
+    ) -> Decimal | None:
+        """Read one balance of an account from Fidelity's response.
+
+        Args:
+            account: The account, as the response lists it.
+            field: Name of the balance, for the error ("total_value" or
+                "available_cash").
+            key: The balance's key in the account's balanceDetail.
+            operation: Name of the calling operation, for logs and errors.
+
+        Returns:
+            The balance as a finite Decimal, or None if Fidelity reports no
+            amount for it (null, or no such key). Reporting 0 instead would be
             indistinguishable from an empty account.
 
         Raises:
-            AccountError: If the cell is there but stays empty or shows a
-                non-finite amount (e.g. "$NaN", a rendering fault).
-            BrowserError: If the cell never appears within
-                config.timeouts.element_wait; the re-reads do not cover it.
+            AccountError: If Fidelity reports something that is not a finite
+                amount: a string, a boolean, an object or list, NaN or Infinity
+                (context: account_number, field, text, url).
         """
-        text = ""
-        value: Decimal | None = None
-        for attempt in range(BALANCE_READ_ATTEMPTS):
-            if attempt:
-                await asyncio.sleep(BALANCE_READ_INTERVAL)
-            text = await self.browser.get_text(selector)
-            value = self._parse_currency_value(text)
-            if value is not None and value.is_finite():
-                return value
-
-        # The last read decides. BALANCE_READ_ATTEMPTS >= 1, so the loop always
-        # binds text and value; empty text or a non-finite amount raises below.
-        shows_placeholder = value is None and bool(text.strip())
-        if shows_placeholder:
+        value = account.balance_detail.get(key)
+        if value is None:
             logger.warning(
-                "%s: Fidelity shows no %s for an account (%r); reporting it as None",
+                "%s: Fidelity reports no %s for an account; reporting it as None",
                 operation,
                 field,
-                text,
             )
             return None
+        # bool is an int: True must not read as $1.
+        if isinstance(value, int) and not isinstance(value, bool):
+            return Decimal(value)
+        if isinstance(value, Decimal) and value.is_finite():
+            return value
 
+        # A container's repr could carry other account data into the message.
+        text = repr(value) if isinstance(value, (str, bool, Decimal)) else type(value).__name__
         raise AccountError(
-            f"Could not read {field} from the transfer page: {text!r}",
+            f"Could not read {field} from Fidelity's balance response: {text}",
             operation=operation,
             context={
-                "account_number": account_number,
+                "account_number": account.number,
                 "field": field,
                 "text": text,
-                "selector": selector,
-                "url": self.browser.url,
+                "url": config.TRANSFER_ELIGIBILITY_FROM_URL,
             },
         )
-
-    async def _list_transfer_accounts(self, operation: str) -> tuple[Locator, list[_ListedAccount]]:
-        """List the accounts in the transfer page's "From" dropdown.
-
-        Navigates to the transfer page and reads the dropdown's options without
-        selecting any, so no balance is read.
-
-        Args:
-            operation: Name of the calling operation, for logs and errors.
-
-        Returns:
-            Tuple of (dropdown locator, listed accounts in dropdown order).
-
-        Raises:
-            AccountError: If the dropdown has no options, or none of them is
-                an account.
-        """
-        # Navigate to summary page
-        await self.browser.goto(config.SUMMARY_URL)
-        await self.browser.wait_for_loading()
-
-        # Navigate to internal transfers page
-        await self.browser.goto(config.TRANSFER_URL)
-        await self.browser.wait_for_loading()
-        logger.debug(
-            "%s: Current URL after transfer page navigation: %s", operation, self.browser.url
-        )
-
-        # Get account dropdown options
-        account_dropdown = self.browser.get_by_label("From")
-
-        # Get all options from the dropdown
-        options = account_dropdown.locator("option")
-        options = await options.all()
-        logger.debug("%s: Found %s options in 'From' dropdown", operation, len(options))
-
-        # An empty dropdown means the transfer page changed shape (renamed label,
-        # replaced control, or a redirect). Fail loudly instead of returning [].
-        if not options:
-            raise AccountError(
-                "No options found in the transfer page 'From' dropdown",
-                operation=operation,
-                context={
-                    "url": self.browser.url,
-                    "expected_url": config.TRANSFER_URL,
-                    "label": "From",
-                },
-            )
-
-        listed: list[_ListedAccount] = []
-        skipped: list[tuple[str, str]] = []  # (reason, option_text) for options we could not list
-        for option in options:
-            option_text = await option.inner_text()
-            logger.debug("%s: Option text: %r", operation, option_text)
-            parsed = self._parse_account_number_and_nickname(option_text)
-
-            if not parsed:  # Failed to parse account. Likely a placeholder/"More options"
-                skipped.append(("unparsed", " ".join(option_text.split())))
-                logger.debug("%s: Could not parse account from: %r", operation, option_text)
-                continue
-
-            account_number, account_name = parsed
-
-            option_value = await option.get_attribute("value")
-
-            if not option_value:  # If option has no value. Not 100% sure what this does.
-                skipped.append(("no-value", " ".join(option_text.split())))
-                logger.debug("%s: Option has no value attribute: %r", operation, option_text)
-                continue
-
-            listed.append(_ListedAccount(account_number, account_name, option_value))
-
-        # Every option was skipped: the option text format changed, not the page
-        # itself. Surface the samples that failed so the cause is visible.
-        if not listed:
-            raise AccountError(
-                f"Parsed 0 accounts from {len(options)} 'From' dropdown options",
-                operation=operation,
-                context={
-                    "url": self.browser.url,
-                    "option_count": len(options),
-                    "skipped_count": len(skipped),
-                    "skipped_samples": skipped[:10],
-                },
-            )
-
-        logger.debug(
-            "%s: Listed %s accounts, skipped %s options", operation, len(listed), len(skipped)
-        )
-        return account_dropdown, listed
 
     @account_operation("get_account_numbers")
     async def get_account_numbers(self) -> list[str]:
         """Get the number of every account, without reading any balance.
 
         Returns:
-            Account numbers in the transfer page's dropdown order, the same
-            order get_simple_accounts() returns accounts in.
+            Account numbers in the order get_simple_accounts() returns accounts in.
 
         Raises:
-            AccountError: If the account list cannot be retrieved or parsed.
+            AuthenticationError: If Fidelity sends the request to its login page
+                (context: session_validation_error).
+            AccountError: If the account list cannot be retrieved or parsed
+                (context: status_code, url for an HTTP error).
             BrowserError: If browser operations fail.
         """
-        _, listed = await self._list_transfer_accounts("get_account_numbers")
+        listed = await self._fetch_transfer_accounts("get_account_numbers")
         return [account.number for account in listed]
 
     @account_operation("get_simple_accounts")
@@ -750,89 +657,67 @@ class AsyncAccountModule:
 
         Retrieves account list with account numbers, names, types, total values,
         and available cash, but without detailed position information. More
-        efficient than get_accounts() when position data is not needed.
+        efficient than get_accounts() when position data is not needed. One
+        request to Fidelity returns every account and its balances.
 
         Args:
-            allow_unreadable_balances: If True, a balance that stays empty or is
-                not a finite amount does not raise: it is None, and the
-                account's balance_errors maps its field name to the AccountError
-                that would have been raised. Every account is returned, unless
-                a balance cell never appears: that still raises BrowserError.
+            allow_unreadable_balances: If True, a balance Fidelity reports as
+                something other than an amount does not raise: it is None, and
+                the account's balance_errors maps its field name to the
+                AccountError that would have been raised. It does not cover a
+                failed request, which raises either way.
 
         Returns:
             List of Account objects with basic account information and balances.
-            A balance is None when Fidelity shows no amount for it (e.g. "--");
-            the account is still listed and its balance_errors does not name
-            the field. A balance that shows no amount is re-read first, up to
-            BALANCE_READ_ATTEMPTS times, BALANCE_READ_INTERVAL seconds apart.
+            A balance is None when Fidelity reports no amount for it; the
+            account is still listed and its balance_errors does not name the
+            field.
 
         Raises:
-            AccountError: If account data cannot be retrieved or parsed,
-                including, unless allow_unreadable_balances is True, when any
-                account's total value or available cash stays empty or is not a
-                finite amount (context: account_number, field, text).
-            BrowserError: If browser operations fail, including when a balance
-                cell never appears, with or without allow_unreadable_balances.
+            AuthenticationError: If Fidelity sends the request to its login page
+                (context: session_validation_error).
+            AccountError: If account data cannot be retrieved or parsed
+                (context: status_code, url for an HTTP error), including, unless
+                allow_unreadable_balances is True, when Fidelity reports any
+                account's total value or available cash as something other than
+                a finite amount (context: account_number, field, text).
+            BrowserError: If browser operations fail, including when the request
+                times out.
         """
-        account_dropdown, listed = await self._list_transfer_accounts("get_simple_accounts")
+        listed = await self._fetch_transfer_accounts("get_simple_accounts")
 
         accounts: list[Account] = []
-        balance_selectors = None  # resolved lazily, see _detect_balance_selectors
         for listed_account in listed:
-            account_number = listed_account.number
-            account_type = self._determine_account_type(listed_account.name)
-
-            await account_dropdown.select_option(listed_account.option_value)
-            # await self.browser.select_option(from_selector, option_value)
-            await asyncio.sleep(0.1)  # Wait for balance to update
-
-            # Detect the balance markup once, on the first selected account. The
-            # balances only render after a selection, so this cannot be done
-            # before the loop, and probing every option would cost one timeout
-            # per account.
-            if balance_selectors is None:
-                balance_selectors = await self._detect_balance_selectors()
-            total_selector, cash_selector = balance_selectors
-
             balances: dict[str, Decimal | None] = {}
             balance_errors: dict[str, AccountError] = {}
-            for field, selector in (
-                ("total_value", total_selector),
-                ("available_cash", cash_selector),
-            ):
+            for field, key in _BALANCE_KEYS:
                 try:
-                    balances[field] = await self._read_balance(
-                        selector,
-                        field=field,
-                        account_number=account_number,
-                        operation="get_simple_accounts",
+                    balances[field] = self._read_balance_field(
+                        listed_account, field, key, operation="get_simple_accounts"
                     )
                 except AccountError as e:
                     if not allow_unreadable_balances:
                         raise
                     logger.warning(
-                        "get_simple_accounts: could not read %s for an account (%r); reporting it as None",
+                        "get_simple_accounts: could not read %s for an account (%s); reporting it as None",
                         field,
                         e.context["text"],
                     )
                     balances[field] = None
                     balance_errors[field] = e
 
-            # Construct Account object
-            account = Account(
-                account_number,
-                listed_account.name,
-                account_type,
-                balances["total_value"],
-                balances["available_cash"],
-                last_updated=datetime.now(UTC),
-                balance_errors=balance_errors,
+            accounts.append(
+                Account(
+                    listed_account.number,
+                    listed_account.name,
+                    self._determine_account_type(listed_account.name),
+                    balances["total_value"],
+                    balances["available_cash"],
+                    last_updated=datetime.now(UTC),
+                    balance_errors=balance_errors,
+                )
             )
 
-            # Add to accounts list
-            accounts.append(account)
-
-        # Return accounts
         return accounts
 
     @account_operation("get_accounts")
@@ -851,6 +736,8 @@ class AsyncAccountModule:
             Balances are as get_simple_accounts() reports them.
 
         Raises:
+            AuthenticationError: If Fidelity sends the account request to its
+                login page, as get_simple_accounts() raises it.
             AccountError: If account or position data cannot be retrieved or
                 parsed, as get_simple_accounts() and get_positions() raise it.
             BrowserError: If browser operations fail, as get_simple_accounts()

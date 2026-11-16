@@ -521,27 +521,28 @@ class FidelityAsyncClient:
         and detailed position/holdings data for each account.
 
         Args:
-            allow_unreadable_balances: If True, a balance that stays empty or is
-                not a finite amount does not raise: it is None, and the
-                account's balance_errors maps its field name to the AccountError
-                that would have been raised. Every account is returned, unless
-                a balance cell never appears: that still raises BrowserError.
+            allow_unreadable_balances: If True, a balance Fidelity reports as
+                something other than an amount does not raise: it is None, and
+                the account's balance_errors maps its field name to the
+                AccountError that would have been raised. It does not cover a
+                failed request, which raises either way.
 
         Returns:
             List of Account objects with complete account and position information.
-            A balance is None when Fidelity shows no amount for it (e.g. "--");
-            its field is then not in the account's balance_errors.
-            A balance that shows no amount is re-read first, as
-            AsyncAccountModule.get_simple_accounts() describes.
+            A balance is None when Fidelity reports no amount for it; its field
+            is then not in the account's balance_errors.
 
         Raises:
-            AuthenticationError: If not authenticated.
-            AccountError: If account or position data cannot be retrieved or parsed,
-                including, unless allow_unreadable_balances is True, when an
-                account's total value or available cash stays empty or is not a
-                finite amount (context: account_number, field, text).
-            BrowserError: If browser operations fail, including when a balance
-                cell never appears, with or without allow_unreadable_balances.
+            AuthenticationError: If not authenticated, or if Fidelity sends the
+                account request to its login page (context:
+                session_validation_error).
+            AccountError: If account or position data cannot be retrieved or parsed
+                (context: status_code, url for an HTTP error), including, unless
+                allow_unreadable_balances is True, when Fidelity reports an
+                account's total value or available cash as something other than
+                a finite amount (context: account_number, field, text).
+            BrowserError: If browser operations fail, including when the account
+                request times out.
         """
         if not self.is_authenticated:
             raise AuthenticationError("Cannot get accounts: not authenticated")
@@ -560,19 +561,20 @@ class FidelityAsyncClient:
 
         Returns:
             List of Account objects with basic account information and balances.
-            A balance is None when Fidelity shows no amount for it (e.g. "--");
-            its field is then not in the account's balance_errors.
-            A balance that shows no amount is re-read first, as
-            AsyncAccountModule.get_simple_accounts() describes.
+            A balance is None when Fidelity reports no amount for it; its field
+            is then not in the account's balance_errors.
 
         Raises:
-            AuthenticationError: If not authenticated.
-            AccountError: If account data cannot be retrieved or parsed,
-                including, unless allow_unreadable_balances is True, when an
-                account's total value or available cash stays empty or is not a
-                finite amount (context: account_number, field, text).
-            BrowserError: If browser operations fail, including when a balance
-                cell never appears, with or without allow_unreadable_balances.
+            AuthenticationError: If not authenticated, or if Fidelity sends the
+                account request to its login page (context:
+                session_validation_error).
+            AccountError: If account data cannot be retrieved or parsed
+                (context: status_code, url for an HTTP error), including, unless
+                allow_unreadable_balances is True, when Fidelity reports an
+                account's total value or available cash as something other than
+                a finite amount (context: account_number, field, text).
+            BrowserError: If browser operations fail, including when the account
+                request times out.
         """
         if not self.is_authenticated:
             raise AuthenticationError("Cannot get simple accounts: not authenticated")
@@ -587,7 +589,9 @@ class FidelityAsyncClient:
             Account numbers in the order get_simple_accounts() returns accounts.
 
         Raises:
-            AuthenticationError: If not authenticated.
+            AuthenticationError: If not authenticated, or if Fidelity sends the
+                account request to its login page (context:
+                session_validation_error).
             AccountError: If the account list cannot be retrieved or parsed.
             BrowserError: If browser operations fail.
         """

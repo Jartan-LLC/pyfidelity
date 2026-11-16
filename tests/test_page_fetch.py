@@ -1,0 +1,197 @@
+"""Unit tests for the calls pyfidelity makes with fetch() inside the logged-in page.
+
+These tests run offline - page.evaluate is mocked, no credentials.
+"""
+
+from decimal import Decimal
+from typing import Any
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from playwright.async_api import Error as PlaywrightError
+
+from pyfidelity.config import config
+from pyfidelity.core import _page_fetch
+from pyfidelity.core._page_fetch import FetchResponse
+from pyfidelity.exceptions import AccountError, AuthenticationError, BrowserError, TradingError
+
+pytestmark = pytest.mark.unit
+
+URL = config.TRADE_QUOTE_URL
+
+
+def browser_answering(result: Any) -> Mock:
+    """A browser whose page's evaluate returns `result`, or raises it if it is an exception."""
+    browser = Mock(url=config.SUMMARY_URL)
+    if isinstance(result, BaseException):
+        browser.page.evaluate = AsyncMock(side_effect=result)
+    else:
+        browser.page.evaluate = AsyncMock(return_value=result)
+    return browser
+
+
+def answer(status: int = 200, text: str = "{}", url: str = URL) -> dict[str, Any]:
+    return {
+        "timedOut": False,
+        "status": status,
+        "contentType": "application/json",
+        "url": url,
+        "text": text,
+    }
+
+
+def response(status: int = 200, text: str = "{}", url: str = URL) -> FetchResponse:
+    return FetchResponse(status=status, content_type="application/json", url=url, text=text)
+
+
+@pytest.mark.asyncio
+async def test_fetch_posts_a_body_and_returns_the_response():
+    """A call with a body is a POST; the response comes back as the page saw it."""
+    browser = browser_answering(answer(201, '{"a": 1}', url=f"{URL}?after=redirect"))
+
+    result = await _page_fetch.fetch(
+        browser, URL, headers={"x-csrf-token": "t"}, body='{"symbols": "NOK"}', timeout_ms=1234
+    )
+
+    assert result == FetchResponse(201, "application/json", f"{URL}?after=redirect", '{"a": 1}')
+    (_script, arg) = browser.page.evaluate.await_args.args
+    assert arg == {
+        "url": URL,
+        "method": "POST",
+        "headers": {"x-csrf-token": "t"},
+        "body": '{"symbols": "NOK"}',
+        "timeoutMs": 1234,
+    }
+
+
+@pytest.mark.asyncio
+async def test_fetch_without_a_body_is_a_get_with_the_element_wait():
+    """Without a body the call is a GET, and it times out after config.timeouts.element_wait."""
+    browser = browser_answering(answer())
+
+    await _page_fetch.fetch(browser, URL)
+
+    (_script, arg) = browser.page.evaluate.await_args.args
+    assert arg["method"] == "GET"
+    assert arg["headers"] == {}
+    assert arg["body"] is None
+    assert arg["timeoutMs"] == config.timeouts.element_wait
+
+
+@pytest.mark.asyncio
+async def test_a_call_that_times_out_raises_browser_error():
+    """A timeout in the page raises BrowserError marked as a timeout."""
+    browser = browser_answering({"timedOut": True})
+
+    with pytest.raises(BrowserError) as excinfo:
+        await _page_fetch.fetch(browser, URL, timeout_ms=50)
+
+    assert excinfo.value.context == {"url": URL, "timeout": True, "timeout_ms": 50}
+
+
+@pytest.mark.asyncio
+async def test_a_call_the_page_fails_raises_browser_error():
+    """A failed evaluate (navigation, network error) raises BrowserError with the URL."""
+    failure = PlaywrightError("TypeError: NetworkError when attempting to fetch resource.")
+    browser = browser_answering(failure)
+
+    with pytest.raises(BrowserError) as excinfo:
+        await _page_fetch.fetch(browser, URL)
+
+    assert excinfo.value.context == {"url": URL, "playwright_error": "Error"}
+    assert excinfo.value.__cause__ is failure
+
+
+@pytest.mark.asyncio
+async def test_a_browser_without_a_page_raises_browser_error():
+    """Before the browser starts, no call is attempted."""
+    browser = Mock(page=None)
+
+    with pytest.raises(BrowserError) as excinfo:
+        await _page_fetch.fetch(browser, URL)
+
+    assert excinfo.value.context["not_initialized"] is True
+
+
+@pytest.mark.asyncio
+async def test_meta_content_passes_the_selector():
+    """The lookup returns what the page found for the selector."""
+    browser = browser_answering("token")
+
+    assert await _page_fetch.meta_content(browser, 'meta[name="csrf-token"]') == "token"
+    assert browser.page.evaluate.await_args.args[1] == 'meta[name="csrf-token"]'
+
+
+def test_read_json_keeps_exact_numbers():
+    """Decimals keep the digits sent; integers stay int; NaN is a non-finite Decimal."""
+    data = _page_fetch.read_json(
+        response(text='{"a": 0.1, "b": 1234567.89, "c": 7, "d": NaN}'),
+        error_class=AccountError,
+        operation="op",
+    )
+
+    fields = _page_fetch.json_object(data)
+    nan = fields.pop("d")
+    assert fields == {"a": Decimal("0.1"), "b": Decimal("1234567.89"), "c": 7}
+    assert isinstance(fields["c"], int)
+    assert isinstance(nan, Decimal)
+    assert nan.is_nan()
+
+
+@pytest.mark.parametrize("error_class", [AccountError, TradingError])
+@pytest.mark.parametrize("status", [199, 302, 404, 500])
+def test_an_http_error_raises_the_callers_error(
+    error_class: type[AccountError | TradingError], status: int
+):
+    """A status outside 2xx raises the caller's error class with the status and URL."""
+    with pytest.raises(error_class) as excinfo:
+        _page_fetch.read_json(response(status=status), error_class=error_class, operation="op")
+
+    assert excinfo.value.context == {"status_code": status, "url": URL}
+    assert excinfo.value.operation == "op"
+
+
+def test_a_body_that_is_not_json_raises_without_the_body():
+    """The error neither chains the decode error, which holds the body, nor quotes it."""
+    with pytest.raises(TradingError) as excinfo:
+        _page_fetch.read_json(
+            response(text="<html>Z12345678</html>"), error_class=TradingError, operation="op"
+        )
+
+    assert excinfo.value.__cause__ is None
+    assert excinfo.value.__suppress_context__ is True
+    assert "Z12345678" not in str(excinfo.value)
+    assert "Z12345678" not in repr(excinfo.value.context)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://digital.fidelity.com/prgw/digital/login/full-page?AuthRedUrl=x",
+        "https://digital.fidelity.com/prgw/digital/signin/retail",
+    ],
+)
+def test_a_redirect_to_login_raises_authentication_error(url: str):
+    """A call that ends on a login page means the session is signed out, whatever the status."""
+    with pytest.raises(AuthenticationError) as excinfo:
+        _page_fetch.check_ok(response(url=url), error_class=AccountError, operation="op")
+
+    assert excinfo.value.context == {
+        "session_validation_error": True,
+        "reason": "redirected_to_login",
+        "url": url,
+        "status_code": 200,
+    }
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        config.TRANSFER_URL,
+        config.TRANSFER_ELIGIBILITY_FROM_URL,
+        "https://digital.fidelity.com/ftgw/digital/portfolio/summary?next=/login",
+    ],
+)
+def test_other_urls_are_not_login_pages(url: str):
+    """Only the path decides; a query naming login does not."""
+    assert not _page_fetch.is_login_url(url)

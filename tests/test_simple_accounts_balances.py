@@ -1,15 +1,18 @@
-"""Unit tests for the balances get_simple_accounts reads from the transfer page.
+"""Unit tests for the accounts and balances get_simple_accounts reads from Fidelity.
 
-A balance is never reported as a made-up $0: an amount is a Decimal, a balance
-Fidelity shows as a placeholder ("--") is None, and a cell that stays empty or
-shows a non-finite amount fails the call, or, with allow_unreadable_balances,
-is None with its error kept in the account's balance_errors.
+The transfer page's own request lists every account with its balances. A balance is
+never reported as a made-up $0: an amount is an exact Decimal, a balance Fidelity
+reports without an amount (null, or no key) is None, and anything else fails the
+call, or, with allow_unreadable_balances, is None with its error kept in the
+account's balance_errors. A failed request fails the call either way.
 
-These tests run offline - no real browser, no credentials.
+These tests run offline - the page's fetch() is mocked, no credentials. Account
+numbers and amounts are made up.
 """
 
 import logging
 from decimal import Decimal
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -21,168 +24,177 @@ from pyfidelity.core.accounts import AsyncAccountModule
 from pyfidelity.exceptions import AccountError, AuthenticationError, BrowserError
 from pyfidelity.models.account import Account, AccountType
 
-TOTAL = config.SELECTORS["total_account_value"]
-CASH = config.SELECTORS["cash_available_withdraw"]
-URL = "https://example.test/transfer"
+CSRF = "csrf-token-value"
+LOGIN_URL = "https://digital.fidelity.com/prgw/digital/login/full-page?AuthRedUrl=x"
 
-PLACEHOLDERS = ["--", "n/a"]
-UNREADABLE = ["", "   ", "$NaN", "Infinity", "-Inf"]
+# Raw JSON values a balance field can hold that are not amounts.
+UNREADABLE = ['"1,234.56"', '""', "true", "false", "NaN", "Infinity", "-Infinity", '{"a": 1}', "[]"]
 
 
-@pytest.fixture(autouse=True)
-def no_balance_wait(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Re-read balance cells without sleeping between tries."""
-    monkeypatch.setattr(accounts_module, "BALANCE_READ_INTERVAL", 0)
+def entry(
+    number: str,
+    total: str | None = "100.00",
+    cash: str | None = "10.00",
+    *,
+    name: str = "Individual",
+) -> str:
+    """One account of the response, as JSON text. A balance given as None is left out;
+    other balances are raw JSON values ("12.5", "null", '"text"')."""
+    fields: list[str] = []
+    if total is not None:
+        fields.append(f'"totalAcctVal": {total}')
+    if cash is not None:
+        fields.append(f'"totalAcctCashToWithdraw": {cash}')
+    return (
+        f'{{"acctNum": "{number}", "acctName": "{name}", "balanceDetail": {{{", ".join(fields)}}}}}'
+    )
+
+
+def body(*entries: str) -> str:
+    """A response body listing the given accounts."""
+    return f'{{"brokerageAcctDetails": [{", ".join(entries)}], "cryptoAcctDetails": []}}'
 
 
 def transfer_page(
-    *accounts: tuple[str, dict[str, list[str]]],
+    text: str,
+    *,
+    status: int = 200,
+    response_url: str = config.TRANSFER_ELIGIBILITY_FROM_URL,
+    token: str | None = CSRF,
+    page_url: str = config.TRANSFER_URL,
 ) -> tuple[AsyncAccountModule, Mock]:
-    """
-    An account module whose transfer page lists the given accounts.
-
-    Each account is (number, {selector: texts}). The page shows the selected
-    account's texts one read at a time, repeating the last one, as a cell that
-    fills in after the selection would.
-    """
-    options: list[Mock] = []
-    shown: dict[str, dict[str, list[str]]] = {}
-    for index, (number, texts) in enumerate(accounts):
-        option = Mock()
-        option.inner_text = AsyncMock(return_value=f"Individual ({number})")
-        option.get_attribute = AsyncMock(return_value=str(index))
-        options.append(option)
-        shown[str(index)] = {selector: list(seq) for selector, seq in texts.items()}
-
-    selected: dict[str, dict[str, list[str]]] = {}
-
-    async def select_option(value: str) -> None:
-        selected["texts"] = shown[value]
-
-    async def get_text(selector: str) -> str:
-        texts = selected["texts"][selector]
-        return texts.pop(0) if len(texts) > 1 else texts[0]
-
-    def shows(selector: str) -> bool:
-        return selector == TOTAL
-
-    dropdown = Mock()
-    dropdown.locator.return_value.all = AsyncMock(return_value=options)
-    dropdown.select_option = AsyncMock(side_effect=select_option)
-
-    browser = Mock(url=URL)
+    """An account module whose transfer page answers its account request with `text`."""
+    browser = Mock(url=page_url)
     browser.goto = AsyncMock()
     browser.wait_for_loading = AsyncMock()
-    browser.get_by_label.return_value = dropdown
-    browser.wait_for_selector = AsyncMock()
-    browser.is_visible = AsyncMock(side_effect=shows)
-    browser.get_text = AsyncMock(side_effect=get_text)
+    browser.requests = []
+
+    async def evaluate(script: str, arg: Any) -> Any:
+        if isinstance(arg, str):  # the CSRF meta tag lookup
+            return token
+        browser.requests.append(arg)
+        return {
+            "timedOut": False,
+            "status": status,
+            "contentType": "application/json",
+            "url": response_url,
+            "text": text,
+        }
+
+    browser.page.evaluate = AsyncMock(side_effect=evaluate)
     return AsyncAccountModule(browser), browser
 
 
-def one_account(total: str, cash: str) -> tuple[AsyncAccountModule, Mock]:
-    """A transfer page with one account showing these balance texts."""
-    return transfer_page(("Z12345678", {TOTAL: [total], CASH: [cash]}))
+def one_account(total: str | None, cash: str | None) -> tuple[AsyncAccountModule, Mock]:
+    """A transfer page listing one account with these raw JSON balances."""
+    return transfer_page(body(entry("Z12345678", total, cash)))
 
 
 @pytest.mark.unit
 @pytest.mark.accounts
 @pytest.mark.asyncio
-async def test_readable_balances_are_reported():
-    """Amounts, including negatives in parentheses, become Decimal balances."""
-    module, _ = one_account("$1,234.56", "($500.00)")
+@pytest.mark.parametrize(
+    ("total", "cash", "expected_total", "expected_cash"),
+    [
+        ("1234567.89", "0.1", Decimal("1234567.89"), Decimal("0.1")),
+        ("1000", "0", Decimal(1000), Decimal(0)),
+        ("0.00", "-500.25", Decimal("0.00"), Decimal("-500.25")),
+        ("1E+2", "12.345678901234567890", Decimal("1E+2"), Decimal("12.345678901234567890")),
+    ],
+)
+async def test_balances_keep_the_exact_amount_sent(
+    total: str, cash: str, expected_total: Decimal, expected_cash: Decimal
+):
+    """Amounts become Decimals with the digits Fidelity sent, never via a float."""
+    module, _ = one_account(total, cash)
 
     (account,) = await module.get_simple_accounts()
 
     assert account.account_number == "Z12345678"
-    assert account.total_value == Decimal("1234.56")
-    assert account.available_cash == Decimal("-500.00")
+    assert account.total_value == expected_total
+    assert account.available_cash == expected_cash
+    assert str(account.available_cash) == str(expected_cash)
+    assert account.balance_errors == {}
 
 
 @pytest.mark.unit
 @pytest.mark.accounts
 @pytest.mark.asyncio
-async def test_a_zero_balance_is_reported():
-    """A real $0.00 is an amount, not an unreadable cell."""
-    module, _ = one_account("$0.00", "$0.00")
+async def test_name_and_type_come_from_the_account_name():
+    """The account's name is Fidelity's acctName, and its type is read from it."""
+    module, _ = transfer_page(
+        body(
+            entry("Z11111111", name="ROTH IRA"),
+            entry("Z22222222", name=" Joint WROS "),
+            '{"acctNum": "Z33333333", "balanceDetail": {}}',
+        )
+    )
 
-    (account,) = await module.get_simple_accounts()
+    accounts = await module.get_simple_accounts()
 
-    assert account.total_value == Decimal(0)
-    assert account.available_cash == Decimal(0)
-
-
-@pytest.mark.unit
-@pytest.mark.accounts
-@pytest.mark.asyncio
-async def test_a_balance_that_fills_in_late_is_read():
-    """A cell that is empty, then shows "--", then an amount, gives the amount."""
-    module, _ = transfer_page(("Z12345678", {TOTAL: ["", "--", "$1,234.56"], CASH: ["$500.00"]}))
-
-    (account,) = await module.get_simple_accounts()
-
-    assert account.total_value == Decimal("1234.56")
-    assert account.available_cash == Decimal("500.00")
+    assert [(a.account_name, a.account_type) for a in accounts] == [
+        ("ROTH IRA", AccountType.ROTH_IRA),
+        ("Joint WROS", AccountType.JOINT),
+        ("", AccountType.OTHER),
+    ]
 
 
 @pytest.mark.unit
 @pytest.mark.accounts
 @pytest.mark.asyncio
-@pytest.mark.parametrize("text", PLACEHOLDERS)
-async def test_a_balance_fidelity_does_not_show_is_none(
-    text: str, caplog: pytest.LogCaptureFixture
-):
-    """A cell that keeps showing a placeholder is None, not $0, and is logged."""
-    module, browser = one_account(text, "$500.00")
+@pytest.mark.parametrize(
+    "account",
+    [
+        entry("Z12345678", "null", "10.00"),
+        entry("Z12345678", None, "10.00"),
+        '{"acctNum": "Z12345678", "acctName": "Individual", '
+        '"balanceDetail": {"totalAcctVal": null, "totalAcctCashToWithdraw": 10.00}}',
+    ],
+    ids=["null", "absent", "null-literal"],
+)
+async def test_a_balance_without_an_amount_is_none(account: str, caplog: pytest.LogCaptureFixture):
+    """A balance Fidelity reports without an amount is None, not $0, with no error kept,
+    and the warning does not name the account."""
+    module, _ = transfer_page(body(account))
 
     with caplog.at_level(logging.WARNING, logger=accounts_module.__name__):
-        (account,) = await module.get_simple_accounts()
+        (account_read,) = await module.get_simple_accounts()
 
-    assert account.total_value is None
-    assert account.available_cash == Decimal("500.00")
-    assert browser.get_text.await_count == (accounts_module.BALANCE_READ_ATTEMPTS + 1)
+    assert account_read.total_value is None
+    assert account_read.available_cash == Decimal("10.00")
+    assert account_read.balance_errors == {}
     (record,) = [r for r in caplog.records if r.name == accounts_module.__name__]
     assert record.levelno == logging.WARNING
     assert "total_value" in record.getMessage()
-    assert repr(text) in record.getMessage()
+    assert "5678" not in record.getMessage()
 
 
 @pytest.mark.unit
 @pytest.mark.accounts
 @pytest.mark.asyncio
-async def test_cash_that_fills_in_late_is_read():
-    """A cash cell that is empty at first gives the amount it then shows."""
-    module, _ = transfer_page(("Z12345678", {TOTAL: ["$1,234.56"], CASH: ["", "", "$500.00"]}))
+@pytest.mark.parametrize("detail", ["", ', "balanceDetail": null', ', "balanceDetail": "n/a"'])
+async def test_an_account_without_balance_detail_has_none_balances(detail: str):
+    """An account with no balanceDetail object is listed with None balances."""
+    module, _ = transfer_page(body(f'{{"acctNum": "Z12345678", "acctName": "Individual"{detail}}}'))
 
     (account,) = await module.get_simple_accounts()
 
-    assert account.total_value == Decimal("1234.56")
-    assert account.available_cash == Decimal("500.00")
-
-
-@pytest.mark.unit
-@pytest.mark.accounts
-@pytest.mark.asyncio
-async def test_a_placeholder_that_turns_empty_raises():
-    """The last read decides: a cell that goes from "--" to empty raises."""
-    module, _ = transfer_page(("Z12345678", {TOTAL: ["--", ""], CASH: ["$500.00"]}))
-
-    with pytest.raises(AccountError) as excinfo:
-        await module.get_simple_accounts()
-
-    assert excinfo.value.context["field"] == "total_value"
-    assert excinfo.value.context["text"] == ""
+    assert (account.total_value, account.available_cash) == (None, None)
+    assert account.balance_errors == {}
 
 
 @pytest.mark.unit
 @pytest.mark.accounts
 @pytest.mark.asyncio
 async def test_an_account_without_balances_keeps_the_others():
-    """A "--" account is listed with None balances, between readable accounts."""
+    """An account with null balances is listed with None balances, between the others,
+    in response order."""
     module, _ = transfer_page(
-        ("Z11111111", {TOTAL: ["$100.00"], CASH: ["$10.00"]}),
-        ("222222222", {TOTAL: ["--"], CASH: ["--"]}),
-        ("Z33333333", {TOTAL: ["$300.00"], CASH: ["$30.00"]}),
+        body(
+            entry("Z11111111", "100.00", "10.00"),
+            entry("222222222", "null", "null"),
+            entry("Z33333333", "300.00", "30.00"),
+        )
     )
 
     accounts = await module.get_simple_accounts()
@@ -197,39 +209,46 @@ async def test_an_account_without_balances_keeps_the_others():
 @pytest.mark.unit
 @pytest.mark.accounts
 @pytest.mark.asyncio
-@pytest.mark.parametrize("text", UNREADABLE)
-async def test_unreadable_total_raises(text: str):
-    """A total that stays empty or is not finite raises instead of reading as $0."""
-    module, _ = one_account(text, "$500.00")
+@pytest.mark.parametrize("value", UNREADABLE)
+@pytest.mark.parametrize("field", ["total_value", "available_cash"])
+async def test_a_balance_that_is_not_an_amount_raises(field: str, value: str):
+    """A string, a boolean, NaN, Infinity or a container raises instead of reading as $0."""
+    if field == "total_value":
+        module, _ = one_account(value, "10.00")
+    else:
+        module, _ = one_account("100.00", value)
 
     with pytest.raises(AccountError) as excinfo:
         await module.get_simple_accounts()
 
     context = excinfo.value.context
-    assert context["field"] == "total_value"
-    assert context["text"] == text
+    assert context["field"] == field
     assert context["account_number"] == "Z12345678"
-    assert context["selector"] == TOTAL
-    assert context["url"] == URL
+    assert context["url"] == config.TRANSFER_ELIGIBILITY_FROM_URL
+    assert context["text"]
 
 
 @pytest.mark.unit
 @pytest.mark.accounts
 @pytest.mark.asyncio
-@pytest.mark.parametrize("text", UNREADABLE)
-async def test_unreadable_cash_raises(text: str):
-    """Cash that stays empty or is not finite raises instead of reading as $0."""
-    module, _ = one_account("$1,234.56", text)
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        ('"1,234.56"', "'1,234.56'"),
+        ("true", "True"),
+        ("NaN", "Decimal('NaN')"),
+        ('{"a": 1}', "dict"),
+    ],
+)
+async def test_an_unreadable_balance_names_what_fidelity_sent(value: str, text: str):
+    """The error's text shows a scalar's repr and only a container's type."""
+    module, _ = one_account(value, "10.00")
 
     with pytest.raises(AccountError) as excinfo:
         await module.get_simple_accounts()
 
-    context = excinfo.value.context
-    assert context["field"] == "available_cash"
-    assert context["text"] == text
-    assert context["account_number"] == "Z12345678"
-    assert context["selector"] == CASH
-    assert context["url"] == URL
+    assert excinfo.value.context["text"] == text
+    assert text in str(excinfo.value)
 
 
 @pytest.mark.unit
@@ -237,7 +256,7 @@ async def test_unreadable_cash_raises(text: str):
 @pytest.mark.asyncio
 async def test_get_accounts_raises_on_an_unreadable_balance():
     """get_accounts fails before downloading positions."""
-    module, _ = one_account("", "$500.00")
+    module, _ = one_account('""', "10.00")
     get_positions = AsyncMock()
     module.get_positions = get_positions
 
@@ -250,9 +269,9 @@ async def test_get_accounts_raises_on_an_unreadable_balance():
 @pytest.mark.unit
 @pytest.mark.accounts
 @pytest.mark.asyncio
-async def test_get_accounts_reports_a_balance_fidelity_does_not_show_as_none():
+async def test_get_accounts_reports_a_balance_without_an_amount_as_none():
     """get_accounts keeps the account, with its positions, and a None balance."""
-    module, _ = one_account("--", "$500.00")
+    module, _ = one_account("null", "500.00")
     positions = [Mock()]
     module.get_positions = AsyncMock(return_value={"Z12345678": positions})
 
@@ -266,31 +285,50 @@ async def test_get_accounts_reports_a_balance_fidelity_does_not_show_as_none():
 @pytest.mark.unit
 @pytest.mark.accounts
 @pytest.mark.asyncio
-async def test_get_account_numbers_reads_no_balance():
-    """Account numbers come from the dropdown alone, in its order."""
-    module, browser = transfer_page(
-        ("Z11111111", {TOTAL: [""], CASH: [""]}),
-        ("Z22222222", {TOTAL: [""], CASH: [""]}),
-    )
+async def test_the_request_is_the_transfer_pages_own():
+    """One POST to the account endpoint, with the page's CSRF token and its feature flags,
+    after opening the transfer page."""
+    module, browser = one_account("1.00", "1.00")
 
-    assert await module.get_account_numbers() == ["Z11111111", "Z22222222"]
-    browser.get_text.assert_not_awaited()
-    browser.get_by_label.return_value.select_option.assert_not_awaited()
+    await module.get_simple_accounts()
+
+    assert [call.args[0] for call in browser.goto.await_args_list] == [
+        config.SUMMARY_URL,
+        config.TRANSFER_URL,
+    ]
+    (request,) = browser.requests
+    assert request["url"] == config.TRANSFER_ELIGIBILITY_FROM_URL
+    assert request["method"] == "POST"
+    assert request["headers"]["csrf-token"] == CSRF
+    assert request["headers"]["content-type"] == "application/json"
+    assert request["body"] == (
+        '{"isAccountV2Enabled": true, "isSE401KEnabled": true, "isPOAEnabled": true, '
+        '"isBankWireOutModeEnabled": false, "isBankWireOutModeNewEligibleAccountsAPIEnabled": true, '
+        '"isEFTOutModeEnabled": false, "isRMDHandoffOutModeEnabled": false}'
+    )
+    assert request["timeoutMs"] == config.timeouts.account_load
 
 
 @pytest.mark.unit
 @pytest.mark.accounts
 @pytest.mark.asyncio
-async def test_get_current_price_without_an_account_ignores_unreadable_balances():
-    """The quote uses the first listed account, whatever its balances show."""
-    client = FidelityAsyncClient()
-    client.auth = Mock(is_authenticated=True)
-    client.accounts, _ = one_account("", "$NaN")
-    client.trading = Mock(get_current_price=AsyncMock(return_value=Decimal("1.23")))
+async def test_get_account_numbers_reads_no_balance():
+    """Account numbers come in response order, and an unreadable balance raises nothing."""
+    module, _ = transfer_page(
+        body(
+            entry("Z11111111", '"x"', "NaN"),
+            entry("Z22222222", "1.00", "1.00"),
+            '{"acctName": "no number"}',
+            '{"acctNum": "", "acctName": "empty number"}',
+            entry("Z33333333", "null", "null"),
+        )
+    )
 
-    assert await client.get_current_price("AAPL") == Decimal("1.23")
+    numbers = await module.get_account_numbers()
 
-    client.trading.get_current_price.assert_awaited_once_with("AAPL", "Z12345678")
+    assert numbers == ["Z11111111", "Z22222222", "Z33333333"]
+    accounts = await module.get_simple_accounts(allow_unreadable_balances=True)
+    assert [a.account_number for a in accounts] == numbers
 
 
 @pytest.mark.unit
@@ -299,9 +337,11 @@ async def test_get_current_price_without_an_account_ignores_unreadable_balances(
 async def test_allowed_unreadable_balance_keeps_every_account(caplog: pytest.LogCaptureFixture):
     """The unreadable total is None, its error is kept, the others read as usual."""
     module, _ = transfer_page(
-        ("Z11111111", {TOTAL: ["$100.00"], CASH: ["$10.00"]}),
-        ("Z22222222", {TOTAL: [""], CASH: ["$20.00"]}),
-        ("Z33333333", {TOTAL: ["$300.00"], CASH: ["$30.00"]}),
+        body(
+            entry("Z11111111", "100.00", "10.00"),
+            entry("Z22222222", '"--"', "20.00"),
+            entry("Z33333333", "300.00", "30.00"),
+        )
     )
 
     with caplog.at_level(logging.WARNING, logger=accounts_module.__name__):
@@ -318,39 +358,12 @@ async def test_allowed_unreadable_balance_keeps_every_account(caplog: pytest.Log
     assert isinstance(error, AccountError)
     assert accounts[1].balance_errors == {"total_value": error}
     assert error.context["field"] == "total_value"
-    assert error.context["text"] == ""
+    assert error.context["text"] == "'--'"
     assert error.context["account_number"] == "Z22222222"
-    assert error.context["selector"] == TOTAL
     (record,) = [r for r in caplog.records if r.name == accounts_module.__name__]
     assert record.levelno == logging.WARNING
     assert "total_value" in record.getMessage()
-
-
-@pytest.mark.unit
-@pytest.mark.accounts
-@pytest.mark.asyncio
-@pytest.mark.parametrize("allow_unreadable_balances", [True, False])
-async def test_a_balance_cell_that_never_appears_raises_browser_error(
-    allow_unreadable_balances: bool,
-):
-    """allow_unreadable_balances covers a cell that is there; a cell whose element never
-    appears makes get_text() raise BrowserError, which the call passes on either way."""
-    module, browser = one_account("$100.00", "$10.00")
-    read = browser.get_text.side_effect
-
-    async def cash_never_appears(selector: str) -> str:
-        if selector == CASH:
-            raise BrowserError(
-                "Browser operation 'get_text' failed",
-                operation="get_text",
-                context={"selector": selector},
-            )
-        return await read(selector)
-
-    browser.get_text.side_effect = cash_never_appears
-
-    with pytest.raises(BrowserError):
-        await module.get_simple_accounts(allow_unreadable_balances=allow_unreadable_balances)
+    assert "2222" not in record.getMessage()
 
 
 @pytest.mark.unit
@@ -358,24 +371,24 @@ async def test_a_balance_cell_that_never_appears_raises_browser_error(
 @pytest.mark.asyncio
 async def test_allowed_unreadable_balances_are_both_recorded():
     """An account whose total and cash both fail keeps an error for each."""
-    module, _ = one_account("", "$NaN")
+    module, _ = one_account("true", "NaN")
 
     (account,) = await module.get_simple_accounts(allow_unreadable_balances=True)
 
     assert account.total_value is None
     assert account.available_cash is None
     assert {name: error.context["text"] for name, error in account.balance_errors.items()} == {
-        "total_value": "",
-        "available_cash": "$NaN",
+        "total_value": "True",
+        "available_cash": "Decimal('NaN')",
     }
 
 
 @pytest.mark.unit
 @pytest.mark.accounts
 @pytest.mark.asyncio
-async def test_allowed_unreadable_balances_tell_a_placeholder_apart():
-    """A "--" balance is None without an error; an empty one is None with one."""
-    module, _ = one_account("--", "")
+async def test_allowed_unreadable_balances_tell_a_missing_amount_apart():
+    """A null balance is None without an error; a string one is None with one."""
+    module, _ = one_account("null", '""')
 
     (account,) = await module.get_simple_accounts(allow_unreadable_balances=True)
 
@@ -391,8 +404,7 @@ async def test_allowed_unreadable_balances_tell_a_placeholder_apart():
 async def test_get_accounts_with_unreadable_balances_allowed_keeps_positions():
     """Every account gets its positions, the one with an unreadable balance too."""
     module, _ = transfer_page(
-        ("Z11111111", {TOTAL: ["$100.00"], CASH: ["$10.00"]}),
-        ("Z22222222", {TOTAL: ["$NaN"], CASH: ["$20.00"]}),
+        body(entry("Z11111111", "100.00", "10.00"), entry("Z22222222", "NaN", "20.00"))
     )
     first, second = [Mock()], [Mock()]
     module.get_positions = AsyncMock(return_value={"Z11111111": first, "Z22222222": second})
@@ -402,6 +414,181 @@ async def test_get_accounts_with_unreadable_balances_allowed_keeps_positions():
     assert [a.positions for a in accounts] == [first, second]
     assert accounts[1].total_value is None
     assert list(accounts[1].balance_errors) == ["total_value"]
+
+
+# A failed request or an unusable response fails every account read, with or
+# without allow_unreadable_balances.
+READS: list[tuple[str, dict[str, bool]]] = [
+    ("get_account_numbers", {}),
+    ("get_simple_accounts", {}),
+    ("get_simple_accounts", {"allow_unreadable_balances": True}),
+]
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "kwargs"), READS)
+@pytest.mark.parametrize("status", [401, 403, 500, 503])
+async def test_an_http_error_raises_account_error(method: str, kwargs: dict[str, Any], status: int):
+    """An HTTP error raises AccountError with its status and the endpoint."""
+    module, _ = transfer_page('{"error": "x"}', status=status)
+
+    with pytest.raises(AccountError) as excinfo:
+        await getattr(module, method)(**kwargs)
+
+    assert excinfo.value.context["status_code"] == status
+    assert excinfo.value.context["url"] == config.TRANSFER_ELIGIBILITY_FROM_URL
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "kwargs"), READS)
+@pytest.mark.parametrize("text", ["<html>Sorry</html>", "", '{"brokerageAcctDetails": ['])
+async def test_a_body_that_is_not_json_raises_account_error(
+    method: str, kwargs: dict[str, Any], text: str
+):
+    """A body that is not JSON raises AccountError."""
+    module, _ = transfer_page(text)
+
+    with pytest.raises(AccountError) as excinfo:
+        await getattr(module, method)(**kwargs)
+
+    assert excinfo.value.context["status_code"] == 200
+    assert excinfo.value.__cause__ is None
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "kwargs"), READS)
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{}",
+        "[]",
+        '{"brokerageAcctDetails": null}',
+        '{"brokerageAcctDetails": []}',
+        '{"brokerageAcctDetails": [{"acctName": "Individual"}, {"acctNum": 12345678}, "x"]}',
+    ],
+)
+async def test_a_response_without_accounts_raises_account_error(
+    method: str, kwargs: dict[str, Any], text: str
+):
+    """A response that lists no account with a number raises instead of returning []."""
+    module, _ = transfer_page(text)
+
+    with pytest.raises(AccountError, match="no account number"):
+        await getattr(module, method)(**kwargs)
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "kwargs"), READS)
+async def test_a_redirect_to_login_raises_authentication_error(method: str, kwargs: dict[str, Any]):
+    """A request Fidelity sends to its login page means the session is signed out."""
+    module, _ = transfer_page("<html>login</html>", response_url=LOGIN_URL)
+
+    with pytest.raises(AuthenticationError) as excinfo:
+        await getattr(module, method)(**kwargs)
+
+    assert excinfo.value.context["session_validation_error"] is True
+    assert excinfo.value.context["status_code"] == 200
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "kwargs"), READS)
+async def test_a_transfer_page_redirected_to_login_raises_before_the_request(
+    method: str, kwargs: dict[str, Any]
+):
+    """A transfer page that opens on the login page raises AuthenticationError and
+    makes no request."""
+    module, browser = transfer_page(body(entry("Z12345678")), page_url=LOGIN_URL)
+
+    with pytest.raises(AuthenticationError) as excinfo:
+        await getattr(module, method)(**kwargs)
+
+    assert excinfo.value.context["session_validation_error"] is True
+    browser.page.evaluate.assert_not_awaited()
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "kwargs"), READS)
+@pytest.mark.parametrize("token", [None, ""])
+async def test_a_transfer_page_without_a_csrf_token_raises(
+    method: str, kwargs: dict[str, Any], token: str | None
+):
+    """Without the page's CSRF token no request is made."""
+    module, browser = transfer_page(body(entry("Z12345678")), token=token)
+
+    with pytest.raises(AccountError) as excinfo:
+        await getattr(module, method)(**kwargs)
+
+    assert excinfo.value.context["csrf_token_missing"] is True
+    assert browser.requests == []
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "kwargs"), READS)
+async def test_a_request_that_times_out_raises_browser_error(method: str, kwargs: dict[str, Any]):
+    """A request that times out in the page raises BrowserError, with or without
+    allow_unreadable_balances."""
+    module, browser = one_account("1.00", "1.00")
+
+    async def times_out(script: str, arg: Any) -> Any:
+        return CSRF if isinstance(arg, str) else {"timedOut": True}
+
+    browser.page.evaluate.side_effect = times_out
+
+    with pytest.raises(BrowserError) as excinfo:
+        await getattr(module, method)(**kwargs)
+
+    assert excinfo.value.context["timeout"] is True
+
+
+# Made-up account and routing numbers, planted where Fidelity's response holds the
+# linked bank accounts.
+PLANTED_ACCOUNT = "Z98765432"
+PLANTED_BANK_ACCOUNT = "4455667788"
+PLANTED_ROUTING = "021000021"
+PLANTED_BODY = (
+    f'{{"bankAcctDetail": {{"acctNum": "{PLANTED_BANK_ACCOUNT}", "routingNum": "{PLANTED_ROUTING}"}}, '
+    f'"brokerageAcctDetails": [{{"acctNum": "{PLANTED_ACCOUNT}", "balanceDetail": {{}}}}]}}'
+)
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("text", "status"),
+    [(PLANTED_BODY, 500), (PLANTED_BODY[:-5], 200)],
+    ids=["http-error", "not-json"],
+)
+async def test_a_failed_response_body_is_never_logged_or_raised(
+    text: str, status: int, caplog: pytest.LogCaptureFixture
+):
+    """The response body holds account and routing numbers: none of it reaches a log
+    record, the error's message or its context."""
+    module, _ = transfer_page(text, status=status)
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(AccountError) as excinfo:
+        await module.get_simple_accounts()
+
+    exposed = " ".join(
+        [str(excinfo.value), repr(excinfo.value.context), caplog.text]
+        + [repr(vars(record)) for record in caplog.records]
+    )
+    for planted in (PLANTED_ACCOUNT, PLANTED_BANK_ACCOUNT, PLANTED_ROUTING):
+        assert planted not in exposed
 
 
 def signed_in_client(module: AsyncAccountModule) -> FidelityAsyncClient:
@@ -418,7 +605,7 @@ def signed_in_client(module: AsyncAccountModule) -> FidelityAsyncClient:
 @pytest.mark.parametrize("method", ["get_accounts", "get_simple_accounts"])
 async def test_client_passes_allow_unreadable_balances_on(method: str):
     """The client's account methods return every account when asked to."""
-    module, _ = one_account("", "$500.00")
+    module, _ = one_account('""', "500.00")
     module.get_positions = AsyncMock(return_value={})
     client = signed_in_client(module)
 
@@ -434,7 +621,7 @@ async def test_client_passes_allow_unreadable_balances_on(method: str):
 @pytest.mark.parametrize("method", ["get_accounts", "get_simple_accounts"])
 async def test_client_raises_on_an_unreadable_balance_by_default(method: str):
     """Without allow_unreadable_balances, the client's account methods raise."""
-    module, _ = one_account("", "$500.00")
+    module, _ = one_account('""', "500.00")
     module.get_positions = AsyncMock(return_value={})
     client = signed_in_client(module)
 
@@ -446,15 +633,11 @@ async def test_client_raises_on_an_unreadable_balance_by_default(method: str):
 @pytest.mark.accounts
 @pytest.mark.asyncio
 async def test_client_get_account_numbers_reads_no_balance():
-    """The client lists account numbers in dropdown order, reading no balance."""
-    module, browser = transfer_page(
-        ("Z11111111", {TOTAL: [""], CASH: [""]}),
-        ("Z22222222", {TOTAL: [""], CASH: [""]}),
-    )
+    """The client lists account numbers in response order, whatever their balances."""
+    module, _ = transfer_page(body(entry("Z11111111", '""', '""'), entry("Z22222222", "NaN")))
     client = signed_in_client(module)
 
     assert await client.get_account_numbers() == ["Z11111111", "Z22222222"]
-    browser.get_text.assert_not_awaited()
 
 
 @pytest.mark.unit
@@ -462,7 +645,7 @@ async def test_client_get_account_numbers_reads_no_balance():
 @pytest.mark.asyncio
 async def test_client_get_account_numbers_requires_authentication():
     """Without a session the client raises before touching the page."""
-    module, browser = one_account("$1.00", "$1.00")
+    module, browser = one_account("1.00", "1.00")
     client = FidelityAsyncClient()
     client.auth = Mock(is_authenticated=False)
     client.accounts = module
