@@ -14,9 +14,9 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      # In a private repository, GitHub's call that turns auto-merge on does turn it on,
-      # yet answers "Resource not accessible by integration" to this job's token, so the
-      # action fails after doing its work. The next step decides the job from the PR.
+      # In a private repository, the enablePullRequestAutoMerge mutation turns auto-merge on
+      # but returns "Resource not accessible by integration" to GITHUB_TOKEN, so the action
+      # fails after doing its work. The next step decides the job from the PR.
       - id: merge
         continue-on-error: true
         uses: fastify/github-action-merge-dependabot@73ec4cbb5e56df5591eae286972d5b2201ffe90f # v3.15.0
@@ -33,9 +33,13 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           auto_merge="$(gh api "$PR" --jq '.auto_merge.merge_method // "off"')"
-          approved="$(gh api "$PR/reviews?per_page=100" --jq 'any(.[];
+          # --paginate runs --jq on each page, so the filter prints matching reviews rather
+          # than one boolean for the whole list.
+          approvals="$(gh api --paginate "$PR/reviews?per_page=100" --jq '.[] | select(
             .user.login == "github-actions[bot]" and .state == "APPROVED"
-            and .commit_id == env.HEAD_SHA)')"
+            and .commit_id == env.HEAD_SHA) | .id')"
+          approved=false
+          [ -z "$approvals" ] || approved=true
           if [ "$auto_merge" != squash ] || [ "$approved" != true ]; then
             echo "::error::Wanted an approval of $HEAD_SHA and squash auto-merge;" \
               "found approved=$approved, auto-merge=$auto_merge"
