@@ -286,8 +286,7 @@ class AsyncBrowserManager:
                 self.browser = None
                 self.playwright = None
 
-    # browser_operation records url under "target_url" because of its name, and records show
-    # that key without its query; under another name the whole URL would go under "selector".
+    # Keep this parameter named url: browser_operation keys the redacted "target_url" on it.
     @browser_operation("goto")
     async def goto(
         self,
