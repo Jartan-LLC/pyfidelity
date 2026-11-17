@@ -30,12 +30,10 @@ also runs the dependency audit, which is advisory. CI alone runs the tests on ea
 supported Python and builds the dev container when a change touches its inputs.
 
 `make check` doesn't run the integration tests: they log in to a real Fidelity account, so
-they run by hand (`make test-integration`), only when the maintainer asks. A bare `pytest`
-leaves them out too, through a default `-m 'not integration'`, so `pytest tests/integration`
-alone collects nothing. Any `-m` of your own replaces that default, and the integration
-tests also carry the `auth`, `accounts` and `trading` markers: `pytest -m trading` also
-runs them, which logs in to the real account. To run one category of unit tests, use
-`-m 'trading and not integration'`.
+they run by hand (`make test-integration`), only when the maintainer asks. Any other pytest
+run leaves them out unless it passes `--run-integration`, whatever its `-m`:
+`pytest -m trading` runs only the trading unit tests, and `pytest tests/integration` alone
+collects nothing.
 
 ## Conventions
 
