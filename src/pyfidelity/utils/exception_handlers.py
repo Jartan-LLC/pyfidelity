@@ -99,6 +99,13 @@ def browser_operation(operation: str):
     Why this exists: Browser automation needs rich context for debugging.
     NO automatic retry - applications should control their own retry strategy.
 
+    When it wraps an exception in BrowserError, the error's context holds the
+    decorated method's first argument after self, if it is a string: under
+    "target_url" when that parameter is named url, otherwise under "selector".
+    Error records and BrowserError messages show a "target_url" value without its
+    query and a "selector" value whole, so a method whose first parameter takes a
+    URL names it url.
+
     Args:
         operation: Name of the browser operation being performed
 
@@ -109,11 +116,10 @@ def browser_operation(operation: str):
     def decorator[S, **P, R](
         func: Callable[Concatenate[S, P], Awaitable[R]],
     ) -> Callable[Concatenate[S, P], Awaitable[R]]:
-        # A first parameter named url (goto()'s) goes under "target_url", whose query
-        # records and BrowserError messages drop; they show a selector whole, and "url"
-        # holds the page's URL.
         parameters = list(inspect.signature(func).parameters)
-        first_argument_key = "target_url" if parameters[1:2] == ["url"] else "selector"
+        first_parameter = parameters[1] if len(parameters) > 1 else ""
+        # Not "url": that key holds the page's URL on every BrowserError.
+        first_argument_key = "target_url" if first_parameter == "url" else "selector"
 
         @functools.wraps(func)
         async def wrapper(self: S, *args: P.args, **kwargs: P.kwargs) -> R:
@@ -147,8 +153,9 @@ def browser_operation(operation: str):
                     with contextlib.suppress(Exception):
                         context["url"] = page.url
 
-                if args and isinstance(args[0], str):
-                    context[first_argument_key] = args[0]
+                first_argument = args[0] if args else kwargs.get(first_parameter)
+                if isinstance(first_argument, str):
+                    context[first_argument_key] = first_argument
 
                 # Add Playwright error type if it's a Playwright exception
                 if isinstance(e, PlaywrightError):

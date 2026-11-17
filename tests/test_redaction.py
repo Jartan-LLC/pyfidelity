@@ -461,16 +461,18 @@ async def test_logged_browser_error_context_shows_the_url_without_its_query(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("by_keyword", [False, True], ids=["positional", "keyword"])
 async def test_failed_goto_shows_its_target_url_without_its_query(
-    caplog: pytest.LogCaptureFixture,
+    caplog: pytest.LogCaptureFixture, by_keyword: bool
 ):
     browser = AsyncBrowserManager()
 
     with patch.object(browser, "page") as page:
         page.goto = AsyncMock(side_effect=PlaywrightTimeoutError("Timeout"))
         page.url = "about:blank"
+        goto = browser.goto(url=URL_WITH_QUERY) if by_keyword else browser.goto(URL_WITH_QUERY)
         with caplog.at_level(logging.ERROR), pytest.raises(BrowserError) as excinfo:
-            await browser.goto(URL_WITH_QUERY)
+            await goto
 
     (record,) = pyfidelity_records(caplog)
     assert record.__dict__["context"] == {
