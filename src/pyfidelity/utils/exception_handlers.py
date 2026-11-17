@@ -109,8 +109,8 @@ def browser_operation(operation: str):
     def decorator[S, **P, R](
         func: Callable[Concatenate[S, P], Awaitable[R]],
     ) -> Callable[Concatenate[S, P], Awaitable[R]]:
-        # A first parameter named url (goto()'s) goes under "target_url": records and
-        # messages drop the query of a "*_url" value but show a selector whole, and "url"
+        # A first parameter named url (goto()'s) goes under "target_url", whose query
+        # records and BrowserError messages drop; they show a selector whole, and "url"
         # holds the page's URL.
         parameters = list(inspect.signature(func).parameters)
         first_argument_key = "target_url" if parameters[1:2] == ["url"] else "selector"
