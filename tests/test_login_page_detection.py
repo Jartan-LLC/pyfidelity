@@ -15,6 +15,7 @@ from pyfidelity.exceptions import AuthenticationError, TwoFactorRequiredError
 pytestmark = [pytest.mark.unit, pytest.mark.auth]
 
 SUMMARY_NAMING_LOGIN = f"{config.SUMMARY_URL}?next=/login"
+SIGNIN_URL = "https://digital.fidelity.com/prgw/digital/signin/retail"
 FC_COOKIE = {"name": "FC", "value": "session"}
 
 
@@ -30,7 +31,7 @@ def signed_in_auth(url: str) -> AsyncAuthModule:
     "url",
     [
         f"{config.LOGIN_URL}?AuthRedUrl={config.SUMMARY_URL}",
-        "https://digital.fidelity.com/prgw/digital/signin/retail",
+        SIGNIN_URL,
     ],
 )
 @pytest.mark.asyncio
@@ -64,10 +65,17 @@ async def test_handle_2fa_skips_2fa_on_the_summary_page_whose_query_names_login(
     browser.wait_for_selector.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"{config.LOGIN_URL}?AuthRedUrl={config.SUMMARY_URL}",
+        f"{SIGNIN_URL}?AuthRedUrl={config.SUMMARY_URL}",
+    ],
+)
 @pytest.mark.asyncio
-async def test_handle_2fa_looks_for_2fa_on_a_login_page_naming_the_summary():
+async def test_handle_2fa_looks_for_2fa_on_a_login_page_naming_the_summary(url: str):
     browser = Mock(
-        url=f"{config.LOGIN_URL}?AuthRedUrl={config.SUMMARY_URL}",
+        url=url,
         wait_for_selector=AsyncMock(),
         is_visible=AsyncMock(return_value=False),
     )

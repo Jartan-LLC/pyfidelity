@@ -112,8 +112,9 @@ Put a breaking change first under its heading, starting with "Breaking:".
   - `validate_session()` raises `AuthenticationError` with `session_validation_error` when it lands
     on a `/signin` page, and no longer when the page's URL names "login" only in its query; the
     error's `context` holds the page's `url`.
-  - `login()` no longer looks for a 2FA screen when it lands on the portfolio summary with "login"
-    in the query.
+  - `login()` looks for a 2FA screen when it lands on a `/signin` page whose URL names the
+    portfolio summary, and no longer when it lands on the portfolio summary with "login" in the
+    query.
 
 ## [4.0.0-rc.1] - 2026-11-10
 
