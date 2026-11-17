@@ -460,6 +460,30 @@ async def test_logged_browser_error_context_shows_the_url_without_its_query(
     assert excinfo.value.context["url"] == URL_WITH_QUERY
 
 
+@pytest.mark.asyncio
+async def test_failed_goto_shows_its_target_url_without_its_query(
+    caplog: pytest.LogCaptureFixture,
+):
+    browser = AsyncBrowserManager()
+
+    with patch.object(browser, "page") as page:
+        page.goto = AsyncMock(side_effect=PlaywrightTimeoutError("Timeout"))
+        page.url = "about:blank"
+        with caplog.at_level(logging.ERROR), pytest.raises(BrowserError) as excinfo:
+            await browser.goto(URL_WITH_QUERY)
+
+    (record,) = pyfidelity_records(caplog)
+    assert record.__dict__["context"] == {
+        "operation": "goto",
+        "url": "about:blank",
+        "target_url": URL,
+        "playwright_error": "TimeoutError",
+    }
+    assert f"(Target URL: {URL})" in str(excinfo.value)
+    assert "?" not in str(excinfo.value)
+    assert excinfo.value.context["target_url"] == URL_WITH_QUERY
+
+
 def test_unreadable_session_warning_names_the_file_and_error_class(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ):

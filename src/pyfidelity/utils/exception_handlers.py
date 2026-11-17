@@ -109,6 +109,12 @@ def browser_operation(operation: str):
     def decorator[S, **P, R](
         func: Callable[Concatenate[S, P], Awaitable[R]],
     ) -> Callable[Concatenate[S, P], Awaitable[R]]:
+        # A first parameter named url (goto()'s) goes under "target_url": records and
+        # messages drop the query of a "*_url" value but show a selector whole, and "url"
+        # holds the page's URL.
+        parameters = list(inspect.signature(func).parameters)
+        first_argument_key = "target_url" if parameters[1:2] == ["url"] else "selector"
+
         @functools.wraps(func)
         async def wrapper(self: S, *args: P.args, **kwargs: P.kwargs) -> R:
             logger = get_logger("pyfidelity.browser")
@@ -141,9 +147,8 @@ def browser_operation(operation: str):
                     with contextlib.suppress(Exception):
                         context["url"] = page.url
 
-                # Add selector if it's the first argument
                 if args and isinstance(args[0], str):
-                    context["selector"] = args[0]
+                    context[first_argument_key] = args[0]
 
                 # Add Playwright error type if it's a Playwright exception
                 if isinstance(e, PlaywrightError):
@@ -176,9 +181,9 @@ def _loggable(context: dict[str, Any]) -> dict[str, Any]:
     not in lists. The raised exception keeps the full context for the caller.
 
     Exception messages are cleaned apart from this: the __str__ methods in
-    pyfidelity.exceptions pass the "account_number" and "url" values they print
-    through the same helpers, so a context key a message starts to print needs
-    cleaning there.
+    pyfidelity.exceptions pass the "account_number", "url" and "target_url" values
+    they print through the same helpers, so a context key a message starts to print
+    needs cleaning there.
     """
     loggable: dict[str, Any] = {}
     for key, value in context.items():
