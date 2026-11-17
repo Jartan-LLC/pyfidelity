@@ -668,7 +668,7 @@ class FidelityAsyncClient:
             symbol: Stock ticker symbol to quote.
 
         Returns:
-            Current stock price as Decimal.
+            Current stock price as Decimal, with at least two decimal places.
 
         Raises:
             AuthenticationError: If not authenticated, or if Fidelity sends a

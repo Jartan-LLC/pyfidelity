@@ -39,8 +39,9 @@ class Account:
     account_number: str
     account_name: str
     account_type: AccountType
-    # None, never 0, when Fidelity reports no amount for the balance,
-    # or when it could not be read and balance_errors has its field name.
+    # At least two decimal places, as Fidelity's pages show them (1234.50). None,
+    # never 0, when Fidelity reports no amount for the balance, or when it could
+    # not be read and balance_errors has its field name.
     total_value: Decimal | None
     available_cash: Decimal | None
 

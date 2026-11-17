@@ -376,6 +376,8 @@ def test_meta_content_in_html_reads_only_the_named_meta_tag(html: str, token: st
         ("1E+2", "100.00"),
         ("1E+30", "1000000000000000000000000000000.00"),
         ("NaN", "NaN"),
+        ("Infinity", "Infinity"),
+        ("-Infinity", "-Infinity"),
     ],
 )
 def test_amounts_get_at_least_two_decimal_places_and_are_never_rounded(amount: str, padded: str):

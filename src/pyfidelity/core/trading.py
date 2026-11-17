@@ -699,7 +699,7 @@ class AsyncTradingModule:
             symbol: Stock ticker symbol to quote.
 
         Returns:
-            Current stock price as Decimal.
+            Current stock price as Decimal, with at least two decimal places.
 
         Raises:
             ValidationError: If the symbol is invalid.

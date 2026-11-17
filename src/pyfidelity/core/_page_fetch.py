@@ -315,14 +315,14 @@ def read_json(
     )
 
 
-_CENTS_EXPONENT = -2  # two decimal places
+_CENTS_EXPONENT = -2
 
 
 def at_least_two_places(amount: Decimal) -> Decimal:
     """Return `amount` with at least two decimal places, never rounding one that has more.
 
-    Fidelity's JSON drops trailing zeros (1234.5 for $1,234.50), where the page text
-    pyfidelity read before kept them, so amounts read from JSON get them back.
+    Fidelity's JSON drops the trailing zeros its pages show (1234.5 for $1,234.50);
+    padding makes an amount read from JSON print as the page shows it.
 
     >>> at_least_two_places(Decimal("1234.5"))
     Decimal('1234.50')

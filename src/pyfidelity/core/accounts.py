@@ -200,10 +200,10 @@ def _read_balance_field(
         operation: Name of the calling operation, for logs and errors.
 
     Returns:
-        The balance as a finite Decimal with at least two decimal places; None
-        if Fidelity reports no amount
-        for it (null, no such key, or no balanceDetail), since 0 would be
-        indistinguishable from an empty account; or, if Fidelity reports
+        The balance as a finite Decimal with at least two decimal places;
+        None if Fidelity reports no amount for it (null, no such key, or no
+        balanceDetail), since 0 would be indistinguishable from an empty
+        account; or, if Fidelity reports
         something that is not a finite amount (a string, a boolean, an
         object or list, NaN or Infinity, or a balanceDetail that is not an
         object), the AccountError for it (context: account_number, field,
