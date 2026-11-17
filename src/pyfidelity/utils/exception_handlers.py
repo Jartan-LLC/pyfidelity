@@ -67,7 +67,7 @@ def wrap_exceptions(exception_class: type[FidelityAPIError], operation: str):
                     "Exception in %s: %s",
                     operation,
                     type(exc).__name__,
-                    extra={"context": _loggable(getattr(exc, "context", {}))},
+                    extra=_log_extra(getattr(exc, "context", {})),
                 )
                 raise
             except Exception as e:
@@ -75,9 +75,7 @@ def wrap_exceptions(exception_class: type[FidelityAPIError], operation: str):
                 context = _build_safe_context(func, args, kwargs)
 
                 # Log external exception with full traceback at boundary
-                logger.exception(
-                    "External exception in %s", operation, extra={"context": _loggable(context)}
-                )
+                logger.exception("External exception in %s", operation, extra=_log_extra(context))
 
                 # Create wrapped exception with consistent message format
                 wrapped = exception_class(
@@ -127,7 +125,7 @@ def browser_operation(operation: str):
                     "Exception in %s: %s",
                     operation,
                     type(exc).__name__,
-                    extra={"context": _loggable(getattr(exc, "context", {}))},
+                    extra=_log_extra(getattr(exc, "context", {})),
                 )
                 raise
             except Exception as e:
@@ -152,9 +150,7 @@ def browser_operation(operation: str):
                     context["playwright_error"] = type(e).__name__
 
                 # Log with full traceback
-                logger.exception(
-                    "Playwright error in %s", operation, extra={"context": _loggable(context)}
-                )
+                logger.exception("Playwright error in %s", operation, extra=_log_extra(context))
 
                 # Create exception with context
                 browser_error = BrowserError(
@@ -196,6 +192,16 @@ def _loggable(context: dict[str, Any]) -> dict[str, Any]:
         else:
             loggable[key] = value
     return loggable
+
+
+def _log_extra(context: dict[str, Any]) -> dict[str, Any]:
+    """Return the ``extra`` for a logger call: the cleaned context under one "context" key.
+
+    Passing the context itself as ``extra`` sets each key as a record attribute, and
+    logging raises KeyError for a key that already is one ("module", "name", "msg", ...).
+    A decorated method's parameter names become context keys, so any of them can clash.
+    """
+    return {"context": _loggable(context)}
 
 
 _PLAIN_CONTEXT_TYPES = (str, int, float, bool)
@@ -279,7 +285,7 @@ def auth_operation(operation: str):
                     "Exception in %s: %s",
                     operation,
                     type(exc).__name__,
-                    extra={"context": _loggable(getattr(exc, "context", {}))},
+                    extra=_log_extra(getattr(exc, "context", {})),
                 )
                 raise
             except Exception as e:
@@ -288,9 +294,7 @@ def auth_operation(operation: str):
                 context["operation"] = operation
 
                 # Log with full traceback
-                logger.exception(
-                    "Authentication error in %s", operation, extra={"context": _loggable(context)}
-                )
+                logger.exception("Authentication error in %s", operation, extra=_log_extra(context))
 
                 # Create wrapped exception
                 auth_error = AuthenticationError(
@@ -338,7 +342,7 @@ def trading_operation(operation: str):
                     "Exception in %s: %s",
                     operation,
                     type(exc).__name__,
-                    extra={"context": _loggable(getattr(exc, "context", {}))},
+                    extra=_log_extra(getattr(exc, "context", {})),
                 )
                 raise
             except Exception as e:
@@ -347,9 +351,7 @@ def trading_operation(operation: str):
                 context["operation"] = operation
 
                 # Log with full traceback
-                logger.exception(
-                    "Trading error in %s", operation, extra={"context": _loggable(context)}
-                )
+                logger.exception("Trading error in %s", operation, extra=_log_extra(context))
 
                 # Create wrapped exception
                 trading_error = TradingError(
@@ -397,7 +399,7 @@ def account_operation(operation: str):
                     "Exception in %s: %s",
                     operation,
                     type(exc).__name__,
-                    extra={"context": _loggable(getattr(exc, "context", {}))},
+                    extra=_log_extra(getattr(exc, "context", {})),
                 )
                 raise
             except Exception as e:
@@ -406,9 +408,7 @@ def account_operation(operation: str):
                 context["operation"] = operation
 
                 # Log with full traceback
-                logger.exception(
-                    "Account error in %s", operation, extra={"context": _loggable(context)}
-                )
+                logger.exception("Account error in %s", operation, extra=_log_extra(context))
 
                 # Create wrapped exception
                 account_error = AccountError(
