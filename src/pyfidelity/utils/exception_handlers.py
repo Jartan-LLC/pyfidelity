@@ -119,7 +119,7 @@ def browser_operation(operation: str):
     ) -> Callable[Concatenate[S, P], Awaitable[R]]:
         parameters = list(inspect.signature(func).parameters)
         first_parameter = parameters[1] if len(parameters) > 1 else ""
-        # Not "url": that key holds the page's URL on every BrowserError.
+        # Not "url": that key holds the page's URL.
         first_argument_key = "target_url" if first_parameter == "url" else "selector"
 
         @functools.wraps(func)
