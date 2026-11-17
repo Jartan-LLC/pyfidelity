@@ -100,8 +100,9 @@ def browser_operation(operation: str):
     NO automatic retry - applications should control their own retry strategy.
 
     When it wraps an exception in BrowserError, the error's context holds the
-    decorated method's first argument after self, if it is a string: under
-    "target_url" when that parameter is named url, otherwise under "selector".
+    value passed for the decorated method's first parameter after self,
+    positionally or by keyword, if it is a string: under "target_url" when that
+    parameter is named url, otherwise under "selector".
     Error records and BrowserError messages show a "target_url" value without its
     query and a "selector" value whole, so a method whose first parameter takes a
     URL names it url.

@@ -405,6 +405,19 @@ class TestExceptionWrapping:
             assert isinstance(exc_info.value.__cause__, PlaywrightError)
 
     @pytest.mark.asyncio
+    async def test_selector_passed_by_keyword_is_in_context(self):
+        browser = AsyncBrowserManager()
+
+        with patch.object(browser, "page") as mock_page:
+            mock_page.click = AsyncMock(side_effect=PlaywrightError("Element not found"))
+            mock_page.url = "https://example.com"
+
+            with pytest.raises(BrowserError) as exc_info:
+                await browser.click(selector="#button")
+
+            assert exc_info.value.context["selector"] == "#button"
+
+    @pytest.mark.asyncio
     async def test_browser_not_initialized_error(self):
         """Test that browser operations fail properly when not initialized."""
         browser = AsyncBrowserManager()
