@@ -8,13 +8,15 @@ leads to it. Here, `pytest --run-integration --auth-method …` accepts the opti
 
 import pytest
 
+DESELECTED_INTEGRATION = pytest.StashKey[int]()
+
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     """Add custom command line options."""
     parser.addoption(
         "--run-integration",
         action="store_true",
-        help="Run the integration tests, which log in to a real Fidelity account",
+        help="Also run the integration tests, which log in to a real Fidelity account",
     )
     parser.addoption(
         "--auth-method",
@@ -57,7 +59,29 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     """
     if config.getoption("--run-integration"):
         return
-    integration = [item for item in items if item.get_closest_marker("integration")]
+    kept: list[pytest.Item] = []
+    integration: list[pytest.Item] = []
+    for item in items:
+        if item.get_closest_marker("integration"):
+            integration.append(item)
+        else:
+            kept.append(item)
     if integration:
         config.hook.pytest_deselected(items=integration)
-        items[:] = [item for item in items if not item.get_closest_marker("integration")]
+        items[:] = kept
+    config.stash[DESELECTED_INTEGRATION] = len(integration)
+
+
+def pytest_report_collectionfinish(config: pytest.Config, items: list[pytest.Item]) -> list[str]:
+    """Point to `--run-integration` when its absence left the run with no test.
+
+    A run such as `pytest -m integration` would otherwise end with only "no tests
+    collected".
+    """
+    deselected = config.stash.get(DESELECTED_INTEGRATION, 0)
+    if items or not deselected:
+        return []
+    return [
+        f"{deselected} integration tests deselected: --run-integration runs them,"
+        " logging in to a real Fidelity account"
+    ]

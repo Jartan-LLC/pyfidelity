@@ -33,7 +33,8 @@ supported Python and builds the dev container when a change touches its inputs.
 they run by hand (`make test-integration`), only when the maintainer asks. Any other pytest
 run leaves them out unless it passes `--run-integration`, whatever its `-m`:
 `pytest -m trading` runs only the trading unit tests, and `pytest tests/integration` alone
-collects nothing.
+collects nothing. `--run-integration` adds the integration tests to the rest of the run's
+selection: `pytest --run-integration` runs every test, the integration tests included.
 
 ## Conventions
 

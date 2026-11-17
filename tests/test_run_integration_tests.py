@@ -71,6 +71,15 @@ def test_a_run_without_run_integration_collects_no_integration_test(args: list[s
     assert not {id_ for id_ in node_ids(result) if id_.startswith("tests/integration/")}
 
 
+@pytest.mark.parametrize(
+    ("args", "hinted"), [(["-m", "integration"], True), ([], False)], ids=["m-integration", "bare"]
+)
+def test_only_a_run_left_empty_points_to_run_integration(args: list[str], hinted: bool) -> None:
+    result = collect([sys.executable, "-m", "pytest", *args])
+
+    assert ("--run-integration runs them" in result.stdout) is hinted, result.stdout
+
+
 def test_the_runner_selects_every_integration_test() -> None:
     # --junitxml would write pytest-results.xml into the checkout; -v would cancel -q.
     args = runner_args(verbose=False)
