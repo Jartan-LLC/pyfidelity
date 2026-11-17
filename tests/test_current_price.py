@@ -79,12 +79,22 @@ async def test_the_last_price_is_read_exactly():
     assert await module.get_current_price("NOK") == Decimal("8.07")
 
 
-@pytest.mark.parametrize(("text", "price"), [("1,234.5678", "1234.5678"), ("$0.0012", "0.0012")])
+@pytest.mark.parametrize(
+    ("text", "price"),
+    [
+        ("1,234.5678", "1234.5678"),
+        ("$0.0012", "0.0012"),
+        ("7.5", "7.50"),
+        ("7", "7.00"),
+        ("1,234.5", "1234.50"),
+    ],
+)
 async def test_a_formatted_last_price_is_read(text: str, price: str):
-    """Commas and a dollar sign are dropped, as the trade ticket's price text had them."""
+    """Commas and a dollar sign are dropped, as the trade ticket's price text had them, and
+    the price has at least two decimal places, never rounded."""
     module, _ = trading_page(json.dumps(quote(last_price=text)))
 
-    assert await module.get_current_price("NOK") == Decimal(price)
+    assert str(await module.get_current_price("NOK")) == price
 
 
 async def test_the_quote_request_is_the_trade_tickets_own():

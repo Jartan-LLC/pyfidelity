@@ -124,24 +124,26 @@ def one_account(total: str | None, cash: str | None) -> tuple[AsyncAccountModule
 @pytest.mark.parametrize(
     ("total", "cash", "expected_total", "expected_cash"),
     [
-        ("1234567.89", "0.1", Decimal("1234567.89"), Decimal("0.1")),
-        ("1000", "0", Decimal(1000), Decimal(0)),
-        ("0.00", "-500.25", Decimal("0.00"), Decimal("-500.25")),
-        ("1E+2", "12.345678901234567890", Decimal("1E+2"), Decimal("12.345678901234567890")),
+        ("1234567.89", "0.1", "1234567.89", "0.10"),
+        ("1000", "0", "1000.00", "0.00"),
+        ("0.00", "-500.25", "0.00", "-500.25"),
+        ("1E+2", "12.345678901234567890", "100.00", "12.345678901234567890"),
+        ("1234.5", "-7", "1234.50", "-7.00"),
+        ("0.0123", "-0.5", "0.0123", "-0.50"),
     ],
 )
 async def test_balances_keep_the_exact_amount_sent(
-    total: str, cash: str, expected_total: Decimal, expected_cash: Decimal
+    total: str, cash: str, expected_total: str, expected_cash: str
 ):
-    """Amounts become Decimals with the digits Fidelity sent, never via a float."""
+    """Amounts become Decimals with the digits Fidelity sent, never via a float, with
+    at least two decimal places, as the page's "$1,234.50" gave, and never rounded."""
     module, _ = one_account(total, cash)
 
     (account,) = await module.get_simple_accounts()
 
     assert account.account_number == "Z12345678"
-    assert account.total_value == expected_total
-    assert account.available_cash == expected_cash
-    assert str(account.available_cash) == str(expected_cash)
+    assert str(account.total_value) == expected_total
+    assert str(account.available_cash) == expected_cash
     assert account.balance_errors == {}
 
 

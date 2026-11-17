@@ -97,7 +97,7 @@ def _last_price(quote_data: dict[str, object], symbol: str) -> Decimal:
         symbol: The symbol requested, for the error.
 
     Returns:
-        The last price as a finite Decimal.
+        The last price as a finite Decimal with at least two decimal places.
 
     Raises:
         TradingError: If the quote has no finite last price (context:
@@ -111,7 +111,7 @@ def _last_price(quote_data: dict[str, object], symbol: str) -> Decimal:
             pass
         else:
             if price.is_finite():
-                return price
+                return _page_fetch.at_least_two_places(price)
     raise TradingError(
         f"Fidelity's quote has no last price: {last_price!r}",
         operation=_GET_CURRENT_PRICE,

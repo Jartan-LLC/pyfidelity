@@ -200,7 +200,8 @@ def _read_balance_field(
         operation: Name of the calling operation, for logs and errors.
 
     Returns:
-        The balance as a finite Decimal; None if Fidelity reports no amount
+        The balance as a finite Decimal with at least two decimal places; None
+        if Fidelity reports no amount
         for it (null, no such key, or no balanceDetail), since 0 would be
         indistinguishable from an empty account; or, if Fidelity reports
         something that is not a finite amount (a string, a boolean, an
@@ -222,9 +223,9 @@ def _read_balance_field(
         return None
     # bool is an int: True must not read as $1.
     if isinstance(value, int) and not isinstance(value, bool):
-        return Decimal(value)
+        return _page_fetch.at_least_two_places(Decimal(value))
     if isinstance(value, Decimal) and value.is_finite():
-        return value
+        return _page_fetch.at_least_two_places(value)
     return _unreadable_balance(account, field, value, operation=operation)
 
 
