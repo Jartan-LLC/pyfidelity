@@ -51,11 +51,15 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     )
 
 
+@pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """Deselect the integration tests unless the run passes `--run-integration`.
 
     A default `-m 'not integration'` can't keep them out: pytest keeps only the last
     `-m`, so a run's own `-m trading` would replace it and select them.
+
+    `trylast` runs this after pytest's own `-m` and `-k` deselection, so the count
+    stashed for the hint holds only the integration tests the run selected.
     """
     if config.getoption("--run-integration"):
         return
@@ -82,6 +86,6 @@ def pytest_report_collectionfinish(config: pytest.Config, items: list[pytest.Ite
     if items or not deselected:
         return []
     return [
-        f"{deselected} integration tests deselected: --run-integration runs them,"
+        f"integration tests deselected: {deselected}; --run-integration runs them,"
         " logging in to a real Fidelity account"
     ]

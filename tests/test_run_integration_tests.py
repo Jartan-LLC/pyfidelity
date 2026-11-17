@@ -5,8 +5,9 @@ traceback must not carry the password: frame arguments (`--tb=long`, `--tb=auto`
 and locals (`--showlocals`) would put it into the output and the JUnit XML.
 
 The selection tests check which runs collect the integration tests: the runner's
-command line selects all of them, and a run without `--run-integration` selects none,
-whatever its `-m`.
+command line selects all of them, a run without `--run-integration` selects none,
+whatever its `-m`, and `--run-integration` with an `-m` adds the integration tests that
+`-m` selects.
 They run pytest with `--collect-only` only: collecting imports the integration tests
 but runs none, so nothing contacts Fidelity.
 """
@@ -72,12 +73,32 @@ def test_a_run_without_run_integration_collects_no_integration_test(args: list[s
 
 
 @pytest.mark.parametrize(
-    ("args", "hinted"), [(["-m", "integration"], True), ([], False)], ids=["m-integration", "bare"]
+    ("args", "hinted"),
+    [(["-m", "integration"], True), ([], False), (["-k", "nonexistentxyz"], False)],
+    ids=["m-integration", "bare", "k-matches-nothing"],
 )
-def test_only_a_run_left_empty_points_to_run_integration(args: list[str], hinted: bool) -> None:
+def test_only_a_run_left_empty_by_the_deselection_points_to_run_integration(
+    args: list[str], hinted: bool
+) -> None:
     result = collect([sys.executable, "-m", "pytest", *args])
 
     assert ("--run-integration runs them" in result.stdout) is hinted, result.stdout
+
+
+def test_run_integration_adds_the_integration_tests_its_m_selects() -> None:
+    every_integration = node_ids(
+        collect([sys.executable, "-m", "pytest", "tests/integration", "--run-integration"])
+    )
+    unit_trading = node_ids(collect([sys.executable, "-m", "pytest", "-m", "trading"]))
+
+    result = collect([sys.executable, "-m", "pytest", "--run-integration", "-m", "trading"])
+
+    assert result.returncode == pytest.ExitCode.OK, result.stdout + result.stderr
+    integration = {id_ for id_ in node_ids(result) if id_.startswith("tests/integration/")}
+    assert unit_trading
+    assert node_ids(result) - integration == unit_trading
+    assert integration
+    assert integration < every_integration
 
 
 def test_the_runner_selects_every_integration_test() -> None:
