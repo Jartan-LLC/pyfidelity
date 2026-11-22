@@ -23,6 +23,7 @@ from pyfidelity.core import _page_fetch
 from pyfidelity.core._page_fetch import FetchResponse
 from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import AccountError, AuthenticationError, BrowserError, TradingError
+from pyfidelity.utils._json_values import object_or_empty
 from tests import skip_if_camoufox_not_fetched
 
 pytestmark = pytest.mark.unit
@@ -174,7 +175,7 @@ def test_read_json_keeps_exact_numbers():
         operation="op",
     )
 
-    fields = _page_fetch.object_or_empty(data)
+    fields = object_or_empty(data)
     nan = fields.pop("d")
     assert fields == {"a": Decimal("0.1"), "b": Decimal("1234567.89"), "c": 7}
     assert isinstance(fields["c"], int)
@@ -342,45 +343,3 @@ async def test_in_page_fetch_that_fails_raises_browser_error():
             await _page_fetch.fetch(browser, f"{ORIGIN}/refused")
 
     assert excinfo.value.context == {"url": f"{ORIGIN}/refused", "playwright_error": "Error"}
-
-
-@pytest.mark.parametrize(
-    ("html", "token"),
-    [
-        ('<meta name="csrf-token" content="a1">', "a1"),
-        ("<META NAME='csrf-token' CONTENT='a2'>", "a2"),
-        ('<meta name="other" content="x"><meta name="csrf-token" content="a3">', "a3"),
-        ('<meta name="csrf-token" content="a4"><meta name="csrf-token" content="b">', "a4"),
-        ('<meta name="csrf-token">', None),
-        ('<meta name="CSRF-TOKEN" content="x">', None),
-        ('<script>var s = \'<meta name="csrf-token" content="x">\';</script>', None),
-        ("", None),
-    ],
-)
-def test_meta_content_in_html_reads_only_the_named_meta_tag(html: str, token: str | None):
-    """The first <meta> whose name matches exactly gives the token; text inside a script
-    is not a tag."""
-    assert _page_fetch.meta_content_in_html(html, "csrf-token") == token
-
-
-@pytest.mark.parametrize(
-    ("amount", "padded"),
-    [
-        ("1234.5", "1234.50"),
-        ("7", "7.00"),
-        ("0", "0.00"),
-        ("0.0123", "0.0123"),
-        ("12.345678901234567890", "12.345678901234567890"),
-        ("-500.2", "-500.20"),
-        ("-7", "-7.00"),
-        ("1E+2", "100.00"),
-        ("1E+30", "1000000000000000000000000000000.00"),
-        ("NaN", "NaN"),
-        ("Infinity", "Infinity"),
-        ("-Infinity", "-Infinity"),
-    ],
-)
-def test_amounts_get_at_least_two_decimal_places_and_are_never_rounded(amount: str, padded: str):
-    """Padding adds trailing zeros up to cents and leaves an amount with more places as
-    it is, past the decimal context's 28-digit precision too."""
-    assert str(_page_fetch.at_least_two_places(Decimal(amount))) == padded

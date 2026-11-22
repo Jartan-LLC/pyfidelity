@@ -1,12 +1,14 @@
-"""Calls to Fidelity's JSON endpoints, made with fetch() inside the logged-in page.
+"""Calling Fidelity's endpoints from the logged-in page, and checking what came back.
 
-A call leaves through the browser's own network stack with the page's cookies, while
-Fidelity's scripts keep running in the page, as the web app's own calls do. It needs the
-page on the origin it calls, and fails with BrowserError otherwise or if the page
-navigates away while the call runs.
+A call is made with fetch() inside the page, so it leaves through the browser's own
+network stack with the page's cookies, while Fidelity's scripts keep running in the page,
+as the web app's own calls do. It needs the page on the origin it calls, and fails with
+BrowserError otherwise or if the page navigates away while the call runs. meta_content()
+reads a <meta> tag's content from the page itself, with no call.
 
-The module also reads a CSRF token's <meta> tag from the page or from fetched HTML, and
-decides when a page or a call has landed on Fidelity's login page.
+A page or a call that ends on Fidelity's login page raises AuthenticationError; a
+response that is an HTTP error, or is not JSON where JSON is read, raises the caller's
+error.
 
 Response bodies hold every account number and balance, and the linked bank accounts'
 account and routing numbers: no whole body goes into a log record or an exception, only
@@ -16,9 +18,8 @@ the single values a caller's error names.
 import json
 from dataclasses import dataclass
 from decimal import Decimal
-from html.parser import HTMLParser
 from http import HTTPStatus
-from typing import Any, cast
+from typing import Any
 from urllib.parse import urlsplit
 
 from playwright.async_api import Error as PlaywrightError
@@ -185,36 +186,6 @@ def same_origin(url: str, other: str) -> bool:
     return _origin(url) == _origin(other)
 
 
-class _MetaContentParser(HTMLParser):
-    """Finds the content of the first <meta> with a given name."""
-
-    def __init__(self, name: str) -> None:
-        super().__init__()
-        self.name = name
-        self.content: str | None = None
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag != "meta" or self.content is not None:
-            return
-        values = dict(attrs)
-        if values.get("name") == self.name:
-            self.content = values.get("content")
-
-
-def meta_content_in_html(html: str, name: str) -> str | None:
-    """Return the content of the first <meta name=`name`> in `html`, or None.
-
-    >>> meta_content_in_html('<head><meta content="t0k" name="csrf-token"></head>', "csrf-token")
-    't0k'
-    >>> meta_content_in_html("<head></head>", "csrf-token") is None
-    True
-    """
-    parser = _MetaContentParser(name)
-    parser.feed(html)
-    parser.close()
-    return parser.content
-
-
 def is_login_url(url: str) -> bool:
     """Whether `url` is one of Fidelity's login pages, where it sends a signed-out session.
 
@@ -313,40 +284,3 @@ def read_json(
             "content_type": response.content_type,
         },
     )
-
-
-_CENTS_EXPONENT = -2
-
-
-def at_least_two_places(amount: Decimal) -> Decimal:
-    """Return `amount` with at least two decimal places, never rounding one that has more.
-
-    Fidelity's JSON drops the trailing zeros its pages show (1234.5 for $1,234.50);
-    padding makes an amount read from JSON print as the page shows it.
-
-    >>> at_least_two_places(Decimal("1234.5"))
-    Decimal('1234.50')
-    >>> at_least_two_places(Decimal(7))
-    Decimal('7.00')
-    >>> at_least_two_places(Decimal("0.0123"))
-    Decimal('0.0123')
-    >>> at_least_two_places(Decimal("-500.2"))
-    Decimal('-500.20')
-    """
-    sign, digits, exponent = amount.as_tuple()
-    if not isinstance(exponent, int) or exponent <= _CENTS_EXPONENT:  # non-finite, or has cents
-        return amount
-    # Built from its digits, not quantize(), which raises past the context's precision.
-    padding = (0,) * (exponent - _CENTS_EXPONENT)
-    return Decimal((sign, digits + padding, _CENTS_EXPONENT))
-
-
-def object_or_empty(value: object) -> dict[str, object]:
-    """Return `value` as a JSON object, or an empty one if it is not an object.
-
-    >>> object_or_empty({"a": 1})
-    {'a': 1}
-    >>> object_or_empty(None)
-    {}
-    """
-    return cast("dict[str, object]", value) if isinstance(value, dict) else {}

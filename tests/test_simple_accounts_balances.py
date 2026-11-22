@@ -720,6 +720,27 @@ async def test_fetched_html_without_a_token_falls_back_to_opening_the_page(page:
 
 @pytest.mark.unit
 @pytest.mark.accounts
+@pytest.mark.parametrize(
+    ("html", "token"),
+    [
+        ('<meta name="csrf-token" content="a1">', "a1"),
+        ("<META NAME='csrf-token' CONTENT='a2'>", "a2"),
+        ('<meta name="other" content="x"><meta name="csrf-token" content="a3">', "a3"),
+        ('<meta name="csrf-token" content="a4"><meta name="csrf-token" content="b">', "a4"),
+        ('<meta name="csrf-token">', None),
+        ('<meta name="CSRF-TOKEN" content="x">', None),
+        ('<script>var s = \'<meta name="csrf-token" content="x">\';</script>', None),
+        ("", None),
+    ],
+)
+def test_the_csrf_token_comes_only_from_its_meta_tag(html: str, token: str | None):
+    """The first <meta> whose name matches exactly gives the token; text inside a script
+    is not a tag."""
+    assert accounts_module._csrf_token_in(html) == token
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
 @pytest.mark.asyncio
 @pytest.mark.parametrize("page_url", ["about:blank", "https://example.test/elsewhere"])
 async def test_a_page_off_fidelitys_origin_opens_the_transfer_page(page_url: str):

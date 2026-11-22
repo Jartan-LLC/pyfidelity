@@ -13,6 +13,7 @@ from pyfidelity.core import _page_fetch
 from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import TradingError, ValidationError, mask_account
 from pyfidelity.models.order import Order, OrderAction, OrderType
+from pyfidelity.utils._json_values import at_least_two_places, object_or_empty
 from pyfidelity.utils.exception_handlers import trading_operation
 from pyfidelity.utils.logging import get_logger
 from pyfidelity.utils.validators import (
@@ -63,7 +64,7 @@ def _quote_data(quote: dict[str, object], symbol: str) -> dict[str, object]:
             (context: error_code, error_text); or if the quote is for
             another symbol (context: quoted_symbol).
     """
-    status = _page_fetch.object_or_empty(quote.get("STATUS"))
+    status = object_or_empty(quote.get("STATUS"))
     error_code = status.get("ERROR_CODE")
     if error_code is None:
         raise TradingError(
@@ -86,7 +87,7 @@ def _quote_data(quote: dict[str, object], symbol: str) -> dict[str, object]:
             operation=_GET_CURRENT_PRICE,
             context={"symbol": symbol, "quoted_symbol": quoted_symbol},
         )
-    return _page_fetch.object_or_empty(quote.get("QUOTE_DATA"))
+    return object_or_empty(quote.get("QUOTE_DATA"))
 
 
 def _last_price(quote_data: dict[str, object], symbol: str) -> Decimal:
@@ -111,7 +112,7 @@ def _last_price(quote_data: dict[str, object], symbol: str) -> Decimal:
             pass
         else:
             if price.is_finite():
-                return _page_fetch.at_least_two_places(price)
+                return at_least_two_places(price)
     raise TradingError(
         f"Fidelity's quote has no last price: {last_price!r}",
         operation=_GET_CURRENT_PRICE,
@@ -734,7 +735,7 @@ class AsyncTradingModule:
             },
             body=json.dumps({"symbols": symbol}),
         )
-        quote = _page_fetch.object_or_empty(
+        quote = object_or_empty(
             _page_fetch.read_json(response, error_class=TradingError, operation=_GET_CURRENT_PRICE)
         )
         return _last_price(_quote_data(quote, symbol), symbol)

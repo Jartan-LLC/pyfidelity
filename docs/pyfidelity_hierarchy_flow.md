@@ -15,7 +15,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - **AsyncAuthModule** (`core/auth.py`) - Session management and login flows
 - **AsyncBrowserManager** (`core/browser.py`) - Playwright browser automation
 - **AsyncAccountModule** (`core/accounts.py`) - Account data retrieval and processing
-- **Page fetch** (`core/_page_fetch.py`, private) - Calls to Fidelity's JSON endpoints with `fetch()` inside the logged-in page
+- **Page fetch** (`core/_page_fetch.py`, private) - Calls to Fidelity's endpoints with `fetch()` inside the logged-in page, and checks on what came back
 
 ### 3. Model Layer
 
@@ -27,6 +27,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - **Retry Logic** (`utils/retry.py`) - Robust error handling and retries
 - **Logging** (`utils/logging.py`) - Centralized logging configuration
 - **Validators** (`utils/validators.py`) - Input validation utilities
+- **JSON values** (`utils/_json_values.py`, private) - Objects and amounts read from Fidelity's parsed JSON
 
 ### 5. Configuration Layer
 
@@ -157,6 +158,7 @@ The PyFidelity library is structured as an async-first client library for intera
 
 - `core.browser.AsyncBrowserManager` - For page navigation and the positions download
 - `core._page_fetch` - For the account request, made inside the page
+- `utils._json_values` - For the response's objects and balances
 - `models.account.Account` - For account data structure
 - `models.position.Position` - For position data structure
 - `config.FidelityConfig` - For URLs and selectors
@@ -447,6 +449,7 @@ core/accounts.py
 ├── models.position.*
 ├── config
 ├── exceptions.*
+├── utils._json_values
 ├── utils.exception_handlers
 └── utils.logging
 

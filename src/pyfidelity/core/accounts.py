@@ -9,6 +9,7 @@ import json
 import tempfile
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import NamedTuple, cast
 
@@ -18,6 +19,7 @@ from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import AccountError, BrowserError
 from pyfidelity.models.account import Account, AccountType
 from pyfidelity.models.position import Position, PositionType
+from pyfidelity.utils._json_values import at_least_two_places, object_or_empty
 from pyfidelity.utils.exception_handlers import account_operation
 from pyfidelity.utils.logging import get_logger
 
@@ -99,9 +101,9 @@ def _parse_transfer_accounts(
         AccountError: If no entry has an account number (context: url,
             status_code, entry_count).
     """
-    details = _page_fetch.object_or_empty(data).get("brokerageAcctDetails")
+    details = object_or_empty(data).get("brokerageAcctDetails")
     entries = (
-        [_page_fetch.object_or_empty(entry) for entry in cast("list[object]", details)]
+        [object_or_empty(entry) for entry in cast("list[object]", details)]
         if isinstance(details, list)
         else []
     )
@@ -113,7 +115,7 @@ def _parse_transfer_accounts(
             continue
         name = entry.get("acctName")
         detail = entry.get("balanceDetail")
-        balance_fields = _page_fetch.object_or_empty(detail)
+        balance_fields = object_or_empty(detail)
         balance_detail = (
             balance_fields
             if detail is None or isinstance(detail, dict)
@@ -223,9 +225,9 @@ def _read_balance_field(
         return None
     # bool is an int: True must not read as $1.
     if isinstance(value, int) and not isinstance(value, bool):
-        return _page_fetch.at_least_two_places(Decimal(value))
+        return at_least_two_places(Decimal(value))
     if isinstance(value, Decimal) and value.is_finite():
-        return _page_fetch.at_least_two_places(value)
+        return at_least_two_places(value)
     return _unreadable_balance(account, field, value, operation=operation)
 
 
@@ -261,6 +263,36 @@ def _read_balances(
             balance = None
         balances[field] = balance
     return _Balances(**balances), errors
+
+
+class _MetaContentParser(HTMLParser):
+    """Finds the content of the first <meta> with a given name."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__()
+        self.name = name
+        self.content: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag != "meta" or self.content is not None:
+            return
+        values = dict(attrs)
+        if values.get("name") == self.name:
+            self.content = values.get("content")
+
+
+def _csrf_token_in(html: str) -> str | None:
+    """Return the content of the first <meta name="csrf-token"> in `html`, or None.
+
+    >>> _csrf_token_in('<head><meta content="t0k" name="csrf-token"></head>')
+    't0k'
+    >>> _csrf_token_in("<head></head>") is None
+    True
+    """
+    parser = _MetaContentParser("csrf-token")
+    parser.feed(html)
+    parser.close()
+    return parser.content
 
 
 class AsyncAccountModule:
@@ -770,7 +802,7 @@ class AsyncAccountModule:
                 self.browser, config.TRANSFER_URL, headers={"accept": "text/html"}
             )
             _page_fetch.check_signed_in(page.url, operation=operation, status_code=page.status)
-            token = _page_fetch.meta_content_in_html(page.text, "csrf-token")
+            token = _csrf_token_in(page.text)
             if token and page.ok:
                 return token
             logger.debug(
