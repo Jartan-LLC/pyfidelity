@@ -45,6 +45,8 @@ _ELIGIBILITY_FROM_BODY = {
 _GET_ACCOUNT_NUMBERS = "get_account_numbers"
 _GET_SIMPLE_ACCOUNTS = "get_simple_accounts"
 
+_CSRF_META_NAME = "csrf-token"
+
 # Account balance field -> its key in the response's balanceDetail.
 _BALANCE_KEYS = (
     ("total_value", "totalAcctVal"),
@@ -265,19 +267,18 @@ def _read_balances(
     return _Balances(**balances), errors
 
 
-class _MetaContentParser(HTMLParser):
-    """Finds the content of the first <meta> with a given name."""
+class _CsrfTokenParser(HTMLParser):
+    """Finds the content of the first <meta name="csrf-token">."""
 
-    def __init__(self, name: str) -> None:
+    def __init__(self) -> None:
         super().__init__()
-        self.name = name
         self.content: str | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag != "meta" or self.content is not None:
             return
         values = dict(attrs)
-        if values.get("name") == self.name:
+        if values.get("name") == _CSRF_META_NAME:
             self.content = values.get("content")
 
 
@@ -289,7 +290,7 @@ def _csrf_token_in(html: str) -> str | None:
     >>> _csrf_token_in("<head></head>") is None
     True
     """
-    parser = _MetaContentParser("csrf-token")
+    parser = _CsrfTokenParser()
     parser.feed(html)
     parser.close()
     return parser.content
@@ -814,7 +815,7 @@ class AsyncAccountModule:
         await self.browser.goto(config.TRANSFER_URL)
         await self.browser.wait_for_loading()
         _page_fetch.check_signed_in(self.browser.url, operation=operation)
-        token = await _page_fetch.meta_content(self.browser, 'meta[name="csrf-token"]')
+        token = await _page_fetch.meta_content(self.browser, f'meta[name="{_CSRF_META_NAME}"]')
         if not token:
             raise AccountError(
                 "The transfer page has no CSRF token",
