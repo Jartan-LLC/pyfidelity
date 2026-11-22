@@ -6,14 +6,21 @@ account by its last four characters, a URL without its query and a session file 
 its base name. The raised exception's `context` keeps the full values for the caller.
 """
 
+import importlib
+import inspect
 import logging
+import pkgutil
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from decimal import Decimal
 from pathlib import Path
+from types import CodeType, FunctionType, UnionType
+from typing import Any, NamedTuple, Union, cast, get_args, get_origin
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+import pyfidelity
 from pyfidelity.async_client import FidelityAsyncClient
 from pyfidelity.config import config
 from pyfidelity.core.auth import AsyncAuthModule
@@ -30,6 +37,8 @@ from pyfidelity.exceptions import (
 )
 from pyfidelity.models.order import Order, OrderAction, OrderType
 from pyfidelity.utils.exception_handlers import (
+    _PLAIN_CONTEXT_TYPES,
+    _build_safe_context,
     _loggable,
     account_operation,
     auth_operation,
@@ -218,6 +227,232 @@ async def test_logged_external_error_context_is_cleaned(caplog: pytest.LogCaptur
     assert excinfo.value.context["account_number"] == ACCOUNT
 
 
+def record_text(record: logging.LogRecord) -> str:
+    # What a handler can write: the formatted message and traceback, and the extras.
+    return logging.Formatter().format(record) + str(record.__dict__)
+
+
+@pytest.mark.trading
+@pytest.mark.asyncio
+async def test_failed_order_records_and_text_name_the_account_by_its_suffix(
+    caplog: pytest.LogCaptureFixture,
+):
+    browser = Mock(goto=AsyncMock(side_effect=RuntimeError("page crashed")))
+    order = Order(
+        account_number=ACCOUNT,
+        symbol="NOK",
+        quantity=Decimal(1),
+        action=OrderAction.BUY,
+        order_type=OrderType.MARKET,
+    )
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(TradingError) as excinfo:
+        await AsyncTradingModule(browser).place_order(order)
+
+    records = pyfidelity_records(caplog)
+    (error_record,) = [r for r in records if r.levelno == logging.ERROR]
+    assert error_record.__dict__["context"]["order"] == order.to_safe_dict()
+    assert [r for r in records if ACCOUNT in record_text(r)] == []
+    assert ACCOUNT not in str(excinfo.value)
+
+
+@pytest.mark.trading
+@pytest.mark.asyncio
+async def test_failed_quote_records_and_text_name_the_account_by_its_suffix(
+    caplog: pytest.LogCaptureFixture,
+):
+    browser = Mock(goto=AsyncMock(side_effect=RuntimeError("page crashed")))
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(TradingError) as excinfo:
+        await AsyncTradingModule(browser).get_current_price("NOK", ACCOUNT)
+
+    records = pyfidelity_records(caplog)
+    (error_record,) = [r for r in records if r.levelno == logging.ERROR]
+    assert error_record.__dict__["context"]["account_number"] == "***5678"
+    assert [r for r in records if ACCOUNT in record_text(r)] == []
+    assert ACCOUNT not in str(excinfo.value)
+    assert excinfo.value.context["account_number"] == ACCOUNT
+
+
+USERNAME = "login-name-sentinel"
+PASSWORD = "password-sentinel"  # noqa: S105 - a marker to search records for
+CODE = "2fa-code-sentinel"
+
+
+@pytest.mark.auth
+@pytest.mark.asyncio
+async def test_failed_login_keeps_the_credentials_out_of_context_and_records(
+    caplog: pytest.LogCaptureFixture,
+):
+    browser = Mock(start=AsyncMock(side_effect=RuntimeError("launch failed")), close=AsyncMock())
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(AuthenticationError) as excinfo:
+        await AsyncAuthModule(browser).login(USERNAME, PASSWORD, False)
+
+    assert excinfo.value.context == {"save_device": False, "operation": "login"}
+    records = pyfidelity_records(caplog)
+    assert records
+    assert [r for r in records if USERNAME in record_text(r) or PASSWORD in record_text(r)] == []
+
+
+@pytest.mark.auth
+@pytest.mark.asyncio
+async def test_failed_2fa_submission_keeps_the_code_out_of_context_and_records(
+    caplog: pytest.LogCaptureFixture,
+):
+    browser = Mock(type_text=AsyncMock(side_effect=RuntimeError("code input gone")))
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(AuthenticationError) as excinfo:
+        await AsyncAuthModule(browser).submit_2fa(CODE, False)
+
+    assert excinfo.value.context == {"save_device": False, "operation": "submit_2fa"}
+    records = pyfidelity_records(caplog)
+    assert records
+    assert [r for r in records if CODE in record_text(r)] == []
+
+
+async def probe(self: object) -> None:
+    pass
+
+
+def code_of(func: Callable[..., object]) -> CodeType:
+    assert isinstance(func, FunctionType)
+    return func.__code__
+
+
+# Every function one of these decorators wraps runs that decorator's single wrapper code.
+# context_building_functions finds decorated methods by that code, so each decorator must keep
+# returning one wrapper code object: a method given a second wrapper would go unchecked.
+CONTEXT_BUILDING_WRAPPERS = {
+    *(
+        code_of(make("probe")(probe))
+        for make in (auth_operation, trading_operation, account_operation)
+    ),
+    code_of(wrap_exceptions(TradingError, "probe")(probe)),
+}
+
+# Each name was checked to hold no credential. A new plain-valued parameter of a decorated
+# method fails the test below until its name is added here or to _build_safe_context's
+# sensitive names. A name here is trusted on every decorated method, not only the one it was
+# reviewed on.
+CONTEXT_SAFE_PARAMETERS = {"save_device", "symbol", "account_number", "allow_unreadable_balances"}
+
+
+class MemberFunction(NamedTuple):
+    function: FunctionType
+    is_classmethod: bool
+
+
+def members_of(namespace: Mapping[str, object]) -> Iterator[object]:
+    """Yield each object in a namespace, giving a class's members in place of the class."""
+    for value in namespace.values():
+        if inspect.isclass(value):
+            yield from vars(value).values()
+        else:
+            yield value
+
+
+def functions_in(namespace: Mapping[str, object]) -> Iterator[MemberFunction]:
+    """Yield each function members_of finds, unwrapping classmethods and staticmethods."""
+    for member in members_of(namespace):
+        function = member
+        if isinstance(member, (classmethod, staticmethod)):
+            function = cast("classmethod[Any, ..., Any] | staticmethod[..., Any]", member).__func__
+        if isinstance(function, FunctionType):
+            yield MemberFunction(function, isinstance(member, classmethod))
+
+
+def pyfidelity_namespaces() -> list[dict[str, Any]]:
+    return [
+        vars(importlib.import_module(info.name))
+        for info in pkgutil.walk_packages(pyfidelity.__path__, "pyfidelity.")
+    ]
+
+
+def context_building_functions(
+    namespaces: Iterable[Mapping[str, object]],
+) -> dict[str, MemberFunction]:
+    """Return, by qualified name, each function whose failure context _build_safe_context builds."""
+    return {
+        f"{member.function.__module__}.{member.function.__qualname__}": member
+        for namespace in namespaces
+        for member in functions_in(namespace)
+        if member.function.__code__ in CONTEXT_BUILDING_WRAPPERS
+    }
+
+
+def may_hold_a_plain_value(annotation: object) -> bool:
+    """Say whether a parameter so annotated may get a value of a _PLAIN_CONTEXT_TYPES type.
+
+    Only those go into context as they are. An annotation this cannot read, such as a
+    Literal or none at all, counts as one that may.
+    """
+    if annotation is Any or annotation is object or annotation is inspect.Parameter.empty:
+        return True
+    origin = get_origin(annotation)
+    if origin is Union or origin is UnionType:
+        return any(may_hold_a_plain_value(arm) for arm in get_args(annotation))
+    cls = origin or annotation
+    if inspect.isclass(cls):
+        return issubclass(cls, _PLAIN_CONTEXT_TYPES)
+    return True
+
+
+def plain_parameters_in_context(member: MemberFunction) -> set[str]:
+    """Return the parameters that may hold a plain value and that _build_safe_context keeps.
+
+    The probe call passes each parameter but `*args` and `**kwargs` a string naming it. A
+    classmethod's first parameter gets a class instead, as in a real call: a string there
+    would put `cls` into context.
+    """
+    original = inspect.unwrap(member.function)
+    parameters = inspect.signature(original, eval_str=True).parameters.values()
+    args: list[object] = [
+        f"<{p.name}>" for p in parameters if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+    ]
+    if member.is_classmethod:
+        args[0] = object
+    kwargs = {p.name: f"<{p.name}>" for p in parameters if p.kind is p.KEYWORD_ONLY}
+    context = _build_safe_context(original, tuple(args), kwargs)
+    return {p.name for p in parameters if may_hold_a_plain_value(p.annotation)} & context.keys()
+
+
+def test_decorated_methods_put_only_reviewed_parameters_in_error_context():
+    functions = context_building_functions(pyfidelity_namespaces())
+    assert {
+        "pyfidelity.core.auth.AsyncAuthModule.login",
+        "pyfidelity.core.trading.AsyncTradingModule.place_order",
+        "pyfidelity.core.accounts.AsyncAccountModule.get_accounts",
+    } <= functions.keys()
+
+    in_context = {name: plain_parameters_in_context(member) for name, member in functions.items()}
+    unreviewed = {name: keys - CONTEXT_SAFE_PARAMETERS for name, keys in in_context.items()}
+    assert {name: keys for name, keys in unreviewed.items() if keys} == {}
+    # An entry no decorated method uses is stale, and an empty run proves nothing.
+    assert set[str]().union(*in_context.values()) == CONTEXT_SAFE_PARAMETERS
+
+
+class DecoratedClassAndStaticMethods:
+    @classmethod
+    @auth_operation("probe")
+    async def from_code(cls, otp: str) -> None:
+        pass
+
+    @staticmethod
+    @wrap_exceptions(TradingError, "probe")
+    async def check(token_id: str) -> None:
+        pass
+
+
+def test_context_guard_probes_decorated_classmethods_and_staticmethods():
+    functions = context_building_functions([{"stub": DecoratedClassAndStaticMethods}])
+
+    assert {name: plain_parameters_in_context(member) for name, member in functions.items()} == {
+        f"{__name__}.DecoratedClassAndStaticMethods.from_code": {"otp"},
+        f"{__name__}.DecoratedClassAndStaticMethods.check": {"token_id"},
+    }
+
+
 def test_loggable_cleans_nested_and_suffixed_keys():
     context = {
         "Account_Number": ACCOUNT,
@@ -253,8 +488,34 @@ async def test_logged_browser_error_context_shows_the_url_without_its_query(
             await browser.goto(URL)
 
     (record,) = pyfidelity_records(caplog)
-    assert record.__dict__["url"] == URL
+    assert record.__dict__["context"]["url"] == URL
     assert excinfo.value.context["url"] == URL_WITH_QUERY
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("by_keyword", [False, True], ids=["positional", "keyword"])
+async def test_failed_goto_shows_its_target_url_without_its_query(
+    caplog: pytest.LogCaptureFixture, by_keyword: bool
+):
+    browser = AsyncBrowserManager()
+
+    with patch.object(browser, "page") as page:
+        page.goto = AsyncMock(side_effect=PlaywrightTimeoutError("Timeout"))
+        page.url = "about:blank"
+        goto = browser.goto(url=URL_WITH_QUERY) if by_keyword else browser.goto(URL_WITH_QUERY)
+        with caplog.at_level(logging.ERROR), pytest.raises(BrowserError) as excinfo:
+            await goto
+
+    (record,) = pyfidelity_records(caplog)
+    assert record.__dict__["context"] == {
+        "operation": "goto",
+        "url": "about:blank",
+        "target_url": URL,
+        "playwright_error": "TimeoutError",
+    }
+    assert f"(Target URL: {URL})" in str(excinfo.value)
+    assert "?" not in str(excinfo.value)
+    assert excinfo.value.context["target_url"] == URL_WITH_QUERY
 
 
 def test_unreadable_session_warning_names_the_file_and_error_class(
