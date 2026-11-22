@@ -82,6 +82,8 @@ def build_pytest_args(args: argparse.Namespace) -> list[str]:
         "-m",
         "pytest",
         *test_files,
+        "-m",
+        "integration",
         "-v",
         "--capture=no",
         "--junitxml=pytest-results.xml",

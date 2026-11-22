@@ -1,11 +1,20 @@
-"""Unit tests for run_integration_tests.py's argument checks and pytest command line.
+"""Unit tests for run_integration_tests.py's argument checks and pytest command line,
+and for which runs select the integration tests.
 
 A failed login's traceback must not carry the password: frame arguments
 (`--tb=long`, `--tb=auto`) and locals (`--showlocals`) would put it into the
 output and the JUnit XML. A live run must name the account it trades in.
+
+The selection tests check which runs collect the integration tests: the runner's
+command line selects all of them, and a run without a `-m` of its own selects none.
+They run pytest with `--collect-only` only: collecting imports the integration tests
+but runs none, so nothing contacts Fidelity.
 """
 
+import subprocess
+import sys
 from argparse import Namespace
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -13,6 +22,8 @@ import pytest
 from run_integration_tests import argument_error, build_pytest_args
 
 pytestmark = pytest.mark.unit
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def runner_args(verbose: bool = False, **overrides: Any) -> Namespace:
@@ -29,6 +40,17 @@ def runner_args(verbose: bool = False, **overrides: Any) -> Namespace:
     return Namespace(**(fields | overrides))
 
 
+def collect(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+    # From the repo root, so pytest reads pyproject.toml's addopts.
+    return subprocess.run(  # noqa: S603 -- fixed interpreter, test-owned arguments
+        [*cmd, "--collect-only", "-q"], capture_output=True, text=True, check=False, cwd=ROOT
+    )
+
+
+def node_ids(result: subprocess.CompletedProcess[str]) -> set[str]:
+    return {line for line in result.stdout.splitlines() if "::" in line}
+
+
 @pytest.mark.parametrize(("verbose", "tb"), [(True, "--tb=native"), (False, "--tb=short")])
 def test_traceback_style_never_prints_frame_arguments_or_locals(verbose: bool, tb: str) -> None:
     cmd = build_pytest_args(runner_args(verbose))
@@ -36,6 +58,30 @@ def test_traceback_style_never_prints_frame_arguments_or_locals(verbose: bool, t
     assert [arg for arg in cmd if arg.startswith("--tb")] == [tb]
     assert "--showlocals" not in cmd
     assert "-l" not in cmd
+
+
+def test_naming_the_integration_directory_without_m_collects_nothing() -> None:
+    result = collect([sys.executable, "-m", "pytest", "tests/integration"])
+
+    assert result.returncode == pytest.ExitCode.NO_TESTS_COLLECTED, result.stdout + result.stderr
+    assert "::" not in result.stdout
+
+
+def test_the_runner_selects_every_integration_test() -> None:
+    # --junitxml would write pytest-results.xml into the checkout; -v would cancel -q.
+    args = runner_args(verbose=False)
+    cmd = [
+        arg for arg in build_pytest_args(args) if arg != "-v" and not arg.startswith("--junitxml")
+    ]
+
+    # An empty -m replaces addopts' filter, so this collects every integration test, including
+    # any in a file get_test_files() doesn't list.
+    unfiltered = collect([sys.executable, "-m", "pytest", "tests/integration", "-m", ""])
+
+    result = collect(cmd)
+
+    assert result.returncode == pytest.ExitCode.OK, result.stdout + result.stderr
+    assert node_ids(result) == node_ids(unfiltered)
 
 
 @pytest.mark.parametrize(

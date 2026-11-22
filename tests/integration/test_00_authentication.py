@@ -20,6 +20,8 @@ from pyfidelity import (
 from tests.integration.conftest import SESSION_PATH
 from tests.integration.credentials import get_credentials
 
+pytestmark = pytest.mark.integration
+
 
 async def _restore_session(headless: bool) -> bool:
     """Whether the saved session loads; False when it is missing or no longer valid."""
@@ -64,7 +66,6 @@ async def _submit_totp_code(client: FidelityAsyncClient, totp_secret: str | None
         raise AuthenticationError("Async login with TOTP 2FA failed") from None
 
 
-@pytest.mark.integration
 @pytest.mark.auth
 @pytest.mark.asyncio
 async def test_establish_async_authentication_session(request: pytest.FixtureRequest):
@@ -113,7 +114,6 @@ async def test_establish_async_authentication_session(request: pytest.FixtureReq
                 raise  # Re-raise other authentication errors
 
 
-@pytest.mark.integration
 @pytest.mark.auth
 @pytest.mark.asyncio
 async def test_verify_async_session_restoration(client: FidelityAsyncClient):
