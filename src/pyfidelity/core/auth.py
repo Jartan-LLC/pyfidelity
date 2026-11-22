@@ -458,7 +458,8 @@ class AsyncAuthModule:
             # Navigate to the summary page FIRST to prompt any cookie refreshes
             await self.browser.goto(config.SUMMARY_URL, wait_until="domcontentloaded")
 
-            # Check that we aren't on the login page
+            # The same message and reason as _page_fetch.check_signed_in()'s error, which
+            # callers handle alike: change the two together.
             if "login" in self.browser.url:
                 raise AuthenticationError(
                     "Session is not valid: redirected to login",

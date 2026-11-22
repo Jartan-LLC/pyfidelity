@@ -30,7 +30,10 @@ also runs the dependency audit, which is advisory. CI alone runs the tests on ea
 supported Python and builds the dev container when a change touches its inputs.
 
 `make check` doesn't run the integration tests: they log in to a real Fidelity account, so
-they run by hand (`make test-integration`), only when the maintainer asks.
+they run by hand (`make test-integration`), only when the maintainer asks. Their trading tests
+are dry by default. A live run (`ARGS='--test-ticker X --account-number Z12345678 --no-dry'`)
+must name the account its orders go to with `--account-number`; a dry run without it uses the
+first account Fidelity lists, which can be any of them.
 
 ## Conventions
 

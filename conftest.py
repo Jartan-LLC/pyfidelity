@@ -31,6 +31,14 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         help="Whether to run trading tests in dry mode (default: true)",
     )
     parser.addoption(
+        "--account-number",
+        action="store",
+        help=(
+            "Account the trading tests place their orders in; required with --dry=false. "
+            "Without it, a dry run uses the first account listed, which can be any account"
+        ),
+    )
+    parser.addoption(
         "--penny-stock-ticker",
         action="store",
         help="Optional penny stock ticker symbol for penny stock handling tests",
