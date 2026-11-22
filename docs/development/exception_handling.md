@@ -180,6 +180,15 @@ stores a str, int, float or bool argument unless its parameter name is in that f
 sensitive names, and leaves out every other argument. A new parameter that holds a secret needs its
 name added to that list.
 
+`test_decorated_methods_put_only_reviewed_parameters_in_error_context` in `tests/test_redaction.py`
+covers the methods decorated with `@auth_operation`, `@trading_operation`, `@account_operation` or
+`@wrap_exceptions`, and fails when one gains a parameter whose annotation allows a str, int, float
+or bool and whose name is neither a sensitive name nor on the test's `CONTEXT_SAFE_PARAMETERS`. To
+make it pass, add the name to the sensitive names, or, if the parameter holds no credential, to
+`CONTEXT_SAFE_PARAMETERS`. The test also fails on a `CONTEXT_SAFE_PARAMETERS` entry that is also a
+sensitive name, or that is not the name of a parameter allowing a str, int, float or bool on any
+decorated method; remove that entry.
+
 ### 4. Module Boundary Example
 
 Here's a complete example showing proper boundary enforcement:

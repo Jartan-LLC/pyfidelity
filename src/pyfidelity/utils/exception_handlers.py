@@ -196,6 +196,9 @@ def _loggable(context: dict[str, Any]) -> dict[str, Any]:
     return loggable
 
 
+_PLAIN_CONTEXT_TYPES = (str, int, float, bool)
+
+
 def _build_safe_context(
     func: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str, Any]
 ) -> dict[str, Any]:
@@ -228,7 +231,7 @@ def _build_safe_context(
                 with contextlib.suppress(Exception):
                     context[param_name] = param_value.to_safe_dict()
             # For simple types, include them directly, skipping potentially sensitive names
-            elif isinstance(param_value, (str, int, float, bool)) and param_name.lower() not in [
+            elif isinstance(param_value, _PLAIN_CONTEXT_TYPES) and param_name.lower() not in [
                 "password",
                 "token",
                 "secret",
