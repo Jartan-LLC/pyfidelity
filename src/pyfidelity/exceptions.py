@@ -229,6 +229,8 @@ class BrowserError(FidelityAPIError):
         msg = self.message
         if self.context.get("url"):
             msg += f" (URL: {url_without_query(self.context['url'])})"
+        if self.context.get("target_url"):
+            msg += f" (Target URL: {url_without_query(self.context['target_url'])})"
         if self.context.get("selector"):
             msg += f" (Selector: {self.context['selector']})"
         if self.context.get("playwright_error"):
