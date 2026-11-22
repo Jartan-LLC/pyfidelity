@@ -67,7 +67,7 @@ def wrap_exceptions(exception_class: type[FidelityAPIError], operation: str):
                     "Exception in %s: %s",
                     operation,
                     type(exc).__name__,
-                    extra={"context": _loggable(getattr(exc, "context", {}))},
+                    extra=_log_extra(getattr(exc, "context", {})),
                 )
                 raise
             except Exception as e:
@@ -75,9 +75,7 @@ def wrap_exceptions(exception_class: type[FidelityAPIError], operation: str):
                 context = _build_safe_context(func, args, kwargs)
 
                 # Log external exception with full traceback at boundary
-                logger.exception(
-                    "External exception in %s", operation, extra={"context": _loggable(context)}
-                )
+                logger.exception("External exception in %s", operation, extra=_log_extra(context))
 
                 # Create wrapped exception with consistent message format
                 wrapped = exception_class(
@@ -101,6 +99,14 @@ def browser_operation(operation: str):
     Why this exists: Browser automation needs rich context for debugging.
     NO automatic retry - applications should control their own retry strategy.
 
+    When it wraps an exception in BrowserError, the error's context holds the
+    value passed for the decorated method's first parameter after self,
+    positionally or by keyword, if it is a string: under "target_url" when that
+    parameter is named url, otherwise under "selector".
+    Error records and BrowserError messages show a "target_url" value without its
+    query and a "selector" value whole, so a method whose first parameter takes a
+    URL names it url.
+
     Args:
         operation: Name of the browser operation being performed
 
@@ -111,6 +117,11 @@ def browser_operation(operation: str):
     def decorator[S, **P, R](
         func: Callable[Concatenate[S, P], Awaitable[R]],
     ) -> Callable[Concatenate[S, P], Awaitable[R]]:
+        parameters = list(inspect.signature(func).parameters)
+        first_parameter = parameters[1] if len(parameters) > 1 else ""
+        # Not "url": that key holds the page's URL.
+        first_argument_key = "target_url" if first_parameter == "url" else "selector"
+
         @functools.wraps(func)
         async def wrapper(self: S, *args: P.args, **kwargs: P.kwargs) -> R:
             logger = get_logger("pyfidelity.browser")
@@ -127,7 +138,7 @@ def browser_operation(operation: str):
                     "Exception in %s: %s",
                     operation,
                     type(exc).__name__,
-                    extra={"context": _loggable(getattr(exc, "context", {}))},
+                    extra=_log_extra(getattr(exc, "context", {})),
                 )
                 raise
             except Exception as e:
@@ -143,16 +154,16 @@ def browser_operation(operation: str):
                     with contextlib.suppress(Exception):
                         context["url"] = page.url
 
-                # Add selector if it's the first argument
-                if args and isinstance(args[0], str):
-                    context["selector"] = args[0]
+                first_argument = args[0] if args else kwargs.get(first_parameter)
+                if isinstance(first_argument, str):
+                    context[first_argument_key] = first_argument
 
                 # Add Playwright error type if it's a Playwright exception
                 if isinstance(e, PlaywrightError):
                     context["playwright_error"] = type(e).__name__
 
                 # Log with full traceback
-                logger.exception("Playwright error in %s", operation, extra=_loggable(context))
+                logger.exception("Playwright error in %s", operation, extra=_log_extra(context))
 
                 # Create exception with context
                 browser_error = BrowserError(
@@ -178,9 +189,9 @@ def _loggable(context: dict[str, Any]) -> dict[str, Any]:
     not in lists. The raised exception keeps the full context for the caller.
 
     Exception messages are cleaned apart from this: the __str__ methods in
-    pyfidelity.exceptions pass the "account_number" and "url" values they print
-    through the same helpers, so a context key a message starts to print needs
-    cleaning there.
+    pyfidelity.exceptions pass the "account_number", "url" and "target_url" values
+    they print through the same helpers, so a context key a message starts to print
+    needs cleaning there.
     """
     loggable: dict[str, Any] = {}
     for key, value in context.items():
@@ -196,6 +207,19 @@ def _loggable(context: dict[str, Any]) -> dict[str, Any]:
     return loggable
 
 
+def _log_extra(context: dict[str, Any]) -> dict[str, Any]:
+    """Return the ``extra`` for a logger call: the cleaned context under one "context" key.
+
+    Passing the context itself as ``extra`` sets each key as a record attribute, and
+    logging raises KeyError for a key that already is one ("module", "name", "msg", ...).
+    A decorated method's parameter names become context keys, so any of them can clash.
+    """
+    return {"context": _loggable(context)}
+
+
+_PLAIN_CONTEXT_TYPES = (str, int, float, bool)
+
+
 def _build_safe_context(
     func: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str, Any]
 ) -> dict[str, Any]:
@@ -203,7 +227,7 @@ def _build_safe_context(
 
     Args:
         func: The function being wrapped
-        args: Positional arguments passed to the function
+        args: Positional arguments passed to the function, with ``self`` for a method
         kwargs: Keyword arguments passed to the function
 
     Returns:
@@ -228,12 +252,15 @@ def _build_safe_context(
                 with contextlib.suppress(Exception):
                     context[param_name] = param_value.to_safe_dict()
             # For simple types, include them directly, skipping potentially sensitive names
-            elif isinstance(param_value, (str, int, float, bool)) and param_name.lower() not in [
+            elif isinstance(param_value, _PLAIN_CONTEXT_TYPES) and param_name.lower() not in [
                 "password",
                 "token",
                 "secret",
                 "key",
                 "credential",
+                # A username and a one-time code are credentials too.
+                "username",
+                "code",
             ]:
                 context[param_name] = param_value
 
@@ -271,16 +298,16 @@ def auth_operation(operation: str):
                     "Exception in %s: %s",
                     operation,
                     type(exc).__name__,
-                    extra={"context": _loggable(getattr(exc, "context", {}))},
+                    extra=_log_extra(getattr(exc, "context", {})),
                 )
                 raise
             except Exception as e:
                 # Build context
-                context = _build_safe_context(func, args, kwargs)
+                context = _build_safe_context(func, (self, *args), kwargs)
                 context["operation"] = operation
 
                 # Log with full traceback
-                logger.exception("Authentication error in %s", operation, extra=_loggable(context))
+                logger.exception("Authentication error in %s", operation, extra=_log_extra(context))
 
                 # Create wrapped exception
                 auth_error = AuthenticationError(
@@ -328,16 +355,16 @@ def trading_operation(operation: str):
                     "Exception in %s: %s",
                     operation,
                     type(exc).__name__,
-                    extra={"context": _loggable(getattr(exc, "context", {}))},
+                    extra=_log_extra(getattr(exc, "context", {})),
                 )
                 raise
             except Exception as e:
                 # Build context with sanitized order data
-                context = _build_safe_context(func, args, kwargs)
+                context = _build_safe_context(func, (self, *args), kwargs)
                 context["operation"] = operation
 
                 # Log with full traceback
-                logger.exception("Trading error in %s", operation, extra=_loggable(context))
+                logger.exception("Trading error in %s", operation, extra=_log_extra(context))
 
                 # Create wrapped exception
                 trading_error = TradingError(
@@ -385,16 +412,16 @@ def account_operation(operation: str):
                     "Exception in %s: %s",
                     operation,
                     type(exc).__name__,
-                    extra={"context": _loggable(getattr(exc, "context", {}))},
+                    extra=_log_extra(getattr(exc, "context", {})),
                 )
                 raise
             except Exception as e:
                 # Build context
-                context = _build_safe_context(func, args, kwargs)
+                context = _build_safe_context(func, (self, *args), kwargs)
                 context["operation"] = operation
 
                 # Log with full traceback
-                logger.exception("Account error in %s", operation, extra=_loggable(context))
+                logger.exception("Account error in %s", operation, extra=_log_extra(context))
 
                 # Create wrapped exception
                 account_error = AccountError(

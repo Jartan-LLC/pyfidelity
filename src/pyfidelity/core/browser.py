@@ -286,6 +286,7 @@ class AsyncBrowserManager:
                 self.browser = None
                 self.playwright = None
 
+    # Keep this parameter named url: browser_operation keys the redacted "target_url" on it.
     @browser_operation("goto")
     async def goto(
         self,
