@@ -13,8 +13,9 @@ The PyFidelity library is structured as an async-first client library for intera
 ### 2. Core Layer
 
 - **AsyncAuthModule** (`core/auth.py`) - Session management and login flows
-- **AsyncBrowserManager** (`core/browser.py`) - Playwright browser automation
+- **AsyncBrowserManager** (`core/browser.py`) - Browser automation: Camoufox, driven through Playwright
 - **AsyncAccountModule** (`core/accounts.py`) - Account data retrieval and processing
+- **AsyncTradingModule** (`core/trading.py`) - Order placement and price quotes
 
 ### 3. Model Layer
 
@@ -23,8 +24,8 @@ The PyFidelity library is structured as an async-first client library for intera
 
 ### 4. Utility Layer
 
-- **Retry Logic** (`utils/retry.py`) - Robust error handling and retries
-- **Logging** (`utils/logging.py`) - Centralized logging configuration
+- **Exception Handlers** (`utils/exception_handlers.py`) - Wrap and log errors at the core modules' public methods
+- **Logging** (`utils/logging.py`) - Logger creation; configuring logging is left to the application
 - **Validators** (`utils/validators.py`) - Input validation utilities
 
 ### 5. Configuration Layer
@@ -64,10 +65,12 @@ The PyFidelity library is structured as an async-first client library for intera
 - `core.browser.AsyncBrowserManager` - For browser automation
 - `core.auth.AsyncAuthModule` - For authentication operations
 - `core.accounts.AsyncAccountModule` - For account operations
+- `core.trading.AsyncTradingModule` - For order placement and price quotes
 - `models.session.SessionData` - For session state management
 - `models.account.Account` - For account data structures
 - `models.position.Position` - For position data structures
-- `utils.logging` - For logging configuration
+- `models.order.Order` - For order data structures
+- `utils.logging` - For its logger
 
 ### Core Modules
 
@@ -79,7 +82,7 @@ The PyFidelity library is structured as an async-first client library for intera
 
 - Handle login flow automation with username/password
 - Manage 2FA flows (app notifications, SMS, TOTP)
-- Session validation and expiration checking
+- Session validation (login redirect and FC cookie)
 - Browser state management for session persistence
 
 **Key Methods**:
@@ -88,10 +91,10 @@ The PyFidelity library is structured as an async-first client library for intera
 - `_handle_2fa()` - Detect and initiate 2FA flows
 - `confirm_2fa()` - Complete app notification flow
 - `submit_2fa()` - Submit 2FA codes
-- `validate_session()` - Check session validity via connect.sid cookie
+- `validate_session()` - Check session validity via the FC cookie
 - `get_current_session_data()` - Extract session state for persistence
 - `restore_from_session()` - Restore authentication from session data
-- `logout()` - Clean logout and resource cleanup
+- `logout()` - Clear authentication state and close the browser; does not log out on Fidelity's site
 
 **Dependencies**:
 
@@ -99,6 +102,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - `models.session.SessionData` - For session state persistence
 - `config.FidelityConfig` - For selectors and URLs
 - `utils.validators.validate_non_empty_string` - For input validation
+- `utils.exception_handlers.auth_operation` - For wrapping errors as AuthenticationError
 - `exceptions` - For authentication-specific errors
 
 #### AsyncBrowserManager
@@ -118,7 +122,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - `close()` - Clean browser shutdown and resource cleanup
 - `goto()` - Navigate to URLs with loading detection
 - `wait_for_loading()` - Wait for Fidelity loading indicators
-- `click()`, `fill()`, `select_option()` - Element interaction
+- `click()`, `fill()`, `type_text()`, `select_option()` - Element interaction
 - `get_cookies()` - Extract session cookies
 - `get_state()` - Extract browser state for persistence
 - `is_visible()` - Element visibility checking
@@ -128,6 +132,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - `playwright` - Browser automation framework
 - `camoufox` - Firefox build that hides automation inside the browser; its fingerprint is saved with the session
 - `config.FidelityConfig` - For browser settings and selectors
+- `utils.exception_handlers.browser_operation` - For wrapping Playwright errors as BrowserError
 - `exceptions` - For browser-specific errors
 
 #### AsyncAccountModule
@@ -158,7 +163,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - `models.account.Account` - For account data structure
 - `models.position.Position` - For position data structure
 - `config.FidelityConfig` - For URLs and selectors
-- `utils.validators.validate_account_number` - For validation
+- `utils.exception_handlers.account_operation` - For wrapping errors as AccountError
 - `exceptions` - For account-specific errors
 
 ### Model Layer
@@ -188,7 +193,7 @@ The PyFidelity library is structured as an async-first client library for intera
 
 - Position data structure definition
 - Position type enumeration (LONG, CASH)
-- Financial calculations and metadata
+- Financial values and metadata, as the positions CSV gives them
 
 **Key Components**:
 
@@ -213,21 +218,22 @@ The PyFidelity library is structured as an async-first client library for intera
 
 ### Utility Layer
 
-#### Retry Utilities
+#### Exception Handlers
 
-**File**: `src/pyfidelity/utils/retry.py`
+**File**: `src/pyfidelity/utils/exception_handlers.py`
 
 **Primary Responsibilities**:
 
-- Configurable retry logic with exponential backoff
-- Exception classification for retry decisions
-- Both decorator and function-based retry patterns
+- Wrap the core modules' public operations, so an error from outside pyfidelity (Playwright, file access) reaches the caller as the module's own error type
+- Log each error with its context, leaving out password-like arguments; log records drop URL queries and mask context values whose key ends in `account_number`
+- No retry: an error is re-raised at once, and applications choose their own retry strategy
 
 **Key Components**:
 
-- `retry_with_backoff()` decorator - Async/sync retry wrapper
-- `calculate_delay()` - Exponential backoff calculation
-- `RetryableError` - Base class for retryable exceptions
+- `auth_operation()`, `account_operation()`, `trading_operation()`, `browser_operation()` - Decorators that raise their module's error type from any other exception
+- `wrap_exceptions()` - Generic form that takes the error type
+
+The [Exception Handling Development Guide](development/exception_handling.md) covers the decorators.
 
 #### Logging Utilities
 
@@ -236,7 +242,6 @@ The PyFidelity library is structured as an async-first client library for intera
 **Primary Responsibilities**:
 
 - Logger creation following Python standards
-- Sensitive data sanitization for logs
 - No configuration (left to applications)
 
 #### Validators
@@ -258,7 +263,7 @@ The PyFidelity library is structured as an async-first client library for intera
 **Primary Responsibilities**:
 
 - Centralized URL and selector management
-- Browser, retry, and timeout configuration
+- Browser and timeout configuration
 - Environment variable integration
 
 **Key Components**:
@@ -273,15 +278,20 @@ The PyFidelity library is structured as an async-first client library for intera
 
 ```text
 FidelityAsyncClient.login()
+├── FidelityAsyncClient._saved_device() [persistent cookies and fingerprint from the session file, if any]
 ├── AsyncAuthModule.login()
-│   ├── AsyncBrowserManager.start(browser_state) [persistent cookies from session file, if any]
-│   ├── AsyncBrowserManager.goto(LOGIN_URL)
-│   ├── AsyncBrowserManager.fill() [username/password]
+│   ├── AsyncBrowserManager.start(browser_state, fingerprint)
+│   ├── AsyncBrowserManager.goto(BASE_URL), then goto(LOGIN_URL)
+│   ├── AsyncBrowserManager.type_text() [username/password]
 │   ├── AsyncBrowserManager.click() [login button]
+│   ├── Raise AuthenticationError [invalid credentials or rate limit page]
 │   ├── AsyncAuthModule._handle_2fa()
-│   │   ├── Check for 2FA requirements
+│   │   ├── Return [already on the portfolio summary: no 2FA]
+│   │   ├── AsyncAuthModule._save_device() [if save_device]
 │   │   ├── Raise TOTPCodeRequiredError [if TOTP needed]
-│   │   └── Raise AppNotificationRequiredError [if app notification]
+│   │   ├── Raise AppNotificationRequiredError [after sending the app notification]
+│   │   ├── Raise SMSCodeRequiredError [after requesting the SMS code]
+│   │   └── Raise TwoFactorRequiredError [unknown 2FA page]
 │   └── AsyncAuthModule.validate_session()
 └── FidelityAsyncClient.save_session() [if requested]
 ```
@@ -289,10 +299,17 @@ FidelityAsyncClient.login()
 ### 2FA Completion Flow
 
 ```text
-FidelityAsyncClient.submit_2fa() / confirm_2fa()
-├── AsyncAuthModule.submit_2fa() / confirm_2fa()
-│   ├── AsyncBrowserManager.fill() [for SMS/TOTP codes]
-│   ├── AsyncBrowserManager.click() [submit button]
+FidelityAsyncClient.submit_2fa()
+├── AsyncAuthModule.submit_2fa()
+│   ├── AsyncAuthModule._save_device() [if save_device]
+│   ├── AsyncBrowserManager.type_text() [SMS/TOTP code]
+│   ├── AsyncBrowserManager.click() [Continue or Submit button]
+│   └── AsyncAuthModule.validate_session()
+└── FidelityAsyncClient.save_session() [if requested; on by default]
+
+FidelityAsyncClient.confirm_2fa()
+├── AsyncAuthModule.confirm_2fa()
+│   ├── Raise SMSCodeRequiredError [notification not approved or timed out: requests an SMS code]
 │   └── AsyncAuthModule.validate_session()
 └── FidelityAsyncClient.save_session() [if requested]
 ```
@@ -350,29 +367,30 @@ AsyncAuthModule.validate_session()
 ├── AsyncBrowserManager.goto(SUMMARY_URL)
 ├── Check URL for login redirect
 ├── AsyncBrowserManager.get_cookies()
-├── Find connect.sid cookie
-├── Validate cookie format and expiration
-├── Update SessionData with expiration
-└── Return validation result
+├── Find the FC cookie
+├── Update SessionData [authenticated, last_validated_at; expires_at None, as FC is a session cookie]
+└── Return True
 ```
+
+A redirect to login or a missing or empty FC cookie raises AuthenticationError and clears the authentication state.
 
 ### Error Handling Flow
 
 ```text
-Any Core Operation
-├── @retry_with_backoff decorator [if applied]
-│   ├── Execute operation
-│   ├── Catch retryable exceptions
-│   ├── Calculate exponential backoff delay
-│   ├── Log retry attempt
-│   └── Re-raise if max retries exceeded
-├── Custom exception handling per module
-│   ├── AuthenticationError for auth failures
-│   ├── BrowserError for browser issues
-│   ├── AccountError for account operations
-│   └── ValidationError for input validation
-└── Propagate to FidelityAsyncClient
+Public operation of a core module
+├── @auth_operation / @account_operation / @trading_operation / @browser_operation
+│   ├── Run the operation
+│   ├── pyfidelity exception: log it unless a decorator created it, re-raise it unchanged
+│   └── Any other exception: log it, raise the module's error type from it
+│       ├── AuthenticationError from core/auth.py
+│       ├── AccountError from core/accounts.py
+│       ├── TradingError from core/trading.py
+│       └── BrowserError from core/browser.py [context adds URL, selector, Playwright error type]
+├── ValidationError from utils.validators [invalid input]
+└── Propagate through FidelityAsyncClient to the caller
 ```
+
+Nothing retries an operation: applications choose their own retry strategy, and [Rate Limiting](exceptions.md#rate-limiting) says why a failed login must not be retried in a loop. A few steps repeat on their own where Fidelity's page is slow to settle: `AsyncAccountModule._read_balance()` re-reads a balance cell, up to `BALANCE_READ_ATTEMPTS` times, until it shows an amount; `AsyncAccountModule.download_positions_csv()` clicks Available Actions again with `force=True` after a click times out; and `AsyncTradingModule._select_account()` reloads the trade ticket once when the account is missing from its dropdown.
 
 ## Key Design Patterns
 
@@ -394,16 +412,16 @@ Any Core Operation
 ### 4. Error Handling Hierarchy
 
 - Specific exception types for different error categories
-- Retry logic for transient failures
+- Each core module raises its own error type from errors outside pyfidelity
 
 ### 5. Configuration Management
 
 - Centralized configuration with environment variable support
-- Separate concerns for browser, retry, and timeout settings
+- Separate concerns for browser and timeout settings
 
-### 6. Data Model Validation
+### 6. Input Validation and Typed Models
 
-- Input validation at model boundaries
+- Input validation in `utils/validators.py`, called where input enters the core modules; the models themselves validate nothing
 - Type safety through dataclasses and enums
 
 ## Module Interdependencies
@@ -416,12 +434,16 @@ pyfidelity/__init__.py
 ├── exceptions.*
 ├── models.account.*
 ├── models.order.*
-└── models.position.*
+├── models.position.*
+├── models.session.SessionData
+├── utils.logging.get_logger
+└── utils.validators.*
 
 async_client.py
 ├── core.browser.AsyncBrowserManager
 ├── core.auth.AsyncAuthModule
 ├── core.accounts.AsyncAccountModule
+├── core.trading.AsyncTradingModule
 ├── models.*
 ├── exceptions.*
 └── utils.logging
@@ -431,12 +453,14 @@ core/auth.py
 ├── models.session.SessionData
 ├── config
 ├── exceptions.*
+├── utils.exception_handlers
 ├── utils.logging
 └── utils.validators
 
 core/browser.py
 ├── config
 ├── exceptions.*
+├── utils.exception_handlers
 └── utils.logging
 
 core/accounts.py
@@ -445,19 +469,23 @@ core/accounts.py
 ├── models.position.*
 ├── config
 ├── exceptions.*
-├── utils.logging
-├── utils.validators
-└── utils.retry
+├── utils.exception_handlers
+└── utils.logging
 
 models/account.py
+├── exceptions.AccountError
 └── models.position.Position
 
-utils/retry.py
-├── config
-└── exceptions.*
+models/order.py
+└── exceptions.ACCOUNT_SUFFIX_LENGTH
+
+utils/exception_handlers.py
+├── exceptions.*
+└── utils.logging
 
 utils/validators.py
-└── exceptions.*
+├── exceptions.*
+└── models [OrderAction, OrderType]
 ```
 
 This hierarchy shows a clean dependency flow with no circular dependencies, enabling maintainable and testable code.
