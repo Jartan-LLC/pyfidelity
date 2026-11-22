@@ -39,7 +39,7 @@ def validate_account_data(account: Account) -> list[str]:
         errors.append("account_name should be string")
     if not isinstance(account.account_type, AccountType):
         errors.append("account_type should be AccountType enum")
-    # A balance is None when Fidelity shows no amount for it (e.g. "--").
+    # A balance is None when Fidelity reports no amount for it.
     if not isinstance(account.total_value, (Decimal, type(None))):
         errors.append("total_value should be Decimal or None")
     if not isinstance(account.available_cash, (Decimal, type(None))):

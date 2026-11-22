@@ -94,18 +94,32 @@ except AccountError as e:
     if e.context.get("csv_parsing_error"):
         print("Failed to parse account data")
     elif e.context.get("field") in ("total_value", "available_cash"):
-        # A balance cell stayed empty or showed a non-finite amount ("$NaN").
-        # A balance Fidelity shows as "--" does not raise: it is None.
-        print(f"Unreadable {e.context['field']}: {e.context['text']!r}")
+        # Fidelity reported the balance as something other than an amount; text
+        # shows the value, or only its type for an object or list. A balance
+        # it reports without an amount does not raise: it is None.
+        print(f"Unreadable {e.context['field']}: {e.context['text']}")
+    elif e.context.get("balance_fields_missing"):
+        print("Fidelity's response has no balance field: its shape changed")
+    elif e.context.get("status_code", 0) >= 400:
+        print(f"Fidelity answered with HTTP {e.context['status_code']}")
 ```
 
-To get every account instead, pass `allow_unreadable_balances=True` to `get_accounts()` or `get_simple_accounts()`. An unreadable balance is then `None`, and the account's `balance_errors` maps its field name to the `AccountError` that would have been raised. A balance cell that never appears on the page still raises `BrowserError`, with or without the option. A balance Fidelity shows as "--" is also `None`, but has no entry in `balance_errors`:
+To get every account instead, pass `allow_unreadable_balances=True` to `get_accounts()` or `get_simple_accounts()`. An unreadable balance is then `None`, and the account's `balance_errors` maps its field name to the `AccountError` that would have been raised. These still raise, with or without the option:
+
+- an HTTP error: `AccountError` with `status_code`;
+- a request that times out: `BrowserError` with `timeout`;
+- a request Fidelity sends to its login page: `AuthenticationError` (see [Session Expiration](#session-expiration));
+- a response in which no account has a balance field: `AccountError` with `balance_fields_missing`.
+
+An account whose balance details are not an object has no balance field, so the option covers it only when another account in the response has one.
+
+A balance Fidelity reports without an amount is also `None`, but has no entry in `balance_errors`:
 
 ```python
 accounts = await client.get_accounts(allow_unreadable_balances=True)
 for account in accounts:
     for field, error in account.balance_errors.items():
-        print(f"{account.account_number}: unreadable {field}: {error.context['text']!r}")
+        print(f"{account.account_number}: unreadable {field}: {error.context['text']}")
 ```
 
 ### Browser Exceptions
@@ -326,6 +340,8 @@ except AuthenticationError as e:
         accounts = await client.get_accounts()
 ```
 
+`get_accounts()`, `get_simple_accounts()`, `get_account_numbers()` and `get_current_price()` raise `AuthenticationError` when the request they make ends on Fidelity's login page. An HTTP error, 401 and 403 included, raises `AccountError` or `TradingError` with `status_code` instead.
+
 ### Order Validation
 
 ```python
@@ -366,9 +382,9 @@ except TradingError as e:
 | **SMSCodeRequiredError** | SMS verification needed | `2fa_type: "sms"` |
 | **TOTPCodeRequiredError** | TOTP app code needed | `2fa_type: "totp"` |
 | **AppNotificationRequiredError** | App approval needed | `2fa_type: "app_notification"` |
-| **TradingError** | Order/trading failures | `insufficient_funds`, `position_not_owned`, `account_restricted`, `invalid_order`, `account_not_found` |
-| **AccountError** | Account data retrieval issues, unreadable balances | `account_number`, `not_found`, `access_denied`, `field`, `text` |
-| **BrowserError** | Browser automation failures, including no usable Camoufox browser fetched (none, or an outdated one) | `url`, `target_url`, `selector`, `timeout`, `not_initialized`, `already_open`, `browser_not_fetched` |
+| **TradingError** | Order/trading failures, quotes Fidelity doesn't return | `insufficient_funds`, `position_not_owned`, `account_restricted`, `invalid_order`, `symbol`, `quoted_symbol`, `error_code`, `error_text`, `last_price`, `status_code`, `csurf_token_missing`, `account_not_found` |
+| **AccountError** | Account data retrieval issues, unreadable balances | `account_number`, `not_found`, `access_denied`, `field`, `text`, `status_code`, `csrf_token_missing`, `balance_fields_missing` |
+| **BrowserError** | Browser automation failures, including no usable Camoufox browser fetched (none, or an outdated one) | `url`, `target_url`, `selector`, `timeout`, `not_initialized`, `already_open`, `browser_not_fetched`, `off_origin` |
 | **ValidationError** | Input validation failures | `field`, `value`, `requirement` |
 | **NetworkError** | Network/connection issues | `status_code`, `url` |
 | **ConfigurationError** | Configuration problems | Various config-specific fields |

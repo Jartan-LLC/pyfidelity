@@ -3,7 +3,7 @@
 These tests run offline - mocked browser, no credentials.
 """
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable
 from decimal import Decimal
 from typing import Any
 from unittest.mock import AsyncMock, Mock, call
@@ -93,18 +93,11 @@ def dry_order(trading: AsyncTradingModule) -> Awaitable[Any]:
     )
 
 
-def price_quote(trading: AsyncTradingModule) -> Awaitable[Any]:
-    return trading.get_current_price("AAPL", ACCOUNT)
-
-
-@pytest.mark.parametrize("operation", [dry_order, price_quote])
-async def test_raises_trading_error_when_the_option_does_not_appear_after_the_reload(
-    operation: Callable[[AsyncTradingModule], Awaitable[Any]],
-):
+async def test_raises_trading_error_when_the_option_does_not_appear_after_the_reload():
     browser, option = browser_with_option(showing=False, appears_after_reload=False)
 
     with pytest.raises(TradingError) as excinfo:
-        await operation(AsyncTradingModule(browser))
+        await dry_order(AsyncTradingModule(browser))
 
     assert str(excinfo.value) == "Account ***5678 is not in the trade ticket's account list"
     assert excinfo.value.context == {"account_number": ACCOUNT, "account_not_found": True}

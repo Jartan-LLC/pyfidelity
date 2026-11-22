@@ -258,20 +258,19 @@ async def test_failed_order_records_and_text_name_the_account_by_its_suffix(
 
 @pytest.mark.trading
 @pytest.mark.asyncio
-async def test_failed_quote_records_and_text_name_the_account_by_its_suffix(
+async def test_failed_quote_puts_the_symbol_in_its_context_record_and_text(
     caplog: pytest.LogCaptureFixture,
 ):
     browser = Mock(goto=AsyncMock(side_effect=RuntimeError("page crashed")))
 
     with caplog.at_level(logging.DEBUG), pytest.raises(TradingError) as excinfo:
-        await AsyncTradingModule(browser).get_current_price("NOK", ACCOUNT)
+        await AsyncTradingModule(browser).get_current_price("NOK")
 
     records = pyfidelity_records(caplog)
     (error_record,) = [r for r in records if r.levelno == logging.ERROR]
-    assert error_record.__dict__["context"]["account_number"] == "***5678"
-    assert [r for r in records if ACCOUNT in record_text(r)] == []
-    assert ACCOUNT not in str(excinfo.value)
-    assert excinfo.value.context["account_number"] == ACCOUNT
+    assert error_record.__dict__["context"]["symbol"] == "NOK"
+    assert excinfo.value.context["symbol"] == "NOK"
+    assert "NOK" in str(excinfo.value)
 
 
 USERNAME = "login-name-sentinel"
@@ -335,7 +334,7 @@ CONTEXT_BUILDING_WRAPPERS = {
 # method fails the test below until its name is added here or to _build_safe_context's
 # sensitive names. A name here is trusted on every decorated method, not only the one it was
 # reviewed on.
-CONTEXT_SAFE_PARAMETERS = {"save_device", "symbol", "account_number", "allow_unreadable_balances"}
+CONTEXT_SAFE_PARAMETERS = {"save_device", "symbol", "allow_unreadable_balances"}
 
 
 class MemberFunction(NamedTuple):

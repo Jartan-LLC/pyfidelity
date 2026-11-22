@@ -16,6 +16,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - **AsyncBrowserManager** (`core/browser.py`) - Browser automation: Camoufox, driven through Playwright
 - **AsyncAccountModule** (`core/accounts.py`) - Account data retrieval and processing
 - **AsyncTradingModule** (`core/trading.py`) - Order placement and price quotes
+- **Page fetch** (`core/_page_fetch.py`, private) - Calls to Fidelity's endpoints with `fetch()` inside the logged-in page, and checks on what came back
 
 ### 3. Model Layer
 
@@ -27,6 +28,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - **Exception Handlers** (`utils/exception_handlers.py`) - Wrap and log errors at the core modules' public methods
 - **Logging** (`utils/logging.py`) - Logger creation; configuring logging is left to the application
 - **Validators** (`utils/validators.py`) - Input validation utilities
+- **JSON values** (`utils/_json_values.py`, private) - Objects and amounts read from Fidelity's parsed JSON
 
 ### 5. Configuration Layer
 
@@ -141,7 +143,7 @@ The PyFidelity library is structured as an async-first client library for intera
 
 **Primary Responsibilities**:
 
-- Account data extraction from transfer page dropdowns
+- Account and balance data from the transfer page's JSON request
 - Position data retrieval via CSV download
 - Data parsing and transformation to model objects
 - Account balance and metadata extraction
@@ -154,12 +156,14 @@ The PyFidelity library is structured as an async-first client library for intera
 - `get_positions()` - Download and parse positions CSV
 - `download_positions_csv()` - Download positions data
 - `_parse_positions_csv()` - Parse CSV into Position objects
-- `_parse_account_number_and_nickname()` - Extract account info from dropdowns
+- `_fetch_transfer_accounts()` - Fetch every account and its balances from the transfer page's account request
 - `_determine_account_type()` - Classify account types from names
 
 **Dependencies**:
 
-- `core.browser.AsyncBrowserManager` - For web scraping
+- `core.browser.AsyncBrowserManager` - For page navigation and the positions download
+- `core._page_fetch` - For the account request, made inside the page
+- `utils._json_values` - For the response's objects and balances
 - `models.account.Account` - For account data structure
 - `models.position.Position` - For position data structure
 - `config.FidelityConfig` - For URLs and selectors
@@ -342,11 +346,11 @@ FidelityAsyncClient.close()
 FidelityAsyncClient.get_accounts()
 ├── AsyncAccountModule.get_accounts()
 │   ├── AsyncAccountModule.get_simple_accounts()
-│   │   ├── AsyncBrowserManager.goto(TRANSFER_URL)
-│   │   ├── Parse account dropdown options
-│   │   ├── Extract account numbers and names
+│   │   ├── fetch() in the page: GET TRANSFER_URL [its HTML holds the CSRF token]
+│   │   │   └── AsyncBrowserManager.goto(TRANSFER_URL) [only off Fidelity's origin, or no token in the HTML]
+│   │   ├── fetch() in the page: POST TRANSFER_ELIGIBILITY_FROM_URL [every account and its balances]
 │   │   ├── Determine account types from names
-│   │   └── Get balances for each account
+│   │   └── Map each account's balances to Decimal or None
 │   ├── AsyncAccountModule.get_positions()
 │   │   ├── AsyncAccountModule.download_positions_csv()
 │   │   │   ├── AsyncBrowserManager.goto(POSITIONS_URL)
@@ -390,7 +394,7 @@ Public operation of a core module
 └── Propagate through FidelityAsyncClient to the caller
 ```
 
-Nothing retries an operation: applications choose their own retry strategy, and [Rate Limiting](exceptions.md#rate-limiting) says why a failed login must not be retried in a loop. A few steps repeat on their own where Fidelity's page is slow to settle: `AsyncAccountModule._read_balance()` re-reads a balance cell, up to `BALANCE_READ_ATTEMPTS` times, until it shows an amount; `AsyncAccountModule.download_positions_csv()` clicks Available Actions again with `force=True` after a click times out; and `AsyncTradingModule._select_account()` reloads the trade ticket once when the account is missing from its dropdown.
+Nothing retries an operation: applications choose their own retry strategy, and [Rate Limiting](exceptions.md#rate-limiting) says why a failed login must not be retried in a loop. A few steps repeat on their own where Fidelity's page is slow to settle: `AsyncAccountModule.download_positions_csv()` clicks Available Actions again with `force=True` after a click times out, and `AsyncTradingModule._select_account()` reloads the trade ticket once when the account is missing from its dropdown.
 
 ## Key Design Patterns
 
@@ -464,13 +468,20 @@ core/browser.py
 └── utils.logging
 
 core/accounts.py
+├── core._page_fetch
 ├── core.browser.AsyncBrowserManager
 ├── models.account.*
 ├── models.position.*
 ├── config
 ├── exceptions.*
+├── utils._json_values
 ├── utils.exception_handlers
 └── utils.logging
+
+core/_page_fetch.py
+├── core.browser.AsyncBrowserManager
+├── config
+└── exceptions.*
 
 models/account.py
 ├── exceptions.AccountError

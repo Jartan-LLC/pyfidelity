@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from pyfidelity.config import config
+from pyfidelity.core import _page_fetch
 from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import (
     AppNotificationRequiredError,
@@ -246,7 +247,7 @@ class AsyncAuthModule:
         """
         # Check if we even need 2fa by checking if we're already on the portfolio page
         current_url = self.browser.url
-        if "portfolio/summary" in current_url and "login" not in current_url:
+        if "portfolio/summary" in current_url and not _page_fetch.is_login_url(current_url):
             return True
 
         # Wait for 2FA widget to load
@@ -458,16 +459,7 @@ class AsyncAuthModule:
             # Navigate to the summary page FIRST to prompt any cookie refreshes
             await self.browser.goto(config.SUMMARY_URL, wait_until="domcontentloaded")
 
-            # Check that we aren't on the login page
-            if "login" in self.browser.url:
-                raise AuthenticationError(
-                    "Session is not valid: redirected to login",
-                    operation="validate_session",
-                    context={
-                        "session_validation_error": True,
-                        "reason": "redirected_to_login",
-                    },
-                )
+            _page_fetch.check_signed_in(self.browser.url, operation="validate_session")
 
             # Get all cookies
             cookies = await self.browser.get_cookies()

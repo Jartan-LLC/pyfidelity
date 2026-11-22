@@ -44,6 +44,10 @@ class FidelityConfig:
     POSITIONS_URL = f"{BASE_URL}/ftgw/digital/portfolio/positions"
     TRADE_URL = f"{BASE_URL}/ftgw/digital/trade-equity/index/orderEntry"
     TRANSFER_URL = f"{BASE_URL}/ftgw/digital/transfer/?quicktransfer=cash-shares"
+    # JSON endpoints the transfer page and the trade ticket call
+    TRANSFER_ELIGIBILITY_FROM_URL = f"{BASE_URL}/ftgw/digital/transfer/api/eligibility/from"
+    TRADE_CONTAINER_URL = f"{BASE_URL}/ftgw/digital/trade-equity/container"
+    TRADE_QUOTE_URL = f"{BASE_URL}/ftgw/digital/trade-equity/getquote"
 
     # Fidelity's loading spinners; the browser waits for each to be hidden.
     LOADING_SELECTORS: ClassVar[tuple[str, ...]] = (
@@ -83,10 +87,6 @@ class FidelityConfig:
         "account_dropdown": "#eq-ticket-account-label",
         "available_actions_button": 'button:has-text("Available Actions")',
         "download_menuitem": '[role="menuitem"]:has-text("Download")',
-        "total_account_value": "div.pvd-description-list__item:has(dt:text-is('Total account value')) dd.pvd-description-list__description",
-        "cash_available_withdraw": "div.pvd-description-list__item:has(dt:text-is('Cash available to withdraw')) dd.pvd-description-list__description",
-        "total_account_value_legacy": "tr:has(th:text('Total account value')) td.pvd-table__data-cell--right",
-        "cash_available_withdraw_legacy": "tr:has(th:text('Cash available to withdraw')) td.pvd-table__data-cell--right",
         # Trading page
         "account_options": '[role="option"] >> visible=true',
         "symbol_input": "#eq-ticket-dest-symbol",
