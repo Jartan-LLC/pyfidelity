@@ -7,6 +7,7 @@ import asyncio
 import csv
 import re
 import tempfile
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -33,6 +34,49 @@ BALANCE_READ_INTERVAL = 0.2
 # core position with a trailing "**" (FCASH**, SPAXX**), which is stripped before
 # comparing.
 CASH_SYMBOLS = ("FCASH", "SPAXX", "FDRXX", "FDVXX")
+
+# Nickname keywords and the account type each names. The first match wins, so the
+# order decides between keywords in one nickname: each specific IRA type must come
+# before "ira", which its own nicknames ("Roth IRA", "SEP IRA") contain too.
+ACCOUNT_TYPE_KEYWORDS: tuple[tuple[tuple[str, ...], AccountType], ...] = (
+    (("roth",), AccountType.ROTH_IRA),
+    (("rollover",), AccountType.ROLLOVER_IRA),
+    (("sep",), AccountType.SEP_IRA),
+    (("simple",), AccountType.SIMPLE_IRA),
+    (("traditional", "ira"), AccountType.TRADITIONAL_IRA),
+    (("joint",), AccountType.JOINT),
+    (("trust",), AccountType.TRUST),
+    (("hsa",), AccountType.HSA),
+    (("individual", "brokerage"), AccountType.INDIVIDUAL),
+)
+
+# The positions CSV's columns, as Fidelity names them; the header may differ in case.
+POSITION_CSV_COLUMNS = (
+    "Account Number",
+    "Account Name",
+    "Symbol",
+    "Description",
+    "Quantity",
+    "Last Price",
+    "Last Price Change",
+    "Current Value",
+    "Today's Gain/Loss Dollar",
+    "Today's Gain/Loss Percent",
+    "Total Gain/Loss Dollar",
+    "Total Gain/Loss Percent",
+    "Percent Of Account",
+    "Cost Basis Total",
+    "Average Cost Basis",
+    "Type",
+)
+
+# Text in the Account Number cell of the positions CSV's disclaimer rows.
+POSITION_CSV_DISCLAIMERS = (
+    "The data",
+    "Brokerage services",
+    "Date downloaded",
+    "Fidelity Crypto",
+)
 
 
 class _ListedAccount(NamedTuple):
@@ -105,7 +149,7 @@ class AsyncAccountModule:
             return account_match.group(0), nickname_match.group(0).strip()
         return None
 
-    def _determine_account_type(self, nickname: str) -> AccountType:  # noqa: PLR0911 -- a return per account type
+    def _determine_account_type(self, nickname: str) -> AccountType:
         """Determine account type from account nickname.
 
         Analyzes account nickname text to classify account type based on
@@ -121,25 +165,9 @@ class AsyncAccountModule:
             AttributeError: If string methods fail on invalid input.
         """
         nickname_lower = nickname.lower()
-
-        if "roth" in nickname_lower:
-            return AccountType.ROTH_IRA
-        if "rollover" in nickname_lower:
-            return AccountType.ROLLOVER_IRA
-        if "sep" in nickname_lower:
-            return AccountType.SEP_IRA
-        if "simple" in nickname_lower:
-            return AccountType.SIMPLE_IRA
-        if "traditional" in nickname_lower or "ira" in nickname_lower:
-            return AccountType.TRADITIONAL_IRA
-        if "joint" in nickname_lower:
-            return AccountType.JOINT
-        if "trust" in nickname_lower:
-            return AccountType.TRUST
-        if "hsa" in nickname_lower:
-            return AccountType.HSA
-        if "individual" in nickname_lower or "brokerage" in nickname_lower:
-            return AccountType.INDIVIDUAL
+        for keywords, account_type in ACCOUNT_TYPE_KEYWORDS:
+            if any(keyword in nickname_lower for keyword in keywords):
+                return account_type
         return AccountType.OTHER
 
     def _parse_currency_value(self, value: str) -> Decimal | None:  # TODO refactor
@@ -330,7 +358,7 @@ class AsyncAccountModule:
 
         return csv_content
 
-    def _parse_positions_csv(self, csv_content: str) -> dict[str, list[Position]]:  # noqa: PLR0912, PLR0915 -- one pass over the CSV rows
+    def _parse_positions_csv(self, csv_content: str) -> dict[str, list[Position]]:
         """Parse positions data from CSV content into structured objects.
 
         Processes CSV data to create Position objects with complete financial
@@ -352,53 +380,54 @@ class AsyncAccountModule:
         if not csv_content or not csv_content.strip():
             return account_positions
 
-        # Parse CSV
         csv_reader = csv.DictReader(csv_content.splitlines())
+        column_names = self._map_position_columns(csv_reader.fieldnames)
 
-        # Verify required fields
-        required_fields = [
-            "Account Number",
-            "Account Name",
-            "Symbol",
-            "Description",
-            "Quantity",
-            "Last Price",
-            "Last Price Change",
-            "Current Value",
-            "Today's Gain/Loss Dollar",
-            "Today's Gain/Loss Percent",
-            "Total Gain/Loss Dollar",
-            "Total Gain/Loss Percent",
-            "Percent Of Account",
-            "Cost Basis Total",
-            "Average Cost Basis",
-            "Type",
-        ]
+        for csv_row in csv_reader:
+            row = {column: csv_row[column_names[column]] for column in POSITION_CSV_COLUMNS}
+            if not self._is_position_row(row):
+                continue
+            position = self._position_from_row(row)
+            account_positions.setdefault(position.account_number, []).append(position)
 
-        # Check if fieldnames exist
-        if not csv_reader.fieldnames:
+        return account_positions
+
+    def _map_position_columns(self, fieldnames: Sequence[str] | None) -> dict[str, str]:
+        """Map each of POSITION_CSV_COLUMNS to the header's name for it.
+
+        Args:
+            fieldnames: The positions CSV's header, as csv.DictReader reads it.
+
+        Returns:
+            Each column in POSITION_CSV_COLUMNS mapped to the header field that
+            matches it, exactly or else ignoring case (Fidelity has changed the
+            casing before).
+
+        Raises:
+            AccountError: If the CSV has no header, or the header lacks any column
+                (context: missing_fields).
+        """
+        if not fieldnames:
             logger.debug("_parse_positions_csv: CSV has no fieldnames at all")
             raise AccountError("CSV has no fieldnames", operation="parse_positions_csv")
 
-        # Log actual fieldnames for debugging
-        logger.debug("_parse_positions_csv: CSV fieldnames found = %s", list(csv_reader.fieldnames))
+        logger.debug("_parse_positions_csv: CSV fieldnames found = %s", list(fieldnames))
 
-        # Build case-insensitive field name mapping (handles Fidelity changing casing)
-        actual_fields_lower = {f.lower(): f for f in csv_reader.fieldnames}
-        field_map: dict[str, str] = {}
+        actual_fields_lower = {f.lower(): f for f in fieldnames}
+        column_names: dict[str, str] = {}
         missing_fields: list[str] = []
-        for required in required_fields:
-            if required in csv_reader.fieldnames:
-                field_map[required] = required
-            elif required.lower() in actual_fields_lower:
-                field_map[required] = actual_fields_lower[required.lower()]
+        for column in POSITION_CSV_COLUMNS:
+            if column in fieldnames:
+                column_names[column] = column
+            elif column.lower() in actual_fields_lower:
+                column_names[column] = actual_fields_lower[column.lower()]
                 logger.debug(
                     "_parse_positions_csv: Mapped '%s' -> '%s' (case mismatch)",
-                    required,
-                    field_map[required],
+                    column,
+                    column_names[column],
                 )
             else:
-                missing_fields.append(required)
+                missing_fields.append(column)
 
         if missing_fields:
             logger.debug("_parse_positions_csv: Missing fields = %s", missing_fields)
@@ -407,100 +436,71 @@ class AsyncAccountModule:
                 operation="parse_positions_csv",
                 context={"missing_fields": missing_fields},
             )
+        return column_names
 
-        # Helper to access row fields using the case-insensitive mapping
-        def f(name: str) -> str:
-            return row[field_map[name]]
+    def _is_position_row(self, row: dict[str, str]) -> bool:
+        """Whether a positions CSV row holds a position of an unmanaged account.
 
-        # Gather row data
-        for row in csv_reader:  # noqa: B007 -- f() above reads `row`
-            # Skip blank rows
-            if not f("Account Number"):
-                continue
+        Args:
+            row: The row's cells, keyed by the names in POSITION_CSV_COLUMNS.
 
-            # Skip disclaimer rows
-            if any(
-                phrase in f("Account Number")
-                for phrase in (
-                    "The data",
-                    "Brokerage services",
-                    "Date downloaded",
-                    "Fidelity Crypto",
-                )
-            ):
-                continue
+        Returns:
+            False for blank, disclaimer and pending-activity rows, and for managed
+            accounts (their numbers start with "Y"); True otherwise.
+        """
+        account_number = row["Account Number"]
+        if not account_number:
+            return False
+        if any(phrase in account_number for phrase in POSITION_CSV_DISCLAIMERS):
+            return False
+        if row["Symbol"] == "Pending activity":
+            return False
+        return not account_number.startswith("Y")
 
-            # Skip pending activity rows
-            if f("Symbol") == "Pending activity":
-                continue
+    def _position_from_row(self, row: dict[str, str]) -> Position:
+        """Build a Position from a positions CSV row.
 
-            # Skip managed accounts (start with "Y")
-            if f("Account Number").startswith("Y"):
-                continue
+        Args:
+            row: The row's cells, keyed by the names in POSITION_CSV_COLUMNS.
 
-            # Setup position
-            symbol = f("Symbol").strip().upper()
-            position = Position(
-                account_number=f("Account Number").strip().upper(),
-                account_name=f("Account Name").strip().upper(),
-                symbol=symbol,
-                type=(
-                    PositionType.CASH
-                    if symbol.removesuffix("**") in CASH_SYMBOLS
-                    else PositionType.LONG
-                ),
-                margin=(
-                    f("Type").strip().upper() != "CASH"
-                ),  # TODO check if this actually works for margin positions
-            )
+        Returns:
+            The position. An amount or percent cell left blank stays None; one that
+            does not parse reads as 0.
+        """
 
-            # Add remaining details as available
+        def amount(column: str) -> Decimal | None:
+            return self._clean_currency_value(row[column]) if row[column] else None
 
-            position.description = f("Description").strip()
-            if f("Quantity"):
-                position.quantity = self._clean_currency_value(f("Quantity"))
-            if f("Last Price"):
-                position.last_price = self._clean_currency_value(f("Last Price"))
-            if f("Last Price Change"):
-                position.last_price_change = self._clean_currency_value(f("Last Price Change"))
-            if f("Current Value"):
-                position.current_value = self._clean_currency_value(f("Current Value"))
-            if f("Today's Gain/Loss Dollar"):
-                position.todays_gainloss_dollar = self._clean_currency_value(
-                    f("Today's Gain/Loss Dollar")
-                )
-            if f("Today's Gain/Loss Percent"):
-                position.todays_gainloss_percent = self._clean_percent_value(
-                    f("Today's Gain/Loss Percent")
-                )
-            if f("Total Gain/Loss Dollar"):
-                position.total_gainloss_dollar = self._clean_currency_value(
-                    f("Total Gain/Loss Dollar")
-                )
-            if f("Total Gain/Loss Percent"):
-                position.total_gainloss_percent = self._clean_percent_value(
-                    f("Total Gain/Loss Percent")
-                )
-            if f("Percent Of Account"):
-                position.percent_of_account = self._clean_percent_value(f("Percent Of Account"))
-            if f("Cost Basis Total"):
-                position.cost_basis_total = self._clean_currency_value(f("Cost Basis Total"))
-            if f("Average Cost Basis"):
-                position.average_cost_basis = self._clean_currency_value(f("Average Cost Basis"))
+        def percent(column: str) -> Decimal | None:
+            return self._clean_percent_value(row[column]) if row[column] else None
 
-            # Add timestamp
-            position.last_updated = datetime.now(
-                UTC
-            )  # TODO convert to using the timestamp provided by CSV. Use datetime as fallback.
-
-            # Add account to accounts if not exist
-            if position.account_number not in account_positions:
-                account_positions[position.account_number] = []
-
-            # Acc position to account's positions list
-            account_positions[position.account_number].append(position)
-
-        return account_positions
+        symbol = row["Symbol"].strip().upper()
+        return Position(
+            account_number=row["Account Number"].strip().upper(),
+            account_name=row["Account Name"].strip().upper(),
+            symbol=symbol,
+            type=(
+                PositionType.CASH
+                if symbol.removesuffix("**") in CASH_SYMBOLS
+                else PositionType.LONG
+            ),
+            # TODO check if this actually works for margin positions
+            margin=row["Type"].strip().upper() != "CASH",
+            description=row["Description"].strip(),
+            quantity=amount("Quantity"),
+            last_price=amount("Last Price"),
+            last_price_change=amount("Last Price Change"),
+            current_value=amount("Current Value"),
+            todays_gainloss_dollar=amount("Today's Gain/Loss Dollar"),
+            todays_gainloss_percent=percent("Today's Gain/Loss Percent"),
+            total_gainloss_dollar=amount("Total Gain/Loss Dollar"),
+            total_gainloss_percent=percent("Total Gain/Loss Percent"),
+            percent_of_account=percent("Percent Of Account"),
+            cost_basis_total=amount("Cost Basis Total"),
+            average_cost_basis=amount("Average Cost Basis"),
+            # TODO convert to using the timestamp provided by CSV. Use datetime as fallback.
+            last_updated=datetime.now(UTC),
+        )
 
     @account_operation("get_positions")
     async def get_positions(self) -> dict[str, list[Position]]:

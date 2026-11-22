@@ -20,55 +20,35 @@ from pyfidelity import (
 )
 
 
-def validate_order_data(order: Order) -> list[str]:  # noqa: PLR0912 -- a check per field
+def validate_order_data(order: Order) -> list[str]:
     """Validate basic order data structure and return any errors."""
-    errors: list[str] = []
-
-    # Check required fields exist and are not None
-    if not order.account_number:
-        errors.append("account_number is missing or empty")
-    if not order.symbol:
-        errors.append("symbol is missing or empty")
-    if order.quantity is None:
-        errors.append("quantity is missing")
-    if order.action is None:
-        errors.append("action is missing")
-    if order.order_type is None:
-        errors.append("order_type is missing")
-    if order.dry is None:
-        errors.append("dry is missing")
-
-    # Check field types
-    if not isinstance(order.account_number, str):
-        errors.append("account_number should be string")
-    if not isinstance(order.symbol, str):
-        errors.append("symbol should be string")
-    if not isinstance(order.quantity, Decimal):
-        errors.append("quantity should be Decimal")
-    if not isinstance(order.action, OrderAction):
-        errors.append("action should be OrderAction enum")
-    if not isinstance(order.order_type, OrderType):
-        errors.append("order_type should be OrderType enum")
-    if not isinstance(order.dry, bool):
-        errors.append("dry should be boolean")
-
-    # Check optional fields if present
-    if order.limit_price is not None and not isinstance(order.limit_price, Decimal):
-        errors.append("limit_price should be Decimal if present")
-    if not isinstance(order.extended_hours, bool):
-        errors.append("extended_hours should be boolean")
-    if not isinstance(order.push_penny, bool):
-        errors.append("push_penny should be boolean")
-    if not isinstance(order.executed, bool):
-        errors.append("executed should be boolean")
-
-    # Check timestamps if present
-    if order.created_at is not None and not isinstance(order.created_at, datetime):
-        errors.append("created_at should be datetime if present")
-    if order.executed_at is not None and not isinstance(order.executed_at, datetime):
-        errors.append("executed_at should be datetime if present")
-
-    return errors
+    # Required fields exist and are not None
+    presence_checks = (
+        (not order.account_number, "account_number is missing or empty"),
+        (not order.symbol, "symbol is missing or empty"),
+        (order.quantity is None, "quantity is missing"),
+        (order.action is None, "action is missing"),
+        (order.order_type is None, "order_type is missing"),
+        (order.dry is None, "dry is missing"),
+    )
+    # Each field's value, the types it may have, and the error if it has none of them
+    type_checks: tuple[tuple[object, type[object] | tuple[type[object], ...], str], ...] = (
+        (order.account_number, str, "account_number should be string"),
+        (order.symbol, str, "symbol should be string"),
+        (order.quantity, Decimal, "quantity should be Decimal"),
+        (order.action, OrderAction, "action should be OrderAction enum"),
+        (order.order_type, OrderType, "order_type should be OrderType enum"),
+        (order.dry, bool, "dry should be boolean"),
+        (order.limit_price, (Decimal, type(None)), "limit_price should be Decimal if present"),
+        (order.extended_hours, bool, "extended_hours should be boolean"),
+        (order.push_penny, bool, "push_penny should be boolean"),
+        (order.executed, bool, "executed should be boolean"),
+        (order.created_at, (datetime, type(None)), "created_at should be datetime if present"),
+        (order.executed_at, (datetime, type(None)), "executed_at should be datetime if present"),
+    )
+    return [error for failed, error in presence_checks if failed] + [
+        error for value, expected, error in type_checks if not isinstance(value, expected)
+    ]
 
 
 @pytest.mark.integration
