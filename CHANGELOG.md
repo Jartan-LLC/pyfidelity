@@ -52,6 +52,15 @@ Put a breaking change first under its heading, starting with "Breaking:".
 - `get_accounts()` and `get_simple_accounts()` raise `AccountError` with `balance_fields_missing`,
   with or without `allow_unreadable_balances`, when no account in Fidelity's response has a
   balance field. An account whose balance details are not an object has no balance field.
+- Breaking: `place_order()` raises `TradingError`, with
+  `context["account_not_found"]` set, when the trade ticket's account list doesn't show the
+  account after a page reload, instead of `BrowserError`. Where you caught `BrowserError` for
+  that case, catch `TradingError`.
+- Breaking: the error log records pyfidelity writes when an unexpected exception fails a browser,
+  login, trading or account operation carry their context (`operation`, `account_number`, `url`,
+  `order`, …) in one `context` dict, as pyfidelity's other error records already do, instead of as
+  record attributes. A log handler or format that reads `record.account_number` or `%(url)s` reads
+  `record.context["account_number"]` instead.
 
 ### Removed
 
@@ -59,6 +68,9 @@ Put a breaking change first under its heading, starting with "Breaking:".
   `total_account_value_legacy` and `cash_available_withdraw_legacy`, and `BALANCE_READ_ATTEMPTS`
   and `BALANCE_READ_INTERVAL` in `pyfidelity.core.accounts`. pyfidelity no longer reads balances
   from the page; remove reads of them.
+- Breaking: `FidelityConfig.get_account_option_selector()`, whose selector held the whole account
+  number. The trade ticket's account options are `config.SELECTORS["account_options"]`; find the
+  account's option by its text.
 - Breaking: `BrowserConfig.timeout` and the `FIDELITY_TIMEOUT` environment variable that set it.
   Setting it never changed a timeout. Remove reads of `config.browser.timeout` and
   `BrowserConfig(timeout=...)`; the timeouts pyfidelity uses are in `config.timeouts`.
@@ -76,9 +88,25 @@ Put a breaking change first under its heading, starting with "Breaking:".
   carry, show an account by its last four characters, a page URL without its query and the session
   file by its name, instead of the whole value. An exception's `context` still holds the full
   values.
-  - Two cases still show them: tracebacks in those records include Playwright's and Fidelity's own
-    error text, and when `place_order()` cannot select the account, the `BrowserError` text and
-    its record show the whole account number.
+  - Tracebacks in those records can still show them: they include Playwright's and Fidelity's own
+    error text.
+- When `AsyncBrowserManager.goto()` fails, the `BrowserError` text and its error log record show
+  the URL you passed without its query: the text as "(Target URL: …)" and the record under
+  `context["target_url"]`. Before, the text showed the whole URL as "(Selector: …)" and the
+  record held it under `context["selector"]`. The record's traceback still shows the whole URL, in
+  Playwright's error text. The exception's `context["target_url"]` holds the full URL;
+  `context["selector"]` no longer does.
+- When `login()` fails on an unexpected error and you passed `save_device` as its third positional
+  argument, the `AuthenticationError`'s `context` and its error log record no longer hold your
+  password under `"username"`.
+- The `TradingError` that `place_order()` or `get_current_price()` raises on an unexpected error
+  now holds what you passed: the order in `context["order"]`, which carries only the account's
+  last four characters, or the symbol in `context["symbol"]`, which `get_current_price()`'s
+  message shows.
+- A method you decorate with `auth_operation`, `trading_operation` or `account_operation` from
+  `pyfidelity.utils.exception_handlers` raises its pyfidelity error, and logs it, when it fails
+  on an unexpected exception and has a parameter named like a log record attribute (`module`,
+  `name`, `msg`, …), instead of raising `KeyError` and logging nothing.
 
 ## [4.0.0-rc.1] - 2026-11-10
 

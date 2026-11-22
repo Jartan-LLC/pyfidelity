@@ -8,13 +8,15 @@ import re
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+
 from pyfidelity.config import config
 from pyfidelity.core import _page_fetch
 from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import TradingError, ValidationError, mask_account
 from pyfidelity.models.order import Order, OrderAction, OrderType
 from pyfidelity.utils._json_values import at_least_two_places, object_or_empty
-from pyfidelity.utils.exception_handlers import trading_operation
+from pyfidelity.utils.exception_handlers import browser_operation, trading_operation
 from pyfidelity.utils.logging import get_logger
 from pyfidelity.utils.validators import (
     validate_account_number,
@@ -163,7 +165,9 @@ class AsyncTradingModule:
             Order object updated with execution details and timestamps.
 
         Raises:
-            TradingError: If trading operation fails (invalid order, insufficient funds, restricted account, execution failure, etc).
+            TradingError: If trading operation fails (invalid order, insufficient funds,
+                restricted account, execution failure, etc), or the trade ticket doesn't
+                list the account (`context["account_not_found"]`).
             ValidationError: If order parameters are invalid.
             BrowserError: If browser operations fail.
         """
@@ -291,25 +295,67 @@ class AsyncTradingModule:
             order.limit_price = validate_price(order.limit_price)
 
     async def _select_account(self, account_number: str) -> None:
-        """Select the trading account from dropdown.
+        """Select the trading account from the trade ticket's account dropdown.
 
-        Clicks account dropdown and selects the specified account.
-        Includes retry logic if account option is not immediately visible.
+        Opens the dropdown and clicks the first visible option whose text contains
+        the account number. If that option isn't showing, reloads the page, reopens
+        the dropdown and waits for it once.
 
         Args:
             account_number: Account number to select for trading.
+
+        Raises:
+            TradingError: If the account's option doesn't appear after the reload.
+            BrowserError: If browser operations fail.
         """
-        # Click account dropdown
-        await self.browser.click(config.SELECTORS["account_dropdown"])
+        options = config.SELECTORS["account_options"]
 
-        # Check account option appears
-        account_option = config.get_account_option_selector(account_number)
-        if not await self.browser.is_visible(account_option):
-            await self.browser.reload_page()
+        for reloaded in (False, True):
+            if reloaded:
+                await self.browser.reload_page()
             await self.browser.click(config.SELECTORS["account_dropdown"])
+            if await self._click_account_option(options, account_number, wait=reloaded):
+                return
 
-        # Select the account
-        await self.browser.click(account_option)
+        raise TradingError(
+            f"Account {mask_account(account_number)} is not in the trade ticket's account list",
+            operation="select_account",
+            context={"account_number": account_number, "account_not_found": True},
+        )
+
+    @browser_operation("click_account_option")
+    async def _click_account_option(self, options: str, account_number: str, *, wait: bool) -> bool:
+        """Click the first of the options whose text contains the account number.
+
+        The account number goes in a locator filter, never in `options`:
+        browser_operation reports and logs the first argument as the selector,
+        and a failed click must not show the whole account number. Playwright
+        resolves the filtered locator when it clicks, so a list that changes after
+        the visibility check still gets the account's own option clicked.
+
+        Args:
+            options: Selector for the account options.
+            account_number: Account number the option's text contains, in any case.
+            wait: Wait up to the element wait for the option to show; otherwise
+                return False at once if it isn't showing.
+
+        Returns:
+            True if the option was clicked, False if it didn't show.
+
+        Raises:
+            BrowserError: If checking for the option or clicking it fails.
+        """
+        option = (await self.browser.locator(options)).filter(has_text=account_number).first
+        if wait:
+            try:
+                await option.wait_for(timeout=config.timeouts.element_wait)
+            except PlaywrightTimeoutError:
+                return False
+        elif not await option.is_visible():
+            return False
+
+        await option.click(timeout=config.timeouts.element_wait)
+        return True
 
     async def _enter_symbol_and_get_quote(self, symbol: str) -> Decimal:
         """Enter stock symbol and retrieve current market quote.

@@ -647,7 +647,9 @@ class FidelityAsyncClient:
 
         Raises:
             AuthenticationError: If not authenticated.
-            TradingError: If trading operation fails (invalid order, insufficient funds, restricted account, execution failure, etc).
+            TradingError: If trading operation fails (invalid order, insufficient funds,
+                restricted account, execution failure, etc), or the trade ticket doesn't
+                list the account (`context["account_not_found"]`).
             ValidationError: If order parameters are invalid.
             BrowserError: If browser operations fail.
         """

@@ -88,6 +88,7 @@ class FidelityConfig:
         "available_actions_button": 'button:has-text("Available Actions")',
         "download_menuitem": '[role="menuitem"]:has-text("Download")',
         # Trading page
+        "account_options": '[role="option"] >> visible=true',
         "symbol_input": "#eq-ticket-dest-symbol",
         "symbol_autosuggest": "#symbol-listbox-autosuggest",
         "quantity_container": ".eqt-quantity__container",
@@ -129,11 +130,6 @@ class FidelityConfig:
         "old_market_order_option": '[role="option"]:has-text("Market")',
         "old_limit_price_text": "Limit price",
     }
-
-    @staticmethod
-    def get_account_option_selector(account_number: str) -> str:
-        """Get selector for specific account option in trading dropdown."""
-        return f'[role="option"]:has-text("{account_number.upper()}")'
 
     # XPath selectors for complex elements
     XPATH_SELECTORS: ClassVar[dict[str, str]] = {
