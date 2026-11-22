@@ -219,7 +219,7 @@ async def test_failed_order_records_and_text_name_the_account_by_its_suffix(
 
     records = pyfidelity_records(caplog)
     (error_record,) = [r for r in records if r.levelno == logging.ERROR]
-    assert error_record.__dict__["order"] == order.to_safe_dict()
+    assert error_record.__dict__["context"]["order"] == order.to_safe_dict()
     assert [r for r in records if ACCOUNT in record_text(r)] == []
     assert ACCOUNT not in str(excinfo.value)
 
@@ -236,7 +236,7 @@ async def test_failed_quote_records_and_text_name_the_account_by_its_suffix(
 
     records = pyfidelity_records(caplog)
     (error_record,) = [r for r in records if r.levelno == logging.ERROR]
-    assert error_record.__dict__["account_number"] == "***5678"
+    assert error_record.__dict__["context"]["account_number"] == "***5678"
     assert [r for r in records if ACCOUNT in record_text(r)] == []
     assert ACCOUNT not in str(excinfo.value)
     assert excinfo.value.context["account_number"] == ACCOUNT
@@ -456,7 +456,7 @@ async def test_logged_browser_error_context_shows_the_url_without_its_query(
             await browser.goto(URL)
 
     (record,) = pyfidelity_records(caplog)
-    assert record.__dict__["url"] == URL
+    assert record.__dict__["context"]["url"] == URL
     assert excinfo.value.context["url"] == URL_WITH_QUERY
 
 

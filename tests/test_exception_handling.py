@@ -5,6 +5,7 @@ Verifies that exceptions are properly wrapped, context is preserved,
 and traceback chains are maintained.
 """
 
+import logging
 from decimal import Decimal
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -275,6 +276,26 @@ class WrappedQuoter:
         raise RuntimeError("page crashed")
 
 
+# A context key that is also a LogRecord attribute (module, name, msg, ...) must not stop the
+# failure from being logged and raised as a pyfidelity error.
+class AuthModuleReader:
+    @auth_operation("read")
+    async def read(self, module: str) -> None:
+        raise RuntimeError("page crashed")
+
+
+class TradeModuleReader:
+    @trading_operation("read")
+    async def read(self, module: str) -> None:
+        raise RuntimeError("page crashed")
+
+
+class AccountModuleReader:
+    @account_operation("read")
+    async def read(self, module: str) -> None:
+        raise RuntimeError("page crashed")
+
+
 class TestExceptionWrapping:
     """Test that external exceptions are properly wrapped."""
 
@@ -296,6 +317,28 @@ class TestExceptionWrapping:
             await owner().quote("AAPL")
 
         assert exc_info.value.context == {"symbol": "AAPL", "operation": "quote"}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("owner", "error_class"),
+        [
+            (AuthModuleReader, AuthenticationError),
+            (TradeModuleReader, TradingError),
+            (AccountModuleReader, AccountError),
+        ],
+    )
+    async def test_parameter_named_like_a_record_attribute_is_logged_and_wrapped(
+        self,
+        owner: type[AuthModuleReader | TradeModuleReader | AccountModuleReader],
+        error_class: type[FidelityAPIError],
+        caplog: pytest.LogCaptureFixture,
+    ):
+        with caplog.at_level(logging.ERROR), pytest.raises(error_class) as exc_info:
+            await owner().read("positions")
+
+        assert exc_info.value.context == {"module": "positions", "operation": "read"}
+        (record,) = caplog.records
+        assert record.__dict__["context"] == {"module": "positions", "operation": "read"}
 
     @pytest.mark.asyncio
     async def test_wrap_exceptions_failure_context_holds_the_first_argument(self):

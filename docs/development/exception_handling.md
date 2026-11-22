@@ -87,7 +87,8 @@ The decorators use a `decorator_wrapped` marker to distinguish between:
 - **Decorator-wrapped exceptions**: Already wrapped by a decorator (not re-logged)
 
 The snippet below is simplified from the decorators in `pyfidelity.utils.exception_handlers`:
-`operation` is the decorator's argument, and `_loggable()` is a private helper in that module.
+`operation` is the decorator's argument, and `_log_extra()` is a private helper in that module
+that puts a cleaned copy of the context under the record's `context` key.
 
 ```python
 # When a decorator wraps an external exception:
@@ -105,7 +106,7 @@ except BrowserError as exc:
             "Exception in %s: %s",
             operation,
             type(exc).__name__,
-            extra={"context": _loggable(exc.context)},
+            extra=_log_extra(exc.context),
         )
         raise
 ```
@@ -439,20 +440,19 @@ async def goto(self, url: str):
 
 ### 2. Include Context in Logs
 
-`_loggable()` is private to pyfidelity, so this example is for pyfidelity's own code. App code
+`_log_extra()` is private to pyfidelity, so this example is for pyfidelity's own code. App code
 passes the values it logs through `mask_account()` and `url_without_query()`, as
 [Exception Context](../exceptions.md#exception-context) shows.
 
 ```python
-from pyfidelity.utils.exception_handlers import _loggable
+from pyfidelity.utils.exception_handlers import _log_extra
 
 logger.error(
     f"Trading failed: {exc}",
-    extra={
-        "operation": exc.operation,
-        "context": _loggable(exc.context),  # context holds full account numbers and URLs
-        "timestamp": exc.timestamp.isoformat(),
-    },
+    # context holds full account numbers and URLs
+    extra=_log_extra(
+        {**exc.context, "operation": exc.operation, "timestamp": exc.timestamp.isoformat()}
+    ),
     exc_info=True,  # Full traceback
 )
 ```
