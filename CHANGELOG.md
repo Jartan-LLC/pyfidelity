@@ -42,6 +42,14 @@ Put a breaking change first under its heading, starting with "Breaking:".
   - Two cases still show them: tracebacks in those records include Playwright's and Fidelity's own
     error text, and when `place_order()` or `get_current_price()` cannot select the account, the
     `BrowserError` text and its record show the whole account number.
+- When `login()` fails on an unexpected error and you passed `save_device` as its third positional
+  argument, the `AuthenticationError`'s `context` and its error log record no longer hold your
+  password under `"username"`.
+- The `TradingError` that `place_order()` or `get_current_price()` raises on an unexpected error
+  now holds what you passed: the order in `context["order"]`, which carries only the account's
+  last four characters, or the symbol and account number in `context["symbol"]` and
+  `context["account_number"]`. `get_current_price()`'s message shows that symbol; its log record
+  shows the account by its last four characters.
 
 ## [4.0.0-rc.1] - 2026-11-10
 
