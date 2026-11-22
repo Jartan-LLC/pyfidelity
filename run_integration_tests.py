@@ -6,6 +6,7 @@ proper session-scoped fixture behavior and single authentication.
 
 Usage:
     python run_integration_tests.py [--auth-method METHOD] [--verbose] [--clear-session]
+    python run_integration_tests.py --test-ticker TICKER --account-number ACCOUNT --no-dry
 """
 
 import argparse
@@ -88,9 +89,11 @@ def build_pytest_args(args: argparse.Namespace) -> list[str]:
         f"--auth-method={args.auth_method}",
     ]
 
-    # Add test ticker if trading tests are enabled
+    # Add test ticker and account if trading tests are enabled
     if "trading" in args.test_types:
         cmd.append(f"--test-ticker={args.test_ticker}")
+        if args.account_number:
+            cmd.append(f"--account-number={args.account_number}")
 
     # Add penny stock ticker if provided
     if hasattr(args, "penny_stock_ticker") and args.penny_stock_ticker:
@@ -111,6 +114,24 @@ def build_pytest_args(args: argparse.Namespace) -> list[str]:
         cmd.append("--tb=short")
 
     return cmd
+
+
+def argument_error(args: argparse.Namespace) -> str | None:
+    """Return why the parsed arguments cannot run, or None if they can.
+
+    Args:
+        args: Parsed command line arguments
+
+    Returns:
+        The message for parser.error(), or None.
+    """
+    if "trading" not in args.test_types:
+        return None
+    if not args.test_ticker:
+        return "--test-ticker is required when trading tests are enabled"
+    if not args.dry and not args.account_number:
+        return "--account-number is required with --no-dry: live orders need an account you chose"
+    return None
 
 
 def run_integration_tests(args: argparse.Namespace) -> bool:
@@ -169,7 +190,7 @@ Examples:
   python run_integration_tests.py                                    # Run all tests (dry mode, headless)
   python run_integration_tests.py --test-types accounts              # Run only accounts tests
   python run_integration_tests.py --test-types trading --test-ticker AAPL  # Run only trading tests
-  python run_integration_tests.py --test-ticker AAPL --no-dry        # Run live trading tests
+  python run_integration_tests.py --test-ticker AAPL --account-number Z12345678 --no-dry  # Live trading tests
   python run_integration_tests.py --verbose --clear-session          # Verbose with fresh session
   python run_integration_tests.py --no-headless                      # Run with visible browser UI
         """,
@@ -186,6 +207,14 @@ Examples:
     parser.add_argument(
         "--test-ticker",
         help="Stock ticker symbol for trading tests (required when trading tests enabled)",
+    )
+
+    parser.add_argument(
+        "--account-number",
+        help=(
+            "Account the trading tests place their orders in (required with --no-dry; "
+            "a dry run without it uses the first account listed)"
+        ),
     )
 
     parser.add_argument(
@@ -237,9 +266,9 @@ Examples:
 
     args = parser.parse_args()
 
-    # Validate arguments
-    if "trading" in args.test_types and not args.test_ticker:
-        parser.error("--test-ticker is required when trading tests are enabled")
+    error = argument_error(args)
+    if error:
+        parser.error(error)
 
     print("🚀 PyFidelity Integration Test Runner")
     print("=" * 50)

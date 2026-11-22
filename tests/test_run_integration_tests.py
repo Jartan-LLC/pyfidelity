@@ -1,13 +1,15 @@
-"""Unit tests for the pytest command lines that select or leave out the integration tests.
+"""Unit tests for run_integration_tests.py's argument checks and pytest command line,
+and for which runs select the integration tests.
 
-The traceback tests check the runner's traceback options. A failed login's
-traceback must not carry the password: frame arguments (`--tb=long`, `--tb=auto`)
-and locals (`--showlocals`) would put it into the output and the JUnit XML.
+A failed login's traceback must not carry the password: frame arguments
+(`--tb=long`, `--tb=auto`) and locals (`--showlocals`) would put it into the
+output and the JUnit XML. A live run must name the account it trades in.
 
 The selection tests check which runs collect the integration tests: the runner's
 command line selects all of them, a run without `--run-integration` selects none,
 whatever its `-m`, and `--run-integration` with an `-m` adds the integration tests that
 `-m` selects.
+
 They run pytest with `--collect-only` only: collecting imports the integration tests
 but runs none, so nothing contacts Fidelity.
 """
@@ -16,26 +18,29 @@ import subprocess
 import sys
 from argparse import Namespace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from run_integration_tests import build_pytest_args
+from run_integration_tests import argument_error, build_pytest_args
 
 pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def runner_args(verbose: bool) -> Namespace:
-    return Namespace(
-        test_types=["accounts", "trading"],
-        auth_method="auto",
-        test_ticker="AAPL",
-        penny_stock_ticker=None,
-        dry=True,
-        headless=True,
-        verbose=verbose,
-    )
+def runner_args(verbose: bool = False, **overrides: Any) -> Namespace:
+    fields: dict[str, Any] = {
+        "test_types": ["accounts", "trading"],
+        "auth_method": "auto",
+        "test_ticker": "AAPL",
+        "account_number": None,
+        "penny_stock_ticker": None,
+        "dry": True,
+        "headless": True,
+        "verbose": verbose,
+    }
+    return Namespace(**(fields | overrides))
 
 
 def collect(cmd: list[str]) -> subprocess.CompletedProcess[str]:
@@ -115,3 +120,43 @@ def test_the_runner_selects_every_integration_test() -> None:
 
     assert result.returncode == pytest.ExitCode.OK, result.stdout + result.stderr
     assert node_ids(result) == node_ids(unfiltered)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "error"),
+    [
+        ({}, None),
+        ({"account_number": "Z12345678"}, None),
+        ({"dry": False, "account_number": "Z12345678"}, None),
+        ({"dry": False}, "--account-number is required with --no-dry"),
+        ({"dry": False, "account_number": ""}, "--account-number is required with --no-dry"),
+        ({"dry": False, "test_types": ["accounts"]}, None),
+        ({"test_ticker": None}, "--test-ticker is required"),
+        ({"test_ticker": None, "dry": False}, "--test-ticker is required"),
+    ],
+)
+def test_a_live_run_must_name_its_account(overrides: dict[str, Any], error: str | None) -> None:
+    """--no-dry with trading tests needs --account-number; a dry run does not."""
+    message = argument_error(runner_args(**overrides))
+
+    if error is None:
+        assert message is None
+    else:
+        assert message is not None
+        assert message.startswith(error)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "passed"),
+    [
+        ({"account_number": "Z12345678"}, ["--account-number=Z12345678"]),
+        ({}, []),
+        ({"account_number": "Z12345678", "test_types": ["accounts"]}, []),
+    ],
+)
+def test_the_account_reaches_pytest_with_the_trading_tests(
+    overrides: dict[str, Any], passed: list[str]
+) -> None:
+    cmd = build_pytest_args(runner_args(**overrides))
+
+    assert [arg for arg in cmd if arg.startswith("--account-number")] == passed

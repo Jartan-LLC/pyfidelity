@@ -3,14 +3,20 @@
 Handles order placement, order management, and trading operations.
 """
 
+import json
+import re
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from pyfidelity.config import config
+from pyfidelity.core import _page_fetch
 from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import TradingError, ValidationError, mask_account
 from pyfidelity.models.order import Order, OrderAction, OrderType
-from pyfidelity.utils.exception_handlers import trading_operation
+from pyfidelity.utils._json_values import at_least_two_places, object_or_empty
+from pyfidelity.utils.exception_handlers import browser_operation, trading_operation
 from pyfidelity.utils.logging import get_logger
 from pyfidelity.utils.validators import (
     validate_account_number,
@@ -25,6 +31,95 @@ logger = get_logger(__name__)
 
 # A limit price above this is entered with 2 decimals; at or below it, with 4.
 MIN_TWO_DECIMAL_PRICE = 0.1
+
+_GET_CURRENT_PRICE = "get_current_price"
+
+# The token as the trade ticket's container fragment sets it: CSURF_TOKEN: '<token>'
+_CSURF_TOKEN = re.compile(r"CSURF_TOKEN\s*:\s*['\"]([^'\"]+)['\"]")
+
+
+def _parse_price(text: str) -> Decimal:
+    """Parse a price as Fidelity writes it, with or without "$" and ",".
+
+    >>> _parse_price("$1,234.5678")
+    Decimal('1234.5678')
+
+    Raises:
+        InvalidOperation: If what remains is not a number.
+    """
+    return Decimal(text.replace("$", "").replace(",", "").strip())
+
+
+def _quote_data(quote: dict[str, object], symbol: str) -> dict[str, object]:
+    """Return the quote's QUOTE_DATA, if Fidelity's quote response is a quote for `symbol`.
+
+    Args:
+        quote: The parsed response.
+        symbol: The symbol requested.
+
+    Returns:
+        QUOTE_DATA, or an empty object if the response has none.
+
+    Raises:
+        TradingError: If the response has no STATUS.ERROR_CODE (context:
+            symbol); if Fidelity returned an error instead of a quote
+            (context: error_code, error_text); or if the quote is for
+            another symbol (context: quoted_symbol).
+    """
+    status = object_or_empty(quote.get("STATUS"))
+    error_code = status.get("ERROR_CODE")
+    if error_code is None:
+        raise TradingError(
+            "Fidelity's quote response has no STATUS.ERROR_CODE",
+            operation=_GET_CURRENT_PRICE,
+            context={"symbol": symbol},
+        )
+    if error_code != "0":
+        error_text = status.get("ERROR_TEXT")
+        raise TradingError(
+            f"Fidelity returned no quote: {error_text}",
+            operation=_GET_CURRENT_PRICE,
+            context={"symbol": symbol, "error_code": error_code, "error_text": error_text},
+        )
+
+    quoted_symbol = quote.get("SYMBOL")
+    if quoted_symbol != symbol:
+        raise TradingError(
+            f"Fidelity returned a quote for {quoted_symbol!r}",
+            operation=_GET_CURRENT_PRICE,
+            context={"symbol": symbol, "quoted_symbol": quoted_symbol},
+        )
+    return object_or_empty(quote.get("QUOTE_DATA"))
+
+
+def _last_price(quote_data: dict[str, object], symbol: str) -> Decimal:
+    """Read the last price from the QUOTE_DATA _quote_data() returns.
+
+    Args:
+        quote_data: The quote's QUOTE_DATA.
+        symbol: The symbol requested, for the error.
+
+    Returns:
+        The last price as a finite Decimal with at least two decimal places.
+
+    Raises:
+        TradingError: If the quote has no finite last price (context:
+            symbol, last_price).
+    """
+    last_price = quote_data.get("LAST_PRICE")
+    if isinstance(last_price, str):
+        try:
+            price = _parse_price(last_price)
+        except InvalidOperation:
+            pass
+        else:
+            if price.is_finite():
+                return at_least_two_places(price)
+    raise TradingError(
+        f"Fidelity's quote has no last price: {last_price!r}",
+        operation=_GET_CURRENT_PRICE,
+        context={"symbol": symbol, "last_price": last_price},
+    )
 
 
 class AsyncTradingModule:
@@ -70,7 +165,9 @@ class AsyncTradingModule:
             Order object updated with execution details and timestamps.
 
         Raises:
-            TradingError: If trading operation fails (invalid order, insufficient funds, restricted account, execution failure, etc).
+            TradingError: If trading operation fails (invalid order, insufficient funds,
+                restricted account, execution failure, etc), or the trade ticket doesn't
+                list the account (`context["account_not_found"]`).
             ValidationError: If order parameters are invalid.
             BrowserError: If browser operations fail.
         """
@@ -198,25 +295,67 @@ class AsyncTradingModule:
             order.limit_price = validate_price(order.limit_price)
 
     async def _select_account(self, account_number: str) -> None:
-        """Select the trading account from dropdown.
+        """Select the trading account from the trade ticket's account dropdown.
 
-        Clicks account dropdown and selects the specified account.
-        Includes retry logic if account option is not immediately visible.
+        Opens the dropdown and clicks the first visible option whose text contains
+        the account number. If that option isn't showing, reloads the page, reopens
+        the dropdown and waits for it once.
 
         Args:
             account_number: Account number to select for trading.
+
+        Raises:
+            TradingError: If the account's option doesn't appear after the reload.
+            BrowserError: If browser operations fail.
         """
-        # Click account dropdown
-        await self.browser.click(config.SELECTORS["account_dropdown"])
+        options = config.SELECTORS["account_options"]
 
-        # Check account option appears
-        account_option = config.get_account_option_selector(account_number)
-        if not await self.browser.is_visible(account_option):
-            await self.browser.reload_page()
+        for reloaded in (False, True):
+            if reloaded:
+                await self.browser.reload_page()
             await self.browser.click(config.SELECTORS["account_dropdown"])
+            if await self._click_account_option(options, account_number, wait=reloaded):
+                return
 
-        # Select the account
-        await self.browser.click(account_option)
+        raise TradingError(
+            f"Account {mask_account(account_number)} is not in the trade ticket's account list",
+            operation="select_account",
+            context={"account_number": account_number, "account_not_found": True},
+        )
+
+    @browser_operation("click_account_option")
+    async def _click_account_option(self, options: str, account_number: str, *, wait: bool) -> bool:
+        """Click the first of the options whose text contains the account number.
+
+        The account number goes in a locator filter, never in `options`:
+        browser_operation reports and logs the first argument as the selector,
+        and a failed click must not show the whole account number. Playwright
+        resolves the filtered locator when it clicks, so a list that changes after
+        the visibility check still gets the account's own option clicked.
+
+        Args:
+            options: Selector for the account options.
+            account_number: Account number the option's text contains, in any case.
+            wait: Wait up to the element wait for the option to show; otherwise
+                return False at once if it isn't showing.
+
+        Returns:
+            True if the option was clicked, False if it didn't show.
+
+        Raises:
+            BrowserError: If checking for the option or clicking it fails.
+        """
+        option = (await self.browser.locator(options)).filter(has_text=account_number).first
+        if wait:
+            try:
+                await option.wait_for(timeout=config.timeouts.element_wait)
+            except PlaywrightTimeoutError:
+                return False
+        elif not await option.is_visible():
+            return False
+
+        await option.click(timeout=config.timeouts.element_wait)
+        return True
 
     async def _enter_symbol_and_get_quote(self, symbol: str) -> Decimal:
         """Enter stock symbol and retrieve current market quote.
@@ -250,8 +389,7 @@ class AsyncTradingModule:
 
         # Get last price
         price_text = await self.browser.get_text(config.XPATH_SELECTORS["last_price"])
-        price_clean = price_text.replace("$", "").replace(",", "").strip()
-        return Decimal(price_clean)
+        return _parse_price(price_text)
 
     async def _enable_extended_hours(
         self,
@@ -568,37 +706,82 @@ class AsyncTradingModule:
         order.executed = True
         order.executed_at = datetime.now(UTC)
 
-    @trading_operation("get_current_price")
-    async def get_current_price(self, symbol: str, account_number: str) -> Decimal:
+    async def _quote_token(self, symbol: str) -> str:
+        """Fetch the CSRF token the trade ticket's quote request needs.
+
+        Args:
+            symbol: Symbol being quoted, for the error.
+
+        Returns:
+            The token from the trade ticket's container fragment.
+
+        Raises:
+            AuthenticationError: If Fidelity sends the request to its login page.
+            TradingError: If Fidelity answers with an HTTP error (context:
+                status_code, url) or the fragment holds no token (context:
+                csurf_token_missing).
+            BrowserError: If the request fails or times out in the browser.
+        """
+        response = await _page_fetch.fetch(
+            self.browser, config.TRADE_CONTAINER_URL, headers={"accept": "*/*"}
+        )
+        _page_fetch.check_ok(response, error_class=TradingError, operation=_GET_CURRENT_PRICE)
+        match = _CSURF_TOKEN.search(response.text)
+        if not match:
+            raise TradingError(
+                "The trade ticket's container has no CSURF_TOKEN",
+                operation=_GET_CURRENT_PRICE,
+                context={"symbol": symbol, "url": response.url, "csurf_token_missing": True},
+            )
+        return match.group(1)
+
+    @trading_operation(_GET_CURRENT_PRICE)
+    async def get_current_price(self, symbol: str) -> Decimal:
         """Get current stock price for given symbol.
 
-        Navigates to trading page, selects account, enters symbol,
-        and retrieves the current market price quote.
+        Asks Fidelity's quote service, as the trade ticket does, without
+        opening the ticket or selecting an account.
 
         Args:
             symbol: Stock ticker symbol to quote.
-            account_number: Account number to use for quote lookup.
 
         Returns:
-            Current stock price as Decimal.
+            Current stock price as Decimal, with at least two decimal places.
 
         Raises:
-            ValidationError: If symbol or account number is invalid.
-            TradingError: If unable to get quote for symbol.
-            BrowserError: If browser operations fail.
+            ValidationError: If the symbol is invalid.
+            AuthenticationError: If Fidelity sends the summary page it opens,
+                or a request for the quote, to its login page (context:
+                session_validation_error).
+            TradingError: If unable to get a quote for the symbol (context:
+                symbol, with error_code and error_text when Fidelity returns
+                an error, quoted_symbol when the quote is for another symbol,
+                last_price when it has no last price, or csurf_token_missing
+                when the trade ticket holds no token), or if Fidelity answers
+                with an HTTP error or a body that is not JSON (context:
+                status_code, url, and content_type for a body that is not
+                JSON).
+            BrowserError: If browser operations fail, including when a request
+                times out.
         """
-        # Validate account and symbol
-        account_number = validate_account_number(account_number)
         symbol = validate_symbol(symbol)
 
-        # Navigate to summary page
-        await self.browser.goto(config.SUMMARY_URL)
+        if not _page_fetch.same_origin(self.browser.url, config.TRADE_QUOTE_URL):
+            await self.browser.goto(config.SUMMARY_URL)
+            _page_fetch.check_signed_in(self.browser.url, operation=_GET_CURRENT_PRICE)
 
-        # Navigate to trading page
-        await self.browser.goto(config.TRADE_URL)
-
-        # Select account
-        await self._select_account(account_number)
-
-        # Enter symbol and get quote
-        return await self._enter_symbol_and_get_quote(symbol)
+        token = await self._quote_token(symbol)
+        response = await _page_fetch.fetch(
+            self.browser,
+            config.TRADE_QUOTE_URL,
+            headers={
+                "accept": "application/json",
+                "content-type": "application/json",
+                "x-csrf-token": token,
+            },
+            body=json.dumps({"symbols": symbol}),
+        )
+        quote = object_or_empty(
+            _page_fetch.read_json(response, error_class=TradingError, operation=_GET_CURRENT_PRICE)
+        )
+        return _last_price(_quote_data(quote, symbol), symbol)

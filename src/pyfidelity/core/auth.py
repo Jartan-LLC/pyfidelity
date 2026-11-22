@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from pyfidelity.config import config
+from pyfidelity.core import _page_fetch
 from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import (
     AppNotificationRequiredError,
@@ -246,7 +247,7 @@ class AsyncAuthModule:
         """
         # Check if we even need 2fa by checking if we're already on the portfolio page
         current_url = self.browser.url
-        if "portfolio/summary" in current_url and "login" not in current_url:
+        if "portfolio/summary" in current_url and not _page_fetch.is_login_url(current_url):
             return True
 
         # Wait for 2FA widget to load
@@ -437,32 +438,28 @@ class AsyncAuthModule:
 
     @auth_operation("validate_session")
     async def validate_session(self) -> bool:
-        """Validate current session by checking authentication indicators.
+        """Validate current session by loading a protected page.
 
-        Performs comprehensive session validation by navigating to protected
-        page, checking for login redirects, and validating session cookies.
-        Updates session expiration data based on cookie information.
+        Navigates to the portfolio summary, checks it did not redirect to
+        login, and checks that the FC session cookie has a value. On success,
+        marks the session authenticated, records last_validated_at and sets
+        expires_at to None: FC is a session cookie, with no expiry to track.
 
         Returns:
             True if session is valid and authenticated.
 
         Raises:
-            AuthenticationError: If session is invalid, expired, missing required cookies, or validation fails.
+            AuthenticationError: If the page redirects to login, as it does
+                for an expired session, or the FC cookie is missing or empty,
+                either of which also clears the authentication state, or if
+                validation otherwise fails.
+            BrowserError: If loading the page or reading its cookies fails.
         """
         try:
             # Navigate to the summary page FIRST to prompt any cookie refreshes
             await self.browser.goto(config.SUMMARY_URL, wait_until="domcontentloaded")
 
-            # Check that we aren't on the login page
-            if "login" in self.browser.url:
-                raise AuthenticationError(
-                    "Session is not valid: redirected to login",
-                    operation="validate_session",
-                    context={
-                        "session_validation_error": True,
-                        "reason": "redirected_to_login",
-                    },
-                )
+            _page_fetch.check_signed_in(self.browser.url, operation="validate_session")
 
             # Get all cookies
             cookies = await self.browser.get_cookies()
