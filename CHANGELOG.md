@@ -50,6 +50,12 @@ Put a breaking change first under its heading, starting with "Breaking:".
   - Two cases still show them: tracebacks in those records include Playwright's and Fidelity's own
     error text, and when `place_order()` or `get_current_price()` cannot select the account, the
     `BrowserError` text and its record show the whole account number.
+- When `AsyncBrowserManager.goto()` fails, the `BrowserError` text and its error log record show
+  the URL you passed without its query: the text as "(Target URL: …)" and the record under
+  `context["target_url"]`. Before, the text showed the whole URL as "(Selector: …)" and the
+  record held it under `context["selector"]`. The record's traceback still shows the whole URL, in
+  Playwright's error text. The exception's `context["target_url"]` holds the full URL;
+  `context["selector"]` no longer does.
 - When `login()` fails on an unexpected error and you passed `save_device` as its third positional
   argument, the `AuthenticationError`'s `context` and its error log record no longer hold your
   password under `"username"`.

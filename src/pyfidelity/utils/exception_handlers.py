@@ -99,6 +99,14 @@ def browser_operation(operation: str):
     Why this exists: Browser automation needs rich context for debugging.
     NO automatic retry - applications should control their own retry strategy.
 
+    When it wraps an exception in BrowserError, the error's context holds the
+    value passed for the decorated method's first parameter after self,
+    positionally or by keyword, if it is a string: under "target_url" when that
+    parameter is named url, otherwise under "selector".
+    Error records and BrowserError messages show a "target_url" value without its
+    query and a "selector" value whole, so a method whose first parameter takes a
+    URL names it url.
+
     Args:
         operation: Name of the browser operation being performed
 
@@ -109,6 +117,11 @@ def browser_operation(operation: str):
     def decorator[S, **P, R](
         func: Callable[Concatenate[S, P], Awaitable[R]],
     ) -> Callable[Concatenate[S, P], Awaitable[R]]:
+        parameters = list(inspect.signature(func).parameters)
+        first_parameter = parameters[1] if len(parameters) > 1 else ""
+        # Not "url": that key holds the page's URL.
+        first_argument_key = "target_url" if first_parameter == "url" else "selector"
+
         @functools.wraps(func)
         async def wrapper(self: S, *args: P.args, **kwargs: P.kwargs) -> R:
             logger = get_logger("pyfidelity.browser")
@@ -141,9 +154,9 @@ def browser_operation(operation: str):
                     with contextlib.suppress(Exception):
                         context["url"] = page.url
 
-                # Add selector if it's the first argument
-                if args and isinstance(args[0], str):
-                    context["selector"] = args[0]
+                first_argument = args[0] if args else kwargs.get(first_parameter)
+                if isinstance(first_argument, str):
+                    context[first_argument_key] = first_argument
 
                 # Add Playwright error type if it's a Playwright exception
                 if isinstance(e, PlaywrightError):
@@ -176,9 +189,9 @@ def _loggable(context: dict[str, Any]) -> dict[str, Any]:
     not in lists. The raised exception keeps the full context for the caller.
 
     Exception messages are cleaned apart from this: the __str__ methods in
-    pyfidelity.exceptions pass the "account_number" and "url" values they print
-    through the same helpers, so a context key a message starts to print needs
-    cleaning there.
+    pyfidelity.exceptions pass the "account_number", "url" and "target_url" values
+    they print through the same helpers, so a context key a message starts to print
+    needs cleaning there.
     """
     loggable: dict[str, Any] = {}
     for key, value in context.items():

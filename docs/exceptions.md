@@ -169,9 +169,10 @@ except TradingError as e:
 An exception's message shows an account number by its last four characters and a URL without its
 query, but `context` holds the full values. Before you log or display them, pass them through
 `mask_account()` and `url_without_query()` from `pyfidelity.exceptions`, which return them as the
-messages show them. One `BrowserError` still shows the whole account number: the one raised when
-`place_order()` or `get_current_price()` cannot select the account, whose message and
-`context["selector"]` both name it.
+messages show them. The `BrowserError` from a failed `goto()` holds the URL you passed in
+`context["target_url"]`; pass it through `url_without_query()` too. One `BrowserError` still
+shows the whole account number: the one raised when `place_order()` or `get_current_price()`
+cannot select the account, whose message and `context["selector"]` both name it.
 
 ## Exception Chaining
 
@@ -367,7 +368,7 @@ except TradingError as e:
 | **AppNotificationRequiredError** | App approval needed | `2fa_type: "app_notification"` |
 | **TradingError** | Order/trading failures | `insufficient_funds`, `position_not_owned`, `account_restricted`, `invalid_order` |
 | **AccountError** | Account data retrieval issues, unreadable balances | `account_number`, `not_found`, `access_denied`, `field`, `text` |
-| **BrowserError** | Browser automation failures, including no usable Camoufox browser fetched (none, or an outdated one) | `url`, `selector`, `timeout`, `not_initialized`, `already_open`, `browser_not_fetched` |
+| **BrowserError** | Browser automation failures, including no usable Camoufox browser fetched (none, or an outdated one) | `url`, `target_url`, `selector`, `timeout`, `not_initialized`, `already_open`, `browser_not_fetched` |
 | **ValidationError** | Input validation failures | `field`, `value`, `requirement` |
 | **NetworkError** | Network/connection issues | `status_code`, `url` |
 | **ConfigurationError** | Configuration problems | Various config-specific fields |
