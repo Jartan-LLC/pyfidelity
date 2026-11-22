@@ -75,6 +75,8 @@ except TradingError as e:
         print("Account is restricted from trading")
     elif e.context.get("invalid_order"):
         print(f"Order validation failed: {e.context.get('reason')}")
+    elif e.context.get("account_not_found"):
+        print("The trade ticket doesn't list this account")
     else:
         print(f"Trading error: {e}")
 ```
@@ -170,9 +172,7 @@ An exception's message shows an account number by its last four characters and a
 query, but `context` holds the full values. Before you log or display them, pass them through
 `mask_account()` and `url_without_query()` from `pyfidelity.exceptions`, which return them as the
 messages show them. The `BrowserError` from a failed `goto()` holds the URL you passed in
-`context["target_url"]`; pass it through `url_without_query()` too. One `BrowserError` still
-shows the whole account number: the one raised when `place_order()` or `get_current_price()`
-cannot select the account, whose message and `context["selector"]` both name it.
+`context["target_url"]`; pass it through `url_without_query()` too.
 
 ## Exception Chaining
 
@@ -366,7 +366,7 @@ except TradingError as e:
 | **SMSCodeRequiredError** | SMS verification needed | `2fa_type: "sms"` |
 | **TOTPCodeRequiredError** | TOTP app code needed | `2fa_type: "totp"` |
 | **AppNotificationRequiredError** | App approval needed | `2fa_type: "app_notification"` |
-| **TradingError** | Order/trading failures | `insufficient_funds`, `position_not_owned`, `account_restricted`, `invalid_order` |
+| **TradingError** | Order/trading failures | `insufficient_funds`, `position_not_owned`, `account_restricted`, `invalid_order`, `account_not_found` |
 | **AccountError** | Account data retrieval issues, unreadable balances | `account_number`, `not_found`, `access_denied`, `field`, `text` |
 | **BrowserError** | Browser automation failures, including no usable Camoufox browser fetched (none, or an outdated one) | `url`, `target_url`, `selector`, `timeout`, `not_initialized`, `already_open`, `browser_not_fetched` |
 | **ValidationError** | Input validation failures | `field`, `value`, `requirement` |

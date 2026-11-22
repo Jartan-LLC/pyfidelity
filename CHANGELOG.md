@@ -22,6 +22,10 @@ Put a breaking change first under its heading, starting with "Breaking:".
 
 ### Changed
 
+- Breaking: `place_order()` and `get_current_price()` raise `TradingError`, with
+  `context["account_not_found"]` set, when the trade ticket's account list doesn't show the
+  account after a page reload, instead of `BrowserError`. Where you caught `BrowserError` for
+  that case, catch `TradingError`.
 - Breaking: the error log records pyfidelity writes when an unexpected exception fails a browser,
   login, trading or account operation carry their context (`operation`, `account_number`, `url`,
   `order`, …) in one `context` dict, as pyfidelity's other error records already do, instead of as
@@ -30,6 +34,9 @@ Put a breaking change first under its heading, starting with "Breaking:".
 
 ### Removed
 
+- Breaking: `FidelityConfig.get_account_option_selector()`, whose selector held the whole account
+  number. The trade ticket's account options are `config.SELECTORS["account_options"]`; find the
+  account's option by its text.
 - Breaking: `BrowserConfig.timeout` and the `FIDELITY_TIMEOUT` environment variable that set it.
   Setting it never changed a timeout. Remove reads of `config.browser.timeout` and
   `BrowserConfig(timeout=...)`; the timeouts pyfidelity uses are in `config.timeouts`.
@@ -47,9 +54,8 @@ Put a breaking change first under its heading, starting with "Breaking:".
   carry, show an account by its last four characters, a page URL without its query and the session
   file by its name, instead of the whole value. An exception's `context` still holds the full
   values.
-  - Two cases still show them: tracebacks in those records include Playwright's and Fidelity's own
-    error text, and when `place_order()` or `get_current_price()` cannot select the account, the
-    `BrowserError` text and its record show the whole account number.
+  - Tracebacks in those records can still show them: they include Playwright's and Fidelity's own
+    error text.
 - When `AsyncBrowserManager.goto()` fails, the `BrowserError` text and its error log record show
   the URL you passed without its query: the text as "(Target URL: …)" and the record under
   `context["target_url"]`. Before, the text showed the whole URL as "(Selector: …)" and the
