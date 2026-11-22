@@ -33,11 +33,11 @@ supported Python and builds the dev container when a change touches its inputs.
 run by hand (`make test-integration`), only when the maintainer asks. Their trading tests are
 dry by default. A live run (`ARGS='--test-ticker X --account-number Z12345678 --no-dry'`) must
 name the account its orders go to with `--account-number`; a dry run without it uses the first
-account Fidelity lists, which can be any of them. A bare `pytest` leaves them out too, through a
-default `-m 'not integration'`, so `pytest tests/integration` alone collects nothing. Any `-m`
-of your own replaces that default, and the integration tests also carry the `auth`, `accounts`
-and `trading` markers: `pytest -m trading` also runs them, which logs in to the real account. To
-run one category of unit tests, use `-m 'trading and not integration'`.
+account Fidelity lists, which can be any of them. Any other pytest run leaves them out unless it
+passes `--run-integration`, whatever its `-m`: `pytest -m trading` runs only the trading unit
+tests, and `pytest tests/integration` alone collects nothing. `--run-integration` adds the
+integration tests to the rest of the run's selection: `pytest --run-integration` runs every
+test, the integration tests included.
 
 ## Conventions
 

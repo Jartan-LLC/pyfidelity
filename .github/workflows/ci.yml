@@ -165,7 +165,7 @@ jobs:
 
       # PYFIDELITY_REQUIRE_CAMOUFOX turns a launch test's skip into a failure, so a
       # failed fetch or a stale cache can't pass with the launch tests skipped.
-      # pyproject.toml's addopts leaves out the integration tests.
+      # conftest.py leaves out the integration tests unless a run passes --run-integration.
       - run: pytest
         env:
           PYFIDELITY_REQUIRE_CAMOUFOX: ${{ matrix.camoufox && '1' || '' }}
