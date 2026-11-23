@@ -157,8 +157,11 @@ jobs:
         with:
           path: ~/.cache/camoufox
           key: camoufox-${{ hashFiles('uv.lock') }}
+      # camoufox calls GitHub's API even on a cache hit, and anonymous calls hit its rate limit.
       - if: matrix.camoufox
         name: Fetch Camoufox and Firefox's system libraries
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           python -m camoufox fetch
           sudo "$VIRTUAL_ENV/bin/python" -m playwright install-deps firefox
