@@ -41,7 +41,7 @@ jobs:
 
       # No uv cache, unlike ci.yml's python job: a weekly run gains little from one.
       # The activated .venv puts the installed tools on PATH for the later steps.
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: ci/requirements.txt
           activate-environment: true
@@ -106,7 +106,7 @@ jobs:
 
       - name: Open or update the audit issue
         if: steps.classify.outputs.outcome == 'findings'
-        uses: peter-evans/create-issue-from-file@fca9117c27cdc29c6c4db3b86c48e4115a786710 # v6.0.0
+        uses: peter-evans/create-issue-from-file@317443de07254248210a7c9e4ecd6633ed4822fa # v6.1.0
         with:
           title: ${{ env.ISSUE_TITLE }}
           content-filepath: ${{ env.REPORT }}
