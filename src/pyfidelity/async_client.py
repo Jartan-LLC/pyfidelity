@@ -60,18 +60,34 @@ class FidelityAsyncClient:
     Example:
         Restore the saved session, and log in only when there is none to use::
 
+            async def finish_by_sms(client):
+                if await client.request_sms_code():
+                    await client.submit_2fa(input("SMS code: "))
+                else:  # approved after all: no text was sent
+                    await client.confirm_2fa()
+
             async with FidelityAsyncClient(session_file_path="session.json") as client:
                 if not await client.load_session():
                     try:
                         await client.login("username", "password")
                     except AppNotificationRequiredError:
-                        input("Approve the notification, then press Enter")
-                        await client.confirm_2fa()
-                    except (SMSCodeRequiredError, TOTPCodeRequiredError):
-                        await client.submit_2fa(input("Enter the code: "))
+                        try:
+                            await client.confirm_2fa()
+                        except TwoFactorRequiredError:  # not approved: ask for a text instead
+                            await finish_by_sms(client)
+                    except SMSCodeRequiredError:
+                        await finish_by_sms(client)
+                    except TOTPCodeRequiredError:
+                        await client.submit_2fa(input("Authenticator code: "))
                 accounts = await client.get_accounts()
 
         Without `async with`, close the client yourself::
+
+            async def finish_by_sms(client):
+                if await client.request_sms_code():
+                    await client.submit_2fa(input("SMS code: "))
+                else:  # approved after all: no text was sent
+                    await client.confirm_2fa()
 
             client = FidelityAsyncClient(session_file_path="session.json")
             try:
@@ -79,10 +95,14 @@ class FidelityAsyncClient:
                     try:
                         await client.login("username", "password")
                     except AppNotificationRequiredError:
-                        input("Approve the notification, then press Enter")
-                        await client.confirm_2fa()
-                    except (SMSCodeRequiredError, TOTPCodeRequiredError):
-                        await client.submit_2fa(input("Enter the code: "))
+                        try:
+                            await client.confirm_2fa()
+                        except TwoFactorRequiredError:  # not approved: ask for a text instead
+                            await finish_by_sms(client)
+                    except SMSCodeRequiredError:
+                        await finish_by_sms(client)
+                    except TOTPCodeRequiredError:
+                        await client.submit_2fa(input("Authenticator code: "))
                 accounts = await client.get_accounts()
             finally:
                 await client.close()
@@ -230,11 +250,15 @@ class FidelityAsyncClient:
         save_device: bool = True,
         save_session: bool = True,
     ) -> None:
-        """Login to Fidelity with comprehensive 2FA support.
+        """Log in to Fidelity.
 
-        Performs complete login flow including credential validation and
-        automatic 2FA detection. May raise specific 2FA exceptions that
-        require additional user interaction via submit_2fa() or confirm_2fa().
+        If Fidelity wants a second factor, raises the TwoFactorRequiredError subclass
+        that says which, and keeps the browser open on that page for confirm_2fa(),
+        request_sms_code() or submit_2fa(). Offered an app notification, login() sends it.
+        It never asks for a code by SMS: request_sms_code() does.
+
+        A page pyfidelity doesn't know is reported only after it has lasted
+        page_load_timeout_ms, as it may still be loading until then.
 
         Works on a client in any state, such as after an expired session or a failed
         2FA. An open browser is replaced by a new one that Fidelity sees as the same
@@ -257,14 +281,24 @@ class FidelityAsyncClient:
             InvalidCredentialsError: If the username or password is wrong.
             RateLimitedError: If Fidelity is refusing logins. Don't retry in a loop:
                 each attempt can extend the block.
+            AppNotificationRequiredError: If Fidelity sent a notification to its app.
+                Call confirm_2fa(), which waits for you to approve it.
+            AppNotificationFailedError: If the notification ended without an approval.
+                It can't be approved any more: call request_sms_code(), or log in again.
+            SMSCodeRequiredError: If a code by SMS is the way in. Call request_sms_code(),
+                then pass the code to submit_2fa().
+            TOTPCodeRequiredError: If Fidelity wants an authenticator app's code. Pass it
+                to submit_2fa().
+            LoginPageChangedError: If Fidelity shows a page pyfidelity doesn't know, such
+                as a locked account. Don't retry: log in with a normal browser to see
+                what the page wants.
             SessionExpiredError: If the login does not give a valid session.
             AuthenticationError: If the login fails in another way.
-            AppNotificationRequiredError: If app notification approval is required for 2FA.
-            TOTPCodeRequiredError: If TOTP code input is required for 2FA.
-            SMSCodeRequiredError: If SMS code is required for 2FA.
-            TwoFactorRequiredError: For other 2FA-related errors.
             ValidationError: If the username or password is empty.
-            BrowserError: If browser operations fail.
+            BrowserTimeoutError: If a page or an element takes too long, or the page still
+                offers to send the notification after the click. The notification may
+                then have been sent.
+            BrowserError: If browser operations fail in another way.
         """
         username, password = await self._auth.check_credentials(username, password)
         await self._save_before_closing()
@@ -279,37 +313,98 @@ class FidelityAsyncClient:
 
         await self._keep_after_login(save_session)
 
-    async def confirm_2fa(self, *, save_session: bool = True) -> None:
-        """Confirm completion of app notification 2FA.
+    async def confirm_2fa(self, *, timeout_ms: int = 120_000, save_session: bool = True) -> None:
+        """Wait until the app notification is approved, and finish the login.
 
-        Call this method after approving the app notification on your device
-        to complete the login process.
+        Call it right after login() raised AppNotificationRequiredError, and approve the
+        notification on your device meanwhile. It clicks nothing and never asks for an SMS.
+        On a client that is already logged in it only saves the session.
+
+        After a TwoFactorRequiredError or a BrowserError the browser stays open, so you can
+        call it again, or request_sms_code(). Any other failure closes the browser: log in
+        again.
 
         Args:
+            timeout_ms: How long to wait while Fidelity shows the notification as pending,
+                in milliseconds. Zero or less looks once. Fidelity ends a notification
+                after about 4.5 minutes. Calling again waits again, for the same one.
             save_session: Whether to save the session after the login, if the
                 client has a session_file_path. A save that fails is logged as a
                 warning and doesn't raise, as the login succeeded; to know, call
                 save_session().
 
         Raises:
-            SMSCodeRequiredError: If SMS code is required as fallback after app notification timeout.
-            SessionExpiredError: If the login does not give a valid session.
+            AppNotificationRequiredError: If the notification is still pending. Call again
+                to go on waiting, or call request_sms_code().
+            AppNotificationFailedError: If the notification ended without an approval. Call
+                request_sms_code(), or log in again.
+            SMSCodeRequiredError: If a code by SMS is the way in. Call request_sms_code().
+            TOTPCodeRequiredError: If Fidelity wants an authenticator app's code. Pass it
+                to submit_2fa().
+            InvalidCredentialsError: If Fidelity's page says that the username or password
+                is wrong.
+            RateLimitedError: If Fidelity is refusing logins. Don't retry in a loop.
+            LoginPageChangedError: If Fidelity shows a page pyfidelity doesn't know. Log in
+                with a normal browser to see what it wants.
+            SessionExpiredError: If the login does not give a valid session. Log in again.
             AuthenticationError: If the confirmation fails in another way.
-            BrowserError: If browser operations fail.
+            BrowserTimeoutError: If a page takes too long. Call again.
+            BrowserError: If browser operations fail in another way.
         """
-        await self._auth.confirm_2fa()
+        await self._auth.confirm_2fa(timeout_ms=timeout_ms)
         await self._keep_after_login(save_session)
+
+    async def request_sms_code(self) -> bool:
+        """Ask Fidelity to text a code, instead of the app notification or another way.
+
+        Call it after any TwoFactorRequiredError, when you want a code by SMS. Once Fidelity
+        takes the code, calling it again sends no second text.
+
+        After a TwoFactorRequiredError or a BrowserError the browser stays open, so you can
+        call it again or answer another way. Any other failure closes the browser: log in
+        again.
+
+        Returns:
+            True if Fidelity waits for the code: pass it to submit_2fa(). False if the login
+            has gone through, as when the notification was approved meanwhile: no text was
+            sent, and confirm_2fa() finishes the login. Also False on a client that is
+            already logged in.
+
+        Raises:
+            AppNotificationRequiredError: If Fidelity offers no other way than the
+                notification, which is still pending. Call confirm_2fa().
+            AppNotificationFailedError: If Fidelity went back to a notification after the
+                text was asked for. Call again, or log in again.
+            TOTPCodeRequiredError: If Fidelity offers no other way than an authenticator
+                app's code. Pass it to submit_2fa().
+            InvalidCredentialsError: If Fidelity's page says that the username or password
+                is wrong.
+            RateLimitedError: If Fidelity is refusing logins. Don't retry in a loop.
+            LoginPageChangedError: If Fidelity shows a page pyfidelity doesn't know. Log in
+                with a normal browser to see what it wants.
+            AuthenticationError: If Fidelity offers no text message, as when the account has
+                no phone number for it, or if the request fails in another way.
+            BrowserTimeoutError: If a page or an element takes too long. A text may have
+                been sent, and calling again may send another.
+            BrowserError: If browser operations fail in another way.
+        """
+        return await self._auth.request_sms_code()
 
     async def submit_2fa(
         self, code: str, *, save_device: bool = True, save_session: bool = True
     ) -> None:
-        """Submit 2FA verification code to complete login.
+        """Enter a 2FA code, wait for Fidelity's answer and finish the login.
 
-        Use this method to submit SMS or TOTP codes when required during
-        the login process.
+        If the login has already gone through, as when Fidelity took the last code after a
+        timeout, it finishes the login without typing. On a client that is already logged in
+        it only saves the session.
+
+        After a TwoFactorRequiredError or a BrowserError the browser stays open, so you can
+        call it again. Any other failure but a ValidationError closes the browser: log in
+        again.
 
         Args:
-            code: 2FA verification code (6-digit SMS or TOTP code).
+            code: The code from the SMS or the authenticator app.
             save_device: Whether to save device for future logins to reduce 2FA prompts.
             save_session: Whether to save the session after the login, if the
                 client has a session_file_path. A save that fails is logged as a
@@ -317,10 +412,27 @@ class FidelityAsyncClient:
                 save_session().
 
         Raises:
-            ValidationError: If the code is empty.
-            SessionExpiredError: If the login does not give a valid session.
+            ValidationError: If the code is empty. Nothing has changed.
+            TwoFactorCodeRejectedError: If Fidelity rejected the code. Call again with
+                another one; the page is still there.
+            SMSCodeRequiredError: If no text has been asked for yet. Call
+                request_sms_code() first.
+            TOTPCodeRequiredError: If Fidelity wants an authenticator app's code after this
+                one. Call again with it.
+            AppNotificationRequiredError: If Fidelity waits for its app notification
+                instead. Call confirm_2fa() or request_sms_code().
+            AppNotificationFailedError: If the page is that of a notification that ended.
+                Call request_sms_code(), or log in again.
+            InvalidCredentialsError: If Fidelity's page says that the username or password
+                is wrong.
+            RateLimitedError: If Fidelity is refusing logins. Don't retry in a loop.
+            LoginPageChangedError: If Fidelity shows a page pyfidelity doesn't know. Log in
+                with a normal browser to see what it wants.
+            SessionExpiredError: If the login does not give a valid session. Log in again.
             AuthenticationError: If the submission fails in another way.
-            BrowserError: If browser operations fail.
+            BrowserTimeoutError: If a page or an element takes too long. The code may have
+                been accepted: call confirm_2fa(), or submit_2fa() again, to find out.
+            BrowserError: If browser operations fail in another way.
         """
         await self._auth.submit_2fa(code, save_device)
         await self._keep_after_login(save_session)
@@ -649,7 +761,7 @@ class FidelityAsyncClient:
 
         Handles complete order placement including validation, account selection,
         symbol lookup, order configuration, preview validation, and execution.
-        Supports market and limit orders.
+        Supports market and limit orders. All are Day orders.
 
         Works on a copy of `order`, so the caller's object is never modified.
 
@@ -662,24 +774,38 @@ class FidelityAsyncClient:
             whose preview passed every check a live one must pass, and
             `OrderOutcome.PLACED` once Fidelity confirms a live one. Its `request` is
             the order as asked, with `created_at` set to now if it was None; the
-            `entered_` fields hold what went on the trade ticket.
+            `entered_` fields hold what went on the trade ticket. Its
+            `confirmation_number` is None for a dry order, and for a placed one if the
+            page showed no number that can be told for certain.
 
         Raises:
             SessionStateError: If not authenticated.
             ValidationError: If `order` isn't an `Order`, such as an earlier result, a
                 field has a wrong type or an invalid value, a limit order has no limit
-                price, a market order has a `limit_price`, or a market order is for a
-                stock under $1.00.
+                price, a market order has a `limit_price`, a market order is for a
+                stock under $1.00, or Fidelity's trade ticket doesn't take the
+                quantity or the limit price, for example for its decimals. Values are
+                typed as given, never rounded.
             SessionExpiredError: If Fidelity ended the session before the order was
                 submitted; nothing was placed.
             OrderRejectedError: If Fidelity's preview refuses the order or shows a
                 foreign settlement fee.
+            SymbolNotFoundError: If Fidelity doesn't know the symbol.
             TicketMismatchError: If the trade ticket doesn't list the account, or
-                the preview doesn't match the order or can't be read to check.
-            TradingError: If placing the order fails in another way.
+                the ticket or its preview, for a dry order too, differs from the
+                order, doesn't show one of its fields or never appears. Nothing was
+                placed.
+            TradingError: If Fidelity shows no price for the symbol, or placing the
+                order fails in another way. Nothing was placed.
             BrowserError: If browser operations fail; BrowserTimeoutError when one
-                times out. With `dry=False` the order may have been placed: check
-                with Fidelity before any retry.
+                times out or something never appears on the page. Nothing was placed.
+            OrderMayBePlacedError: If anything fails from the click on Place Order on,
+                with `dry=False`. The order may have been placed: check the account's
+                orders before placing it again, and don't retry automatically.
+            asyncio.CancelledError: If the call is cancelled, as by a timeout of the
+                caller's own. From the click on Place Order on, that may leave a placed
+                order, and a WARNING is logged: check the account's orders before
+                placing it again.
         """
         if not self.is_authenticated:
             raise SessionStateError("Cannot place order: not authenticated")

@@ -5,6 +5,8 @@ These tests run offline - mocked browser, no credentials.
 """
 
 import dataclasses
+import inspect
+import re
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -21,9 +23,11 @@ from pyfidelity import (
     OrderType,
     ValidationError,
 )
+from pyfidelity._core._ticket_entry import EnteredOrder
 from pyfidelity._core.trading import AsyncTradingModule
 from pyfidelity._pages import preview, ticket
 from pyfidelity._settings import ClientSettings
+from tests.mocked_ticket import MockedTicket, browser_on
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 
@@ -39,35 +43,14 @@ def market_buy(**fields: Any) -> Order:
     )
 
 
-def ticket_quoting(last_price: str) -> Mock:
-    """A browser on the new trade ticket, which lists the account and quotes `last_price`."""
-    account_option = Mock(is_visible=AsyncMock(return_value=True), click=AsyncMock())
-    account_options = Mock(filter=Mock(return_value=Mock(first=account_option)))
-    return Mock(
-        url=ticket.TRADE_URL,
-        settings=ClientSettings(),
-        goto=AsyncMock(),
-        click=AsyncMock(),
-        fill=AsyncMock(),
-        locator=AsyncMock(return_value=account_options),
-        wait_for_selector=AsyncMock(),
-        wait_for_loading=AsyncMock(),
-        get_text=AsyncMock(return_value=last_price),
-        is_visible=AsyncMock(return_value=True),
-    )
+def ticket_quoting(last_price: str, *, old: bool = False) -> Mock:
+    """A browser on either trade ticket, which lists the account and quotes `last_price`."""
+    return browser_on(MockedTicket("X12345678", last_price=last_price, old=old))
 
 
 def ticket_through_the_preview(*, old: bool = False) -> Mock:
     """A browser on either ticket, whose preview shows a purchase of AAPL in X12345678."""
-    browser = ticket_quoting("$150.00")
-
-    async def is_visible(selector: str) -> bool:
-        return selector == ticket.ACTION_BUY and not old
-
-    browser.is_visible = AsyncMock(side_effect=is_visible)
-    browser.get_by_text = Mock(return_value=Mock(click=AsyncMock()))
-    browser.get_page_content = AsyncMock(return_value="Buy 1 AAPL in X12345678")
-    return browser
+    return ticket_quoting("$150.00", old=old)
 
 
 def client_on(browser: Mock) -> FidelityAsyncClient:
@@ -89,6 +72,28 @@ def limit_buy(limit_price: str, **fields: Any) -> Order:
 
 
 EACH_TICKET = pytest.mark.parametrize("old", [False, True], ids=["new-ticket", "old-ticket"])
+
+
+@pytest.mark.parametrize("owner", [FidelityAsyncClient, AsyncTradingModule])
+async def test_the_docs_say_that_orders_are_day_orders(owner: type):
+    assert "Day orders" in (vars(owner)["place_order"].__doc__ or "")
+
+
+@pytest.mark.parametrize(
+    ("error", "warning"),
+    [
+        ("OrderMayBePlacedError", "may have been placed"),
+        ("asyncio.CancelledError", "may leave a placed order"),
+    ],
+)
+async def test_the_docs_warn_of_an_order_that_may_be_placed(error: str, warning: str):
+    raises = (inspect.getdoc(FidelityAsyncClient.place_order) or "").split("\nRaises:\n")[1]
+    # Each entry of the section starts at its own indentation, and its other lines deeper.
+    entries = [" ".join(entry.split()) for entry in re.split(r"\n {4}(?=\S)", f"\n{raises}")]
+    (entry,) = (entry for entry in entries if entry.startswith(f"{error}:"))
+
+    assert warning in entry
+    assert "check the account's orders before placing it again" in entry
 
 
 # --- What the caller passes ---
@@ -202,7 +207,7 @@ async def test_a_dry_order_is_previewed(old: bool):
     assert result.placed_at is None
     assert result.confirmation_number is None
     assert clicks_on(browser, preview.PREVIEW_BUTTON) == 1
-    assert clicks_on(browser, preview.PLACE_ORDER_BUTTON) == 0
+    assert clicks_on(browser, preview.VISIBLE_PLACE_ORDER_BUTTON) == 0
 
 
 @EACH_TICKET
@@ -224,13 +229,15 @@ async def test_a_live_order_is_placed(old: bool):
     (confirmed_at,) = confirmed
     assert confirmed_at <= result.placed_at <= datetime.now(UTC)
     assert result.confirmation_number is None
-    assert clicks_on(browser, preview.PLACE_ORDER_BUTTON) == 1
+    assert clicks_on(browser, preview.VISIBLE_PLACE_ORDER_BUTTON) == 1
 
 
 @EACH_TICKET
 @pytest.mark.parametrize("dry", [True, False], ids=["dry", "live"])
-@pytest.mark.parametrize(("asked", "typed"), [("150.256", "150.26"), ("0.05", "0.0500")])
-async def test_the_result_holds_the_price_typed_apart_from_the_one_asked(
+@pytest.mark.parametrize(
+    ("asked", "typed"), [("150.256", "150.256"), ("150.2500", "150.25"), ("0.05", "0.05")]
+)
+async def test_the_result_holds_the_price_on_the_ticket_apart_from_the_one_asked(
     old: bool, dry: bool, asked: str, typed: str
 ):
     browser = ticket_through_the_preview(old=old)
@@ -240,7 +247,7 @@ async def test_the_result_holds_the_price_typed_apart_from_the_one_asked(
     price_input = ticket.OLD_LIMIT_PRICE_INPUT if old else ticket.LIMIT_PRICE_INPUT
     assert browser.fill.await_args_list[-1] == call(price_input, typed)
     assert result.entered_order_type is OrderType.LIMIT
-    # As text, since Decimal("0.05") equals Decimal("0.0500").
+    # As text, since Decimal("150.25") equals Decimal("150.2500").
     assert str(result.entered_limit_price) == typed
     assert str(result.request.limit_price) == asked
 
@@ -265,11 +272,10 @@ async def test_the_result_holds_the_order_as_asked():
     assert order == before
     assert result.request is not order
     assert result.request == dataclasses.replace(before, created_at=result.request.created_at)
-    account_options = browser.locator.return_value
-    account_options.filter.assert_called_once_with(has_text="X12345678")
+    # The ticket lists the account only in this form, so its selection got it.
     assert browser.fill.await_args_list[0] == call(ticket.SYMBOL_INPUT, "AAPL")
     # The preview shows the account and the symbol only in this form, so its check got them.
-    browser.get_page_content.assert_awaited_once_with()
+    assert result.outcome is OrderOutcome.PREVIEWED
 
 
 async def test_the_request_is_stamped_when_the_order_has_no_created_at():
@@ -300,7 +306,7 @@ async def test_order_has_no_penny_stock_or_extended_hours_option(option: str):
 
 async def place_past_the_preview_check(browser: Mock, order: Order) -> OrderResult:
     """Place `order` with the preview check left out: these tests are about the ticket."""
-    with patch.object(AsyncTradingModule, "_validate_order_preview", AsyncMock()):
+    with patch("pyfidelity._core.trading.check_preview", AsyncMock()):
         return await AsyncTradingModule(browser).place_order(order)
 
 
@@ -324,7 +330,7 @@ async def test_market_order_under_a_dollar_is_refused_before_the_ticket_is_fille
     assert order == before
     assert browser.fill.await_args_list == [call(ticket.SYMBOL_INPUT, "AAPL")]
     # Which ticket Fidelity serves is checked just before the first field is set.
-    browser.is_visible.assert_not_awaited()
+    assert call(ticket.ACTION_BUY) not in browser.is_visible.await_args_list
 
 
 @pytest.mark.parametrize("limit_price", [None, Decimal(0)])
@@ -340,18 +346,6 @@ async def test_limit_order_without_a_price_is_refused_before_the_browser_is_used
     browser.goto.assert_not_awaited()
 
 
-@pytest.mark.parametrize(
-    "enter", ["_set_order_type_and_price", "_old_set_order_type_and_price"], ids=["new", "old"]
-)
-async def test_an_unknown_order_type_is_refused_on_either_ticket(enter: str):
-    browser = ticket_quoting("$150.00")
-
-    with pytest.raises(ValidationError, match="Unknown order type: stop"):
-        await getattr(AsyncTradingModule(browser), enter)("stop", None)
-
-    browser.click.assert_not_awaited()
-
-
 async def test_limit_order_under_a_dollar_is_entered_at_the_callers_price():
     browser = ticket_quoting("$0.50")
     order = dataclasses.replace(
@@ -360,6 +354,7 @@ async def test_limit_order_under_a_dollar_is_entered_at_the_callers_price():
 
     result = await place_past_the_preview_check(browser, order)
 
+    assert result.entered_order_type is OrderType.LIMIT
     assert result.entered_limit_price == Decimal("0.49")
     browser.click.assert_any_await(ticket.ORDER_TYPE_LIMIT)
     browser.fill.assert_awaited_with(ticket.LIMIT_PRICE_INPUT, "0.49")
@@ -377,9 +372,9 @@ async def test_market_order_at_exactly_a_dollar_is_entered_as_a_market_order():
 async def test_entering_a_symbol_clicks_its_own_suggestion():
     browser = ticket_quoting("$150.00")
 
-    await AsyncTradingModule(browser)._enter_symbol_and_get_quote("aapl")
+    await place_past_the_preview_check(browser, dataclasses.replace(market_buy(), symbol="aapl"))
 
-    assert browser.click.await_args_list[-1] == call(
+    browser.click.assert_any_await(
         '.eq-ticket__type-ahead--result:has(.eq-ticket__type-ahead--symbol:text-is("AAPL"))'
     )
 
@@ -394,11 +389,21 @@ async def test_order_confirmation_waits_longer_than_the_default():
         wait_for_loading=AsyncMock(),
         wait_for_selector=AsyncMock(),
     )
+    entered = EnteredOrder(
+        account_number="X12345678",
+        symbol="AAPL",
+        action=OrderAction.BUY,
+        quantity=Decimal(1),
+        order_type=OrderType.MARKET,
+        limit_price=None,
+        time_in_force="Day",
+    )
 
-    placed_at = await AsyncTradingModule(browser)._execute_order()
+    result = await AsyncTradingModule(browser)._execute_order(market_buy(dry=False), entered)
 
     browser.wait_for_selector.assert_awaited_once_with(
         preview.SUCCESS_MESSAGE,
         timeout_ms=45000,
     )
-    assert placed_at.tzinfo is UTC
+    assert result.placed_at is not None
+    assert result.placed_at.tzinfo is UTC

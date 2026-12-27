@@ -30,11 +30,13 @@ from pyfidelity.exceptions import (
     BrowserError,
     BrowserTimeoutError,
     FidelityAPIError,
+    OrderMayBePlacedError,
     SessionExpiredError,
     TicketMismatchError,
     TradingError,
 )
 from pyfidelity.models.order import Order, OrderAction, OrderType
+from tests.mocked_ticket import MockedTicket
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 
@@ -53,9 +55,14 @@ ELIGIBILITY_JSON = (
 )
 
 SAVE_DOWNLOAD = ("save_as",)
-PRICE_BOX_CLICK = ("price_box.click",)
-PLACE_ORDER_WAIT = ("wait_for_selector", preview.PLACE_ORDER_BUTTON)
-PLACE_ORDER_CLICK = ("click", preview.PLACE_ORDER_BUTTON)
+PRICE_BOX_CLICK = ("click", ticket.OLD_LIMIT_PRICE_LABEL)
+DAY_CLICK = ("click", ticket.nth_match(ticket.TIME_IN_FORCE_OPTIONS, 1))
+PREVIEW_WAIT = ("wait_for_selector", preview.PLACE_ORDER_OR_ERROR)
+PREVIEW_READ = ("evaluate_all", preview.PREVIEW)
+FEE_LOOK = ("is_visible", preview.FOREIGN_SETTLEMENT_FEE)
+PLACE_ORDER_CLICK = ("click", preview.VISIBLE_PLACE_ORDER_BUTTON)
+CONFIRMATION_WAIT = ("wait_for_selector", preview.SUCCESS_MESSAGE)
+NUMBER_LOOK = ("evaluate_all", preview.CONFIRMATION_PAGE)
 
 type Step = tuple[str, ...]
 
@@ -87,7 +94,7 @@ class FakeBrowser:
         account_listed: bool = False,
     ) -> None:
         self.settings = ClientSettings()
-        self.page = self
+        self.page = Mock(evaluate=self.evaluate, locator=self._element)
         self.steps: list[Step] = []
         self._address: str | Exception = session.SUMMARY_URL
         self._navigations = 0
@@ -96,8 +103,7 @@ class FakeBrowser:
         self._failure = failure or BrowserTimeoutError("the element isn't on the page")
         self._url_after_failure = url_after_failure
         self._failed = False
-        self._old_ticket = old_ticket
-        self._account_listed = account_listed
+        self._ticket = MockedTicket(ACCOUNT, old=old_ticket, listed=account_listed)
 
     @property
     def url(self) -> str:
@@ -134,7 +140,7 @@ class FakeBrowser:
         self._navigate(url, "goto", url)
 
     async def reload_page(self) -> None:
-        self._account_listed = True
+        self._ticket.reload()
         self._navigate(self.url, "reload_page")
 
     async def wait_for_loading(self, **_: object) -> None:
@@ -145,48 +151,50 @@ class FakeBrowser:
 
     async def click(self, selector: str, *, force: bool = False, **_: object) -> None:
         self._on_element("click", selector, *(["forced"] if force else []))
+        self._ticket.click(selector)
 
     async def fill(self, selector: str, value: str) -> None:
         self._on_element("fill", selector, value)
+        self._ticket.fill(selector, value)
 
     async def get_text(self, selector: str) -> str:
         self._on_element("get_text", selector)
-        return "$150.00"
-
-    async def get_page_content(self) -> str:
-        self._on_element("get_page_content")
-        return f"Buy AAPL in {ACCOUNT}"
+        return self._ticket.last_price
 
     async def is_visible(self, selector: str) -> bool:
         self._record("is_visible", selector)
         if self._failed or self._address == LOGIN_URL:
             return False
-        return selector == ticket.ACTION_BUY and not self._old_ticket
+        return self._ticket.is_visible(selector)
+
+    async def press_key(self, key: str) -> None:
+        self._on_element("press_key", key)
 
     async def locator(self, selector: str) -> Mock:
         self._record("locator", selector)
+        return self._element(selector)
 
-        async def is_visible() -> bool:
-            self._record("option.is_visible")
-            return self._account_listed
+    def _element(self, selector: str) -> Mock:
+        found = self._ticket.locator(selector)
 
-        async def wait_for(**_: object) -> None:
-            self._on_element("option.wait_for")
+        def recorded(name: str) -> Callable[..., Awaitable[object]]:
+            async def call(*args: object, **kwargs: object) -> object:
+                self._on_element(name, selector)
+                return await getattr(found, name)(*args, **kwargs)
 
-        async def click(**_: object) -> None:
-            self._on_element("option.click")
+            return call
 
-        options = Mock()
-        options.filter.return_value.first = Mock(
-            is_visible=is_visible, wait_for=wait_for, click=click
-        )
-        return options
-
-    def get_by_text(self, text: str) -> Mock:
-        async def click() -> None:
-            self._on_element(*PRICE_BOX_CLICK)
-
-        return Mock(click=click)
+        element = Mock()
+        for name in (
+            "all_inner_texts",
+            "is_checked",
+            "blur",
+            "input_value",
+            "get_attribute",
+            "evaluate_all",
+        ):
+            setattr(element, name, recorded(name))
+        return element
 
     async def expect_download(self, start_download: Callable[[], Awaitable[object]]) -> Mock:
         self._on_element("expect_download")
@@ -344,7 +352,10 @@ async def test_an_order_step_failing_on_login_reports_the_expired_session(
     # A dry order's calls are the ones up to the end of the preview check.
     steps = await steps_of(place_order, old_ticket=old_ticket)
     assert PLACE_ORDER_CLICK not in steps
-    assert PLACE_ORDER_WAIT in steps
+    assert {DAY_CLICK, PREVIEW_WAIT, PREVIEW_READ} <= set(steps)
+    # Before the fields are read, and again after.
+    assert FEE_LOOK in steps[: steps.index(PREVIEW_READ)]
+    assert FEE_LOOK in steps[steps.index(PREVIEW_READ) :]
 
     for number, step in enumerate(steps, 1):
         failure = BrowserTimeoutError("timed out")
@@ -359,7 +370,7 @@ async def test_an_order_step_failing_on_login_reports_the_expired_session(
             await AsyncTradingModule(browser).place_order(limit_buy(dry=dry))
 
         cause = excinfo.value.__cause__
-        if step == PLACE_ORDER_WAIT:
+        if step == PREVIEW_WAIT:
             assert isinstance(cause, TicketMismatchError)
             cause = cause.__cause__
         assert cause is failure, step
@@ -400,17 +411,19 @@ async def test_a_failure_from_the_place_order_click_on_is_never_an_expired_sessi
     assert steps[clicked:] == [
         PLACE_ORDER_CLICK,
         ("wait_for_loading",),
-        ("wait_for_selector", preview.SUCCESS_MESSAGE),
+        CONFIRMATION_WAIT,
+        NUMBER_LOOK,
     ]
 
-    for number in range(clicked + 1, len(steps) + 1):
+    # The look for the number is left out: it can't fail an order Fidelity received.
+    for number in range(clicked + 1, len(steps)):
         failure = BrowserTimeoutError("timed out")
         browser = FakeBrowser(failing_step=number, failure=failure, url_after_failure=LOGIN_URL)
 
-        with pytest.raises(FidelityAPIError) as excinfo:
+        with pytest.raises(OrderMayBePlacedError) as excinfo:
             await place_live(browser)
 
-        assert excinfo.value is failure
+        assert excinfo.value.__cause__ is failure
         assert not [e for e in causes(excinfo.value) if isinstance(e, SessionExpiredError)]
 
 
@@ -439,7 +452,7 @@ async def test_a_step_failing_on_any_other_page_raises_its_own_error(
         with pytest.raises(FidelityAPIError) as excinfo:
             await operation(browser)
 
-        if step == PLACE_ORDER_WAIT:
+        if step == PREVIEW_WAIT:
             assert type(excinfo.value) is TicketMismatchError
             assert excinfo.value.__cause__ is failure
         else:

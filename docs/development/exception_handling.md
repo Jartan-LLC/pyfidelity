@@ -25,6 +25,7 @@ FidelityAPIError (base)
 │       ├── SMSCodeRequiredError
 │       ├── TOTPCodeRequiredError
 │       ├── AppNotificationRequiredError
+│       ├── AppNotificationFailedError
 │       └── TwoFactorCodeRejectedError
 ├── AccountError
 │   └── AccountPageChangedError (also a PageChangedError)
@@ -284,7 +285,7 @@ Assert what a caller branches on, the class and its typed attributes, rather tha
 ```python
 async def test_unowned_sell_is_refused():
     with pytest.raises(OrderRejectedError) as exc_info:
-        await trading._validate_order_preview(sell_order)
+        await check_preview(browser, entered_sell_order)
 
     assert exc_info.value.reason is OrderRejection.POSITION_NOT_OWNED
 ```

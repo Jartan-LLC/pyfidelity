@@ -1,5 +1,7 @@
 class AccountError(FidelityAPIError)
 class AccountPageChangedError(PageChangedError, AccountError)
+class AppNotificationFailedError(TwoFactorRequiredError)
+AppNotificationFailedError.__init__(self, message: str = 'App notification ended without an approval', *, operation: str | None = None, context: dict[str, Any] | None = None)
 class AppNotificationRequiredError(TwoFactorRequiredError)
 AppNotificationRequiredError.__init__(self, message: str = 'App notification approval required', *, operation: str | None = None, context: dict[str, Any] | None = None)
 class AuthenticationError(FidelityAPIError)

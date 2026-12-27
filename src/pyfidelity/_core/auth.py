@@ -4,10 +4,12 @@ Handles login, 2FA, session management, and authentication state.
 """
 
 import contextlib
+from collections.abc import AsyncGenerator
 from typing import Any
 
-from pyfidelity._core import _page_fetch
+from pyfidelity._core import _page_fetch, login_page
 from pyfidelity._core.browser import AsyncBrowserManager
+from pyfidelity._core.login_page import LoginPage
 from pyfidelity._core.session import SessionData
 from pyfidelity._pages import login, session
 from pyfidelity._redaction import url_without_query
@@ -15,20 +17,43 @@ from pyfidelity._utils.exception_handlers import auth_operation
 from pyfidelity._utils.logging import get_logger
 from pyfidelity._utils.validators import validate_non_empty_string
 from pyfidelity.exceptions import (
+    AppNotificationFailedError,
     AppNotificationRequiredError,
+    AuthenticationError,
     BrowserError,
+    BrowserTimeoutError,
     InvalidCredentialsError,
+    LoginPageChangedError,
     RateLimitedError,
     SessionExpiredError,
     SessionStateError,
     SMSCodeRequiredError,
     TOTPCodeRequiredError,
+    TwoFactorCodeRejectedError,
     TwoFactorRequiredError,
 )
 
 logger = get_logger(__name__)
 
-_TWO_FACTOR_WIDGET_TIMEOUT_MS = 5000
+# The pages login() leaves for the caller to answer; each may show a remember-device box.
+_TWO_FACTOR_PAGES = (
+    LoginPage.PUSH_WAITING,
+    LoginPage.PUSH_OVER,
+    LoginPage.SMS_OFFERED,
+    *login_page.CODE_ENTRY_PAGES,
+)
+
+# The pages whose "Try another way" link can lead to a code by SMS.
+_OTHER_WAY_PAGES = (
+    LoginPage.PUSH_OFFERED,
+    LoginPage.PUSH_WAITING,
+    LoginPage.PUSH_OVER,
+    LoginPage.TOTP_CODE_ENTRY,
+)
+
+# The errors after which the caller can call confirm_2fa(), request_sms_code() or
+# submit_2fa() again on the same page.
+_ANSWERABLE_ERRORS = (TwoFactorRequiredError, BrowserError)
 
 
 class AsyncAuthModule:
@@ -98,6 +123,20 @@ class AsyncAuthModule:
             with contextlib.suppress(Exception):
                 await self.browser.close()
 
+    @contextlib.asynccontextmanager
+    async def _browser_kept_for(self, *errors: type[Exception]) -> AsyncGenerator[None]:
+        """End the browser if the block raises an error that is none of `errors`.
+
+        A cancellation keeps it too: the next call can go on from the page.
+        """
+        try:
+            yield
+        except errors:
+            raise
+        except Exception:
+            await self._end_browser()
+            raise
+
     async def read_open_device(self) -> tuple[dict[str, Any], dict[str, Any] | None] | None:
         """Read the device the open browser presents to Fidelity.
 
@@ -140,12 +179,14 @@ class AsyncAuthModule:
         browser_state: dict[str, Any] | None = None,
         fingerprint: dict[str, Any] | None = None,
     ) -> None:
-        """Login to Fidelity with comprehensive 2FA handling.
+        """Log in to Fidelity.
 
-        Replaces an open browser and forgets its login. Then performs the login,
-        2FA detection and handling, and session establishment. Automatically
-        handles different 2FA methods (TOTP, SMS, app notifications). A 2FA request
-        leaves the browser open on its page; any other failure closes it.
+        Replaces an open browser and forgets its login. Offered an app notification,
+        sends it; offered a code by SMS, doesn't ask for one. A 2FA request (TwoFactorRequiredError and its subclasses) leaves the
+        browser open on its page; any other failure closes it.
+
+        A page pyfidelity doesn't know is reported only after it has lasted
+        page_load_timeout_ms, as it may still be loading until then.
 
         Args:
             username: Fidelity username, from check_credentials().
@@ -159,16 +200,19 @@ class AsyncAuthModule:
         Raises:
             InvalidCredentialsError: If the username or password is wrong.
             RateLimitedError: If Fidelity is refusing logins.
+            AppNotificationRequiredError: If the notification was sent and waits for approval.
+            AppNotificationFailedError: If the notification can't be approved any more.
+            SMSCodeRequiredError: If a code by SMS is the way in; request_sms_code() is next.
+            TOTPCodeRequiredError: If Fidelity wants an authenticator app's code.
+            LoginPageChangedError: If Fidelity shows a page pyfidelity doesn't know.
             SessionExpiredError: If the login does not give a valid session.
             AuthenticationError: If the login fails in another way.
-            AppNotificationRequiredError: If app notification approval is required for 2FA.
-            TOTPCodeRequiredError: If TOTP code input is required for 2FA.
-            SMSCodeRequiredError: If SMS code is required for 2FA.
-            TwoFactorRequiredError: For other 2FA-related errors.
-            BrowserError: If browser operations fail.
+            BrowserTimeoutError: If a page or an element takes too long, or the page still
+                offers to send the notification after the click.
+            BrowserError: If browser operations fail in another way.
         """
         await self._end_browser()
-        try:
+        async with self._browser_kept_for(TwoFactorRequiredError):
             # Start browser
             await self.browser.start(browser_state=browser_state, fingerprint=fingerprint)
 
@@ -187,178 +231,295 @@ class AsyncAuthModule:
             # Wait for page to load
             await self.browser.wait_for_loading(state="domcontentloaded")
 
-            # Check that credentials were valid
-            if await self.browser.select(login.INVALID_CREDENTIALS):  # TODO check works
-                raise InvalidCredentialsError("Invalid username or password", operation="login")
-
-            # Check we're not ratelimited by checking for header text: "Sorry, we can't complete this action right now."
-            if await self.browser.select(login.RATE_LIMIT_ERROR):
-                raise RateLimitedError(
-                    "Login rate limit exceeded. Please try again later.", operation="login"
-                )
-
+            # Kept through a 2FA request, for the call that completes the login.
             self._username = username
-
-            # Handle any 2FA flows
-            # This will return True if 2fa is unnecessary, or raise an error if 2FA is required
-            await self._handle_2fa(save_device)
+            page = await self._page_after_credentials(save_device)
+            if save_device and page in _TWO_FACTOR_PAGES:
+                await self._save_device()
+            self._require_signed_in(page, operation="login")
 
             # Check that the login gave a valid session
             await self._check_session()
 
-        except (AppNotificationRequiredError, TOTPCodeRequiredError, TwoFactorRequiredError):
-            # 2FA exceptions should bubble up
-            raise
-        except Exception:
-            await self._end_browser()
-            raise
+    async def _page_after_credentials(self, save_device: bool) -> LoginPage:
+        """Wait for the page the credentials lead to.
 
-    async def _handle_2fa(self, save_device: bool) -> bool:
-        """Handle 2FA authentication flow detection and routing.
-
-        Analyzes the current page state to determine 2FA requirements and
-        routes to appropriate 2FA method (TOTP, SMS, app notification).
-
-        Args:
-            save_device: Whether to save device for future logins.
-
-        Returns:
-            True if 2FA is not required (already authenticated).
+        Offered a notification, sends it, once, and waits for the page that follows.
 
         Raises:
-            AppNotificationRequiredError: If app notification approval is required for 2FA.
-            SMSCodeRequiredError: If SMS code is required for 2FA.
-            TOTPCodeRequiredError: If TOTP code input is required for 2FA.
-            TwoFactorRequiredError: For other 2FA-related errors or unknown 2FA states.
+            BrowserTimeoutError: If the page still offers the notification after the click.
+            BrowserError: If browser operations fail in another way.
         """
-        # Check if we even need 2fa by checking if we're already on the portfolio page
-        current_url = self.browser.url
-        if session.names_summary_page(current_url) and not session.is_login_url(current_url):
-            return True
-
-        # Wait for 2FA widget to load
-        await self.browser.wait_for_selector(
-            login.TWO_FACTOR_WIDGET, timeout_ms=_TWO_FACTOR_WIDGET_TIMEOUT_MS
-        )
-
-        # If save_device is requested, check the checkbox if available
+        page = (await login_page.wait(self.browser)).page
+        if page is not LoginPage.PUSH_OFFERED:
+            return page
         if save_device:
             await self._save_device()
-
-        # If TOTP is required, raise error
-        if await self.browser.is_visible(login.TOTP_CODE_INPUT) and await self.browser.is_visible(
-            login.TOTP_CODE_PROMPT
-        ):
-            raise TOTPCodeRequiredError(
-                "TOTP code required. Please call submit_2fa() with the code.",
-                operation="handle_2fa",
+        await self.browser.click(login.SEND_NOTIFICATION_BUTTON)
+        page = (await login_page.wait(self.browser, login_page.still_on(page))).page
+        if page is LoginPage.PUSH_OFFERED:
+            raise BrowserTimeoutError(
+                "Fidelity's page still offers to send the app notification after the click."
+                " The notification may have been sent.",
+                operation="login",
+                context={"url": self.browser.url},
             )
+        return page
 
-        # If push notification is required, handle that flow
-        if await self.browser.is_visible(login.SEND_NOTIFICATION_BUTTON):
-            await self.browser.click(login.SEND_NOTIFICATION_BUTTON)
-            raise AppNotificationRequiredError(
-                "App notification sent. Please approve it on your device and then call confirm_2fa().",
-                operation="handle_2fa",
-            )
+    def _require_signed_in(self, page: LoginPage, *, operation: str) -> None:
+        """Raise the error of a page that isn't the signed-in one.
 
-        # If SMS code is required, handle that flow
-        if await self.browser.is_visible(login.TEXT_ME_BUTTON):
-            await self.browser.click(login.TEXT_ME_BUTTON)
-            raise SMSCodeRequiredError(
-                "SMS code required. Please call submit_2fa() with the received code.",
-                operation="handle_2fa",
-            )
-
-        # This should never get reached. Raise error.
-        raise TwoFactorRequiredError(
-            f"Unknown 2FA screen encountered: {url_without_query(self.browser.url)}",
-            operation="handle_2fa",
-            context={"url": self.browser.url},
-        )
-
-    @auth_operation("confirm_2fa")
-    async def confirm_2fa(self) -> None:
-        """Confirm login completion after app notification approval.
-
-        Checks if app notification was approved and login completed.
-        If notification timed out or failed, falls back to SMS code method.
+        Args:
+            page: The page the browser shows.
+            operation: The operation that found it, for the error.
 
         Raises:
-            SMSCodeRequiredError: If SMS code is required as fallback after app notification timeout.
+            InvalidCredentialsError: If the username or password is wrong.
+            RateLimitedError: If Fidelity is refusing logins.
+            AppNotificationRequiredError: If the page waits for the notification's approval.
+            AppNotificationFailedError: If the notification can't be approved any more.
+            SMSCodeRequiredError: If a code by SMS is the way in.
+            TOTPCodeRequiredError: If the page wants an authenticator app's code.
+            LoginPageChangedError: If the page isn't one pyfidelity knows.
+        """
+        match page:
+            case LoginPage.SIGNED_IN:
+                return
+            case LoginPage.WRONG_CREDENTIALS:
+                raise InvalidCredentialsError("Invalid username or password", operation=operation)
+            case LoginPage.RATE_LIMITED:
+                raise RateLimitedError(
+                    "Login rate limit exceeded. Please try again later.", operation=operation
+                )
+            case LoginPage.PUSH_WAITING:
+                raise AppNotificationRequiredError(
+                    "The app notification waits for approval. Approve it on your device and"
+                    " call confirm_2fa(), or call request_sms_code() for a code by SMS"
+                    " instead.",
+                    operation=operation,
+                )
+            case LoginPage.PUSH_OFFERED | LoginPage.PUSH_OVER:
+                raise AppNotificationFailedError(
+                    "The app notification ended without an approval. Call request_sms_code()"
+                    " for a code by SMS, or log in again for another notification.",
+                    operation=operation,
+                )
+            case LoginPage.SMS_OFFERED | LoginPage.SMS_CODE_ENTRY:
+                raise SMSCodeRequiredError(
+                    "Fidelity wants a code sent by SMS. Call request_sms_code(), then"
+                    " submit_2fa() with the code.",
+                    operation=operation,
+                )
+            case LoginPage.TOTP_CODE_ENTRY:
+                raise TOTPCodeRequiredError(
+                    "Fidelity wants an authenticator app's code. Call submit_2fa() with it.",
+                    operation=operation,
+                )
+            case LoginPage.UNRECOGNISED:
+                url = url_without_query(self.browser.url)
+                raise LoginPageChangedError(
+                    f"Fidelity showed a page pyfidelity doesn't know: {url}. Log in with a"
+                    " normal browser to see what it wants.",
+                    operation=operation,
+                    context={"url": url},
+                )
+
+    @auth_operation("confirm_2fa")
+    async def confirm_2fa(self, *, timeout_ms: int) -> None:
+        """Wait for the app notification's approval and finish the login.
+
+        Clicks nothing. Returns at once if already logged in. The browser stays open after
+        a 2FA request or a BrowserError; any other failure closes it.
+
+        Args:
+            timeout_ms: How long to wait while the page shows the notification as pending;
+                zero or less looks once.
+
+        Raises:
+            AppNotificationRequiredError: If the notification is still pending.
+            AppNotificationFailedError: If the notification can't be approved any more.
+            SMSCodeRequiredError: If a code by SMS is the way in.
+            TOTPCodeRequiredError: If the page wants an authenticator app's code.
+            InvalidCredentialsError: If the page says the username or password is wrong.
+            RateLimitedError: If Fidelity is refusing logins.
+            LoginPageChangedError: If Fidelity shows a page pyfidelity doesn't know.
             SessionExpiredError: If the login does not give a valid session.
             AuthenticationError: If the confirmation fails in another way.
+            BrowserTimeoutError: If a page takes too long.
+            BrowserError: If browser operations fail in another way.
+        """
+        if self._logged_in:
+            return
+        async with self._browser_kept_for(*_ANSWERABLE_ERRORS):
+            pending = login_page.still_on(LoginPage.PUSH_WAITING)
+            reading = await login_page.wait(self.browser, pending, timeout_ms=timeout_ms)
+            self._require_signed_in(reading.page, operation="confirm_2fa")
+            await self._check_session()
+
+    @auth_operation("request_sms_code")
+    async def request_sms_code(self) -> bool:
+        """Ask Fidelity to text a code, from any 2FA page that leads to one.
+
+        The only method that asks for a text. It never asks for a second one while the
+        page takes a code. The browser stays open after a 2FA request or a BrowserError;
+        any other failure closes it.
+
+        Returns:
+            True if the page takes the code. False if the login has gone through, or did
+            before: no text was sent, and confirm_2fa() finishes the login.
+
+        Raises:
+            AppNotificationRequiredError: If the page offers no other way than the pending
+                notification.
+            AppNotificationFailedError: If Fidelity went back to a notification after the
+                text was asked for.
+            TOTPCodeRequiredError: If the page offers no other way than an authenticator
+                app's code.
+            InvalidCredentialsError: If the page says the username or password is wrong.
+            RateLimitedError: If Fidelity is refusing logins.
+            LoginPageChangedError: If Fidelity shows a page pyfidelity doesn't know.
+            AuthenticationError: If Fidelity offers no text message, or the request fails
+                in another way.
+            BrowserTimeoutError: If a page or an element takes too long, or the page still
+                offers the text after the click.
+            BrowserError: If browser operations fail in another way.
+        """
+        if self._logged_in:
+            return False
+        async with self._browser_kept_for(*_ANSWERABLE_ERRORS):
+            page = (await login_page.wait(self.browser)).page
+            if page in _OTHER_WAY_PAGES:
+                page = await self._page_after_other_way(page)
+            if page is LoginPage.SMS_OFFERED:
+                page = await self._page_after_text_request()
+            if page is LoginPage.SMS_CODE_ENTRY:
+                return True
+            self._require_signed_in(page, operation="request_sms_code")
+            return False
+
+    async def _page_after_other_way(self, page: LoginPage) -> LoginPage:
+        """Click "Try another way" on `page` and wait for the page it leads to.
+
+        Without that link the page is read again, as an approval may just have taken it away.
+
+        Raises:
+            AuthenticationError: If that page can't be answered and offers no text message.
             BrowserError: If browser operations fail.
         """
-        # Check that we aren't still on the waiting for approval screen or if we timed out
-        if await self.browser.select(login.NOTIFICATION_SENT_HEADER) or await self.browser.select(
-            login.TIMEOUT_HEADER
-        ):  # TODO check timeout selector works
+        if await self.browser.is_visible(login.TRY_ANOTHER_WAY_LINK):
             await self.browser.click(login.TRY_ANOTHER_WAY_LINK)
             await self.browser.wait_for_loading()
-            await self.browser.click(login.TEXT_ME_BUTTON)
-            raise SMSCodeRequiredError(
-                "SMS code required. Please call submit_2fa() with the received code.",
-                operation="confirm_2fa",
+            page = (await login_page.wait(self.browser, login_page.still_on(page))).page
+        else:
+            page = (await login_page.wait(self.browser)).page
+        if page in (LoginPage.PUSH_OFFERED, LoginPage.PUSH_OVER, LoginPage.UNRECOGNISED):
+            raise AuthenticationError(
+                "Fidelity offered no text message as another way to log in. The account may"
+                " have no phone number for it.",
+                operation="request_sms_code",
             )
+        return page
 
-        await self._check_session()
+    async def _page_after_text_request(self) -> LoginPage:
+        """Click "Text me the code" and wait for the page that follows.
+
+        Raises:
+            BrowserTimeoutError: If the page still offers the text after the click.
+            BrowserError: If browser operations fail in another way.
+        """
+        await self.browser.click(login.TEXT_ME_BUTTON)
+        offered = login_page.still_on(LoginPage.SMS_OFFERED)
+        page = (await login_page.wait(self.browser, offered)).page
+        if page is LoginPage.SMS_OFFERED:
+            raise BrowserTimeoutError(
+                "Fidelity's page still offers to text a code after the click. A text may have"
+                " been sent; call request_sms_code() again to ask for one.",
+                operation="request_sms_code",
+                context={"url": self.browser.url},
+            )
+        return page
 
     @auth_operation("submit_2fa")
     async def submit_2fa(self, code: str, save_device: bool = True) -> None:
-        """Complete login with 2FA verification code.
+        """Enter a 2FA code, wait for Fidelity's answer and finish the login.
 
-        Submits SMS or TOTP verification code to complete the authentication
-        process and establish authenticated session.
+        Types nothing if the login has gone through, and returns at once if already logged
+        in. The browser stays open after a 2FA request or a BrowserError; any other failure
+        closes it.
 
         Args:
-            code: SMS or TOTP verification code (6-digit string).
+            code: The code from the SMS or the authenticator app.
             save_device: Whether to save device for future logins.
 
         Raises:
-            ValidationError: If the code is empty.
-            SessionExpiredError: If the login does not give a valid session, as
-                after a wrong code.
+            ValidationError: If the code is empty; nothing changes.
+            TwoFactorCodeRejectedError: If Fidelity rejected the code; the page takes
+                another one.
+            AppNotificationRequiredError: If the page waits for a notification's approval.
+            AppNotificationFailedError: If the page is that of a notification that ended.
+            SMSCodeRequiredError: If a text must be asked for first.
+            TOTPCodeRequiredError: If the page wants an authenticator app's code instead.
+            InvalidCredentialsError: If the page says the username or password is wrong.
+            RateLimitedError: If Fidelity is refusing logins.
+            LoginPageChangedError: If Fidelity shows a page pyfidelity doesn't know.
+            SessionExpiredError: If the login does not give a valid session.
             AuthenticationError: If the submission fails in another way.
-            BrowserError: If browser operations fail.
+            BrowserTimeoutError: If a page or an element takes too long, or the page doesn't
+                answer the code, which may have been accepted.
+            BrowserError: If browser operations fail in another way.
         """
-        code = validate_non_empty_string(code, "SMS code")
+        code = validate_non_empty_string(code, "2FA code")
+        if self._logged_in:
+            return
+        async with self._browser_kept_for(*_ANSWERABLE_ERRORS):
+            page = (await login_page.wait(self.browser)).page
+            if page in login_page.CODE_ENTRY_PAGES:
+                if save_device:
+                    await self._save_device()
+                page = await self._page_after_code(page, code)
+            self._require_signed_in(page, operation="submit_2fa")
+            await self._check_session()
 
-        # If save_device is requested, check the checkbox if available
-        if save_device:
-            await self._save_device()
+    async def _page_after_code(self, entry: LoginPage, code: str) -> LoginPage:
+        """Send a code from the code entry page `entry` and wait for the page that answers it.
 
-        await self._submit_2fa_code(code)
-
-        await self._check_session()
-
-    async def _submit_2fa_code(self, code: str) -> None:
-        """Submit 2FA code through the web interface.
-
-        Fills the 2FA code input field and submits the form to complete
-        the authentication process.
-
-        Args:
-            code: Verification code to submit.
+        Raises:
+            TwoFactorCodeRejectedError: If the page marks the code as rejected.
+            BrowserTimeoutError: If the page doesn't answer.
+            BrowserError: If browser operations fail in another way.
         """
-        # Fill the code
-        await self.browser.type_text(login.SMS_CODE_INPUT, code)
+        await self.browser.type_text(login.CODE_INPUT, code)
 
-        # Submit the code
+        # Read after the typing, which may have cleared the last code's mark.
+        marked = (await login_page.look(self.browser)).code_rejected
         if await self.browser.is_visible(login.CONTINUE_BUTTON):
             await self.browser.click(login.CONTINUE_BUTTON)
         else:
             await self.browser.click(login.SUBMIT_BUTTON)
-
-        # Wait for navigation
         await self.browser.wait_for_loading()
+
+        no_answer = login_page.unanswered_code(entry, marked=marked)
+        reading = await login_page.wait(self.browser, no_answer)
+        if reading.code_rejected:
+            raise TwoFactorCodeRejectedError(
+                "Fidelity rejected the 2FA code. Call submit_2fa() with another one.",
+                operation="submit_2fa",
+            )
+        if reading.page is entry:
+            raise BrowserTimeoutError(
+                "Fidelity's page didn't answer the 2FA code. It may have been accepted: call"
+                " confirm_2fa() to finish the login, or submit_2fa() to try again.",
+                operation="submit_2fa",
+                context={"url": self.browser.url},
+            )
+        return reading.page
 
     async def _save_device(self) -> None:
         """Tick the 2FA page's remember-this-device checkbox, if it is shown.
 
         A remembered device skips 2FA on later logins and is one Fidelity
-        trusts. Safe to call more than once: the SMS path calls it from both
-        _handle_2fa() and submit_2fa(), and clicking an already-ticked box
+        trusts. Safe to call more than once: login() and submit_2fa() can both call it
+        on one page, and clicking an already-ticked box
         would untick it.
         """
         selector = login.SAVE_DEVICE_CHECKBOX

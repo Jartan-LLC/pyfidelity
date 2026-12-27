@@ -15,19 +15,24 @@ A class nearer the bottom of the hierarchy says more: `SessionExpiredError` is a
 | There is no session to use or save: not logged in, no `session_file_path`, or a session file that can't be read, written or deleted | `SessionStateError` | Log in, or set `session_file_path`; for the file, see [Session file errors](#session-file-errors) | |
 | Wrong username or password | `InvalidCredentialsError` | Correct them before trying again | |
 | Fidelity is refusing logins | `RateLimitedError` | Stop; see [Rate Limiting](#rate-limiting) | |
-| Fidelity sent a code by SMS | `SMSCodeRequiredError` | Pass the code to `submit_2fa()` | |
+| A code by SMS is the way in | `SMSCodeRequiredError` | Call `request_sms_code()`; when it returns `True`, pass the code to `submit_2fa()` | |
 | Fidelity wants an authenticator app's code | `TOTPCodeRequiredError` | Pass the code to `submit_2fa()` | |
-| Fidelity sent a notification to its app | `AppNotificationRequiredError` | Approve it, then call `confirm_2fa()` | |
-| Any of these three, or a 2FA page pyfidelity doesn't know | `TwoFactorRequiredError` | Catch the three first; report a page that is none of them | |
+| Fidelity's app notification waits for approval | `AppNotificationRequiredError` | Call `confirm_2fa()`, which waits for the approval, or `request_sms_code()` for a text instead | |
+| The notification ended without an approval, as when it timed out | `AppNotificationFailedError` | It can't be approved any more: call `request_sms_code()`, or log in again | |
+| Fidelity rejected the 2FA code | `TwoFactorCodeRejectedError` | Call `submit_2fa()` with another one; no new login is needed | |
+| Any of the 2FA requests above | `TwoFactorRequiredError` | Catch the specific classes first | |
+| Fidelity showed a login page pyfidelity doesn't know, such as a locked account or details to verify | `LoginPageChangedError` | Don't retry; log in with a normal browser to see what the page wants | |
 | Any other login or session failure | `AuthenticationError` | Read the message and `__cause__` | |
 | **Accounts** | | | |
 | An account page, response or positions file no longer has the shape pyfidelity reads | `AccountPageChangedError` | Don't retry; report it | |
 | Any other failure to read accounts, balances or positions, such as an HTTP error, or a positions download that is empty or has a damaged row | `AccountError` | Read the message; an HTTP error may be an outage; for the download, see [Failed positions downloads](#failed-positions-downloads) | |
 | **Orders and quotes** | | | |
 | Fidelity's preview refused the order, or showed a warning pyfidelity stops on; nothing was placed | `OrderRejectedError` | Act on `reason`; for `OrderRejection.OTHER`, read `fidelity_message` | `reason`, `fidelity_message` |
-| The ticket or its preview doesn't match the order, or can't be read to check; nothing was placed | `TicketMismatchError` | Check the account number and the order, then look at the ticket on Fidelity's site | |
+| Fidelity doesn't know the symbol; nothing was placed | `SymbolNotFoundError` | Don't retry; correct the symbol | `symbol` |
+| The ticket doesn't list the account, it or its preview doesn't match the order or can't be read to check, or the preview never appeared; nothing was placed | `TicketMismatchError` | Read the message, which names the fields; check the account number and the order, then look at the ticket on Fidelity's site | |
 | A quote or trading page no longer has the shape pyfidelity reads | `TradingPageChangedError` | Don't retry; report it | |
-| Any other failure to quote a symbol or place an order | `TradingError` | Read the message; for an order, see [Placing an order](#placing-an-order) | |
+| Something failed from the Place Order click on: the order may have been placed | `OrderMayBePlacedError` | Check the account's orders before placing it again; never retry automatically; see [Placing an order](#placing-an-order) | `order_details`, `confirmation_number` |
+| Any other failure to quote a symbol or place an order; nothing was placed | `TradingError` | Read the message | |
 | **Input and browser** | | | |
 | pyfidelity refused the input; for an order, nothing was placed | `ValidationError` | Change the input | |
 | A page, a request or an element took too long; an element Fidelity renamed looks the same | `BrowserTimeoutError` | Retry a read; never an order automatically | |
@@ -60,21 +65,31 @@ from pyfidelity import (
     RateLimitedError,
     SMSCodeRequiredError,
     TOTPCodeRequiredError,
+    TwoFactorRequiredError,
 )
+
+
+async def finish_by_sms(client):
+    if await client.request_sms_code():
+        await client.submit_2fa(input("SMS code: "))
+    else:  # approved after all: no text was sent
+        await client.confirm_2fa()
+
 
 async with FidelityAsyncClient(session_file_path="session.json") as client:
     if not await client.load_session():
         try:
             await client.login(username, password)
-        except (SMSCodeRequiredError, TOTPCodeRequiredError):
-            await client.submit_2fa(input("Enter the code: "))
         except AppNotificationRequiredError:
-            input("Approve the notification on your device, then press Enter")
+            print("Approve the notification on your device")
             try:
                 await client.confirm_2fa()
-            except SMSCodeRequiredError:
-                # Not approved in time: Fidelity sent a code by SMS instead.
-                await client.submit_2fa(input("Enter the code: "))
+            except TwoFactorRequiredError:  # not approved: ask for a text instead
+                await finish_by_sms(client)
+        except SMSCodeRequiredError:
+            await finish_by_sms(client)
+        except TOTPCodeRequiredError:
+            await client.submit_2fa(input("Authenticator code: "))
         except InvalidCredentialsError:
             print("Wrong username or password")
         except RateLimitedError:
@@ -91,6 +106,34 @@ again before you log in.
 `session_file_path`; pass `save_session=False` to keep them from writing. A save that fails after
 Fidelity accepted the login is logged as a warning and doesn't raise, and `close()` tries it once
 more. If you must know, call `save_session()`, which does raise.
+
+### Two-factor authentication
+
+| Call | What it does |
+|---|---|
+| `confirm_2fa()` | Waits for the app notification's approval, two minutes unless you pass `timeout_ms`, and finishes the login |
+| `request_sms_code()` | Has Fidelity text a code, from any 2FA page that leads to one. `True`: pass the code to `submit_2fa()`. `False`: the login went through and no text was sent, so call `confirm_2fa()` |
+| `submit_2fa(code)` | Enters the code, waits for Fidelity's answer and finishes the login |
+
+Only `request_sms_code()` asks for a text. Fidelity ends a notification after about 4.5 minutes; until
+then, each further `confirm_2fa()` waits for the same one.
+
+After a wrong code the page takes another one:
+
+```python
+from pyfidelity import TwoFactorCodeRejectedError
+
+try:
+    await client.submit_2fa(input("Code: "))
+except TwoFactorCodeRejectedError:
+    await client.submit_2fa(input("Fidelity rejected that code. Enter another one: "))
+```
+
+The browser stays open after a `TwoFactorRequiredError`, a `BrowserError` or a `ValidationError` from
+these calls, so you can call one of them again without a new login. After a `BrowserTimeoutError` from
+`submit_2fa()` the code may have been accepted: call `submit_2fa()` or `confirm_2fa()` again, and if it
+was, the call finishes the login. After one from `request_sms_code()` a text may have been sent. Any
+other error closes the browser, and you must log in again.
 
 ### Session file errors
 
@@ -121,7 +164,16 @@ from pyfidelity import (
     FidelityAsyncClient,
     SMSCodeRequiredError,
     TOTPCodeRequiredError,
+    TwoFactorRequiredError,
 )
+
+
+async def finish_by_sms(client):
+    if await client.request_sms_code():
+        await client.submit_2fa(input("SMS code: "))
+    else:  # approved after all: no text was sent
+        await client.confirm_2fa()
+
 
 async with FidelityAsyncClient(session_file_path="session.json") as client:
     if not await client.load_session():
@@ -129,10 +181,15 @@ async with FidelityAsyncClient(session_file_path="session.json") as client:
             # One attempt: a RateLimitedError from here reaches the caller.
             await client.login(username, password)
         except AppNotificationRequiredError:
-            input("Approve the notification on your device, then press Enter")
-            await client.confirm_2fa()
-        except (SMSCodeRequiredError, TOTPCodeRequiredError):
-            await client.submit_2fa(input("Enter the code: "))
+            print("Approve the notification on your device")
+            try:
+                await client.confirm_2fa()
+            except TwoFactorRequiredError:  # not approved: ask for a text instead
+                await finish_by_sms(client)
+        except SMSCodeRequiredError:
+            await finish_by_sms(client)
+        except TOTPCodeRequiredError:
+            await client.submit_2fa(input("Authenticator code: "))
 ```
 
 ### Session Expiration
@@ -221,23 +278,53 @@ one.
 
 ## Placing an order
 
-Don't retry `place_order()` automatically. With `dry=False`, a failure after the Place Order click
-is a `BrowserError`, as one before it is, and the order may have been placed: check your orders on
-Fidelity's site before you place it again. After a `ValidationError`, a `SessionExpiredError`, an
-`OrderRejectedError` or a `TicketMismatchError`, nothing was placed.
+With `dry=False`, anything that fails from the Place Order click on raises `OrderMayBePlacedError`.
+The order may have been placed: check the account's orders on Fidelity's site before you place it
+again, and don't retry automatically. What may have submitted an order:
+
+- the click failed, even before the page reacted to it;
+- the page or Fidelity's confirmation took too long, or something else, such as an error dialog, came
+  instead of the confirmation;
+- the browser closed;
+- the session ended after the click;
+- the call was cancelled after the click, also by your own `asyncio.timeout()`. That raises
+  `asyncio.CancelledError` as usual, not `OrderMayBePlacedError`, and pyfidelity logs a WARNING that
+  the order may have been placed.
+
+Every other error from `place_order()` means that nothing was placed.
+
+`order_details` is the order as `Order.to_safe_dict()` gives it, `__cause__` is what failed, and
+`confirmation_number` is Fidelity's number if the page showed one. pyfidelity keeps no record of the
+orders it placed and `place_order()` doesn't change your `Order`, so passing the same one again places
+another order.
+
+A result whose `outcome` is `OrderOutcome.PLACED` is an order Fidelity confirmed, even when its
+`confirmation_number` is `None`: the page then showed no number, or none that can be told for certain.
 
 A `quantity`, `action`, `order_type` or `limit_price` of the wrong type raises `ValidationError` when
 the `Order` is built, before `place_order()` is called: pass a `Decimal` or the enums, not a string,
 an int or a float. `place_order()` checks the types again, and the values. It refuses a market order
 that has a `limit_price`, zero included: use a limit order, or leave the price out.
 
+A quantity or a limit price is typed as you give it, never rounded. How many decimals it may have is
+up to Fidelity's ticket and can differ by symbol, so a value with too many raises `ValidationError`
+only once the ticket is open. The message gives the number of decimals when the ticket shows it.
+
+Every order is a Day order. Before an order goes on, Fidelity's preview must show the same account,
+symbol, action, quantity, order type, limit price and time in force. If one differs or can't be read,
+a dry order raises `TicketMismatchError` as a live one does, and the message names each such field. A
+quantity unit or conditions, if the preview shows them, aren't checked.
+
+The account number must be the whole number, letter included: `12345678` doesn't select `Z12345678`.
+A symbol Fidelity knows but shows no price for raises `TradingError`, not `SymbolNotFoundError`.
+
 ```python
 from decimal import Decimal
 
 from pyfidelity import (
-    BrowserError,
     Order,
     OrderAction,
+    OrderMayBePlacedError,
     OrderRejectedError,
     OrderRejection,
     OrderType,
@@ -268,8 +355,8 @@ except OrderRejectedError as e:
         print(f"Fidelity refused the order: {e.fidelity_message or e}")
 except TicketMismatchError as e:
     print(f"The ticket doesn't match the order: {e}")
-except BrowserError:
-    print("Check your orders on Fidelity's site before placing this one again")
+except OrderMayBePlacedError as e:
+    print(f"Check your orders on Fidelity's site before placing this one again: {e.order_details}")
     raise
 else:
     print(f"Order {result.outcome.value}")  # previewed, or placed with dry=False

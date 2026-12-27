@@ -85,7 +85,10 @@ class TwoFactorRequiredError(AuthenticationError):
 
 
 class SMSCodeRequiredError(TwoFactorRequiredError):
-    """Fidelity sent a code by SMS: pass it to `submit_2fa()`."""
+    """A code by SMS is the way in: call `request_sms_code()`, then `submit_2fa()`.
+
+    `request_sms_code()` is always next. It asks for the text, unless one was sent already.
+    """
 
     def __init__(
         self,
@@ -113,7 +116,10 @@ class TOTPCodeRequiredError(TwoFactorRequiredError):
 
 
 class AppNotificationRequiredError(TwoFactorRequiredError):
-    """Fidelity sent a notification to its app: approve it, then call `confirm_2fa()`."""
+    """Fidelity's app notification waits for approval: `confirm_2fa()` waits for it.
+
+    Call `request_sms_code()` for a code by SMS instead.
+    """
 
     def __init__(
         self,
@@ -126,10 +132,28 @@ class AppNotificationRequiredError(TwoFactorRequiredError):
         super().__init__(message, operation=operation, context=context)
 
 
-class TwoFactorCodeRejectedError(TwoFactorRequiredError):
-    """Fidelity refused the 2FA code: enter another one on the same page.
+class AppNotificationFailedError(TwoFactorRequiredError):
+    """The app notification ended without an approval, as when it timed out.
 
-    Nothing raises this yet.
+    It can't be approved any more: call `request_sms_code()` for a code by SMS, or log in
+    again.
+    """
+
+    def __init__(
+        self,
+        message: str = "App notification ended without an approval",
+        *,
+        operation: str | None = None,
+        context: dict[str, Any] | None = None,
+    ):
+        """Create the exception; see FidelityAPIError."""
+        super().__init__(message, operation=operation, context=context)
+
+
+class TwoFactorCodeRejectedError(TwoFactorRequiredError):
+    """Fidelity rejected the 2FA code: call `submit_2fa()` with another one.
+
+    The page is still there, so no new login is needed.
     """
 
 
@@ -213,9 +237,7 @@ class TicketMismatchError(TradingError):
 
 
 class SymbolNotFoundError(TradingError):
-    """Fidelity doesn't know the symbol: don't retry.
-
-    Nothing raises this yet.
+    """Fidelity doesn't know the symbol: don't retry. Nothing was placed.
 
     Attributes:
         symbol: The symbol that was looked up, or None.
@@ -242,13 +264,11 @@ class SymbolNotFoundError(TradingError):
 
 
 class OrderMayBePlacedError(FidelityAPIError):
-    """The order may have been placed: check with Fidelity before any retry.
+    """The order may have been placed: check the account's orders before placing it again.
 
-    It isn't a `TradingError` or a `BrowserError`, so a handler that retries on those
-    doesn't catch it.
-
-    Nothing raises this yet: until something does, a `BrowserError` from `place_order()`
-    with `dry=False` may mean the order was placed.
+    Don't retry automatically. Anything that fails in `place_order()` from the click on
+    Place Order on raises this, with the failure as its `__cause__`. It isn't a
+    `TradingError` or a `BrowserError`, so a handler that retries on those doesn't catch it.
 
     Attributes:
         order_details: The order as `Order.to_safe_dict()` gives it, or empty.
@@ -287,9 +307,10 @@ class PageChangedError(FidelityAPIError):
 
 
 class LoginPageChangedError(PageChangedError, AuthenticationError):
-    """A login page no longer has the shape pyfidelity reads: report it.
+    """Fidelity showed a login page pyfidelity doesn't know.
 
-    Nothing raises this yet.
+    Don't retry. Log in with a normal browser to see what the page wants, such as a locked
+    account or details to verify; if it wants nothing special, report it.
     """
 
 

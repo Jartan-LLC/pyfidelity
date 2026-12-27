@@ -31,7 +31,8 @@ Parameters without a default stay positional: `login(username, password)`, `subm
 
 A method returns `None` unless each value it can return means something the caller can act on.
 `load_session()` returns `False` for "no saved login to use, so log in"; `login()` returns `None`,
-because every outcome but a login raises.
+because every outcome but a login raises. `request_sms_code()` returns `False` for "the login has gone
+through and no text was sent, so finish it with `confirm_2fa()`".
 
 A local step that fails after Fidelity accepted the action is logged as a warning and doesn't raise,
 as when a login's session can't be saved. An error would look like a refused action and invite the

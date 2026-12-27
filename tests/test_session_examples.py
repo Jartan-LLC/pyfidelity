@@ -4,7 +4,9 @@ Fidelity rate-limits logins, so every example that signs in restores the saved s
 first and logs in only when load_session() returns False. The tests find each Python
 example in the docs and the client's docstring that builds a client and calls login(), and
 run it in an empty folder. load_session() is the real one; the login, 2FA and data methods
-are replaced by recorders, so no browser starts.
+are replaced by recorders, so no browser starts. The 2FA tests also check that an example asks
+for a text only when the notification failed or SMS is the way in, and for a code only once
+there is one to enter (#203, #204).
 """
 
 import ast
@@ -13,7 +15,7 @@ import functools
 import inspect
 import re
 import textwrap
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 from unittest.mock import AsyncMock
@@ -22,11 +24,13 @@ import pytest
 
 import pyfidelity
 from pyfidelity import (
+    AppNotificationFailedError,
     AppNotificationRequiredError,
     FidelityAsyncClient,
     RateLimitedError,
     SMSCodeRequiredError,
     TOTPCodeRequiredError,
+    TwoFactorCodeRejectedError,
 )
 from pyfidelity._core.auth import AsyncAuthModule
 from tests.test_public_api import PYTHON_BLOCK
@@ -48,7 +52,7 @@ PAGES = {
 # than that one ends it.
 LITERAL_BLOCK = re.compile(r"^([ ]*)(?:\S.*)?::\n\n((?:\1[ ]+\S.*\n|[ ]*\n)+)", re.MULTILINE)
 
-SIGN_IN = {"load_session", "login", "confirm_2fa", "submit_2fa"}
+SIGN_IN = {"load_session", "login", "confirm_2fa", "request_sms_code", "submit_2fa", "input"}
 READS = {"get_accounts", "get_simple_accounts"}
 
 
@@ -102,16 +106,25 @@ type RunExample = Callable[..., Run]
 
 @pytest.fixture
 def run_example(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RunExample:
-    """Runs an example, with a saved session Fidelity accepts or with no session file."""
+    """Runs an example, with a saved session Fidelity accepts or with no session file.
+
+    `raises` gives the errors a method raises, one per call; the calls after them succeed.
+    """
     monkeypatch.chdir(tmp_path)
 
-    def run(example: str, *, restores: bool = False, login_raises: Exception | None = None) -> Run:
+    def run(
+        example: str,
+        *,
+        restores: bool = False,
+        raises: dict[str, Sequence[Exception]] | None = None,
+        text_sent: bool = True,
+        **names: object,
+    ) -> Run:
         calls: list[str] = []
 
-        def record(
-            name: str, result: object = None, error: Exception | None = None
-        ) -> Callable[..., Any]:
+        def record(name: str, result: object = None) -> Callable[..., Any]:
             method = getattr(FidelityAsyncClient, name)
+            errors = iter((raises or {}).get(name, ()))
 
             @functools.wraps(method)
             async def recorder(*args: object, **options: object) -> object:
@@ -119,7 +132,7 @@ def run_example(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RunExample:
                 # Saving is the default, so an example that asks for it says too much.
                 assert "save_session" not in options
                 calls.append(name)
-                if error:
+                if error := next(errors, None):
                     raise error
                 return result
 
@@ -135,11 +148,17 @@ def run_example(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RunExample:
 
         replacements = {
             "load_session": recorded_load,
-            "login": record("login", error=login_raises),
+            "login": record("login"),
             "confirm_2fa": record("confirm_2fa"),
+            "request_sms_code": record("request_sms_code", result=text_sent),
             "submit_2fa": record("submit_2fa"),
             **{name: record(name, result=()) for name in READS},
         }
+
+        def recorded_input(_prompt: str = "") -> str:
+            calls.append("input")
+            return "123456"
+
         with monkeypatch.context() as patched:
             for name, replacement in replacements.items():
                 patched.setattr(FidelityAsyncClient, name, replacement)
@@ -147,7 +166,7 @@ def run_example(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RunExample:
                 AsyncAuthModule, "restore_from_session", AsyncMock(return_value=restores)
             )
             try:
-                execute(example)
+                execute(example, {"input": recorded_input, **names})
             except Exception as error:
                 return Run(calls, error)
         return Run(calls, None)
@@ -155,15 +174,15 @@ def run_example(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RunExample:
     return run
 
 
-def execute(example: str) -> None:
+def execute(example: str, given: dict[str, object]) -> None:
     """Run an example as a program, with the names it takes for granted."""
     names: dict[str, Any] = {name: getattr(pyfidelity, name) for name in pyfidelity.__all__}
     names |= {
         "__name__": "__main__",
         "username": "user",
         "password": "password",
-        "input": lambda _prompt="": "123456",
     }
+    names |= given
     code = compile(example, "<example>", "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
     result = eval(code, names)  # noqa: S307 -- the project's own documentation
     if inspect.iscoroutine(result):
@@ -195,22 +214,68 @@ def test_an_example_does_not_log_in_when_the_session_restores(
     assert run.sign_in == ["load_session"]
 
 
+PUSH = [AppNotificationRequiredError()]
+
+
 @each_example
-@pytest.mark.parametrize(
-    ("two_factor", "answer"),
-    [
-        (AppNotificationRequiredError, "confirm_2fa"),
-        (SMSCodeRequiredError, "submit_2fa"),
-        (TOTPCodeRequiredError, "submit_2fa"),
-    ],
-)
-def test_an_example_answers_each_2fa_request(
-    example: str, two_factor: type[Exception], answer: str, run_example: RunExample
-):
-    run = run_example(example, login_raises=two_factor("2FA is needed"))
+def test_an_example_waits_for_the_push_before_anything_else(example: str, run_example: RunExample):
+    run = run_example(example, raises={"login": PUSH})
 
     assert run.error is None
-    assert run.sign_in == ["load_session", "login", answer]
+    # No input() before the wait: confirm_2fa() does the waiting.
+    assert run.sign_in == ["load_session", "login", "confirm_2fa"]
+
+
+@each_example
+@pytest.mark.parametrize("refusal", [AppNotificationRequiredError(), AppNotificationFailedError()])
+@pytest.mark.parametrize("text_sent", [True, False], ids=["text-sent", "approved-meanwhile"])
+def test_an_example_asks_for_a_text_after_a_push_without_an_approval(
+    example: str, refusal: Exception, text_sent: bool, run_example: RunExample
+):
+    raises = {"login": PUSH, "confirm_2fa": [refusal]}
+    run = run_example(example, raises=raises, text_sent=text_sent)
+
+    assert run.error is None
+    finish = ["input", "submit_2fa"] if text_sent else ["confirm_2fa"]
+    assert run.sign_in == ["load_session", "login", "confirm_2fa", "request_sms_code", *finish]
+
+
+@each_example
+@pytest.mark.parametrize("text_sent", [True, False], ids=["text-sent", "already-logged-in"])
+def test_an_example_asks_for_the_text_when_sms_is_the_way_in(
+    example: str, text_sent: bool, run_example: RunExample
+):
+    run = run_example(example, raises={"login": [SMSCodeRequiredError()]}, text_sent=text_sent)
+
+    assert run.error is None
+    finish = ["input", "submit_2fa"] if text_sent else ["confirm_2fa"]
+    assert run.sign_in == ["load_session", "login", "request_sms_code", *finish]
+
+
+@each_example
+def test_an_example_goes_straight_to_an_authenticator_apps_code(
+    example: str, run_example: RunExample
+):
+    run = run_example(example, raises={"login": [TOTPCodeRequiredError()]})
+
+    assert run.error is None
+    assert run.sign_in == ["load_session", "login", "input", "submit_2fa"]
+
+
+@each_example
+def test_no_example_sleeps(example: str):
+    assert "sleep" not in example
+
+
+def test_the_rejected_code_recipe_asks_again(run_example: RunExample):
+    blocks = PYTHON_BLOCK.findall(PAGES["docs/exceptions.md"].read_text("utf-8"))
+    (recipe,) = [block for block in blocks if "TwoFactorCodeRejectedError" in block]
+    rejected = TwoFactorCodeRejectedError("Fidelity rejected the 2FA code")
+
+    run = run_example(recipe, raises={"submit_2fa": [rejected]}, client=FidelityAsyncClient())
+
+    assert run.error is None
+    assert run.sign_in == ["input", "submit_2fa", "input", "submit_2fa"]
 
 
 def test_the_rate_limit_recipe_tries_one_login_and_lets_the_refusal_out(run_example: RunExample):
@@ -219,7 +284,7 @@ def test_the_rate_limit_recipe_tries_one_login_and_lets_the_refusal_out(run_exam
     recipe = next(block for block in PYTHON_BLOCK.findall(section) if signs_in(block))
     refused = RateLimitedError("Fidelity is refusing logins")
 
-    run = run_example(recipe, login_raises=refused)
+    run = run_example(recipe, raises={"login": [refused]})
 
     assert run.error is refused
     assert run.sign_in == ["load_session", "login"]

@@ -1,0 +1,155 @@
+<!doctype html>
+<!-- A synthetic trade ticket, shaped like the captured one, for tests/test_ticket_entry.py.
+     and tests/test_preview_check.py. CONFIG varies it; TICKET in the first of them lists the
+     defaults. What happened is kept in the DOM, because Playwright's evaluate() can't see
+     this page's variables in Camoufox. -->
+<body>
+<style>
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+  input[type="radio"] { position: absolute; left: -999px; }
+</style>
+<button id="account">
+  <span id="eq-ticket-account-label">Select an account</span>
+  <div data-testid="selected-account"></div>
+</button>
+<div id="accounts" role="listbox" hidden></div>
+<div id="symbolSearch" class="sr-only">No symbol selected. Press arrow down to explore owned positions.</div>
+<input id="eq-ticket-dest-symbol">
+<div id="symbol-listbox-autosuggest" hidden></div>
+<div id="quote"></div>
+<div id="controls"></div>
+<div id="time-in-force"></div>
+<button id="preview">Preview order</button>
+<div id="order-preview"></div>
+<button id="late">Run CONFIG.onLate</button>
+<script>
+const CONFIG = __CONFIG__;
+const $ = selector => document.querySelector(selector);
+const seen = document.body.dataset;
+const count = name => { seen[name] = Number(seen[name] || 0) + 1; };
+
+// Account: each row and the button inside it are both options, as on the captured ticket.
+sessionStorage.loads = Number(sessionStorage.loads || 0) + 1;
+seen.loads = sessionStorage.loads;
+const reloaded = sessionStorage.loads > 1;
+const accounts = reloaded && CONFIG.accountsAfterReload || CONFIG.accounts;
+for (const account of accounts) {
+  $('#accounts').insertAdjacentHTML('beforeend',
+    `<div role="option" class="eq-ticket__type-ahead--result"><button role="option"> ${account} </button></div>`);
+}
+$('#account').onclick = () => { $('#accounts').hidden = false; };
+$('#accounts').onclick = event => {
+  $('#accounts').hidden = true;
+  $('[data-testid="selected-account"]').textContent = CONFIG.accountShown || event.target.textContent;
+};
+
+// Symbol and quote
+const symbolInput = $('#eq-ticket-dest-symbol');
+const suggestions = $('#symbol-listbox-autosuggest');
+const panel = price =>
+  `<div id="quote-panel"><span>Company</span><span class="last-price">${price}</span></div>`;
+if (CONFIG.oldPrice) $('#quote').innerHTML = panel(CONFIG.oldPrice);
+const chooseSymbol = symbol => {
+  suggestions.hidden = true;
+  $('#symbolSearch').textContent = `${CONFIG.symbolShown || symbol} is selected. Press arrow down`;
+  if (CONFIG.quoteStays) return;
+  $('#quote').innerHTML = '';
+  if (CONFIG.noAnswer) return;
+  setTimeout(() => {
+    $('#quote').innerHTML = symbol in CONFIG.quotes
+      ? panel(CONFIG.quotes[symbol])
+      : '<div class="eq-ticket__quote--error-container"><div role="alert">Symbol Not Found</div></div>';
+  }, 20);
+};
+symbolInput.oninput = () => setTimeout(() => {
+  suggestions.innerHTML = '';
+  for (const symbol of CONFIG.suggested) {
+    suggestions.insertAdjacentHTML('beforeend',
+      `<div class="eq-ticket__type-ahead--result"><span class="eq-ticket__type-ahead--symbol">${symbol}</span> Company</div>`);
+    suggestions.lastChild.onclick = () => { count('suggestionClicks'); chooseSymbol(symbol); };
+  }
+  suggestions.hidden = !CONFIG.suggested.length;
+}, 20);
+symbolInput.onkeydown = event => {
+  if (event.key === 'Enter') { count('enters'); chooseSymbol(symbolInput.value); }
+};
+
+// Action, quantity, order type and price
+const segment = (group, id, label) =>
+  `<input type="radio" name="${group}" id="${id}"><label for="${id}">${label}</label>`;
+const dropdown = (key, label, labelClass, held = '') =>
+  `<div><button id="dest-dropdownlist-button-${key}"><span class="${labelClass}">${label}</span>
+   <div id="selected-dropdown-item${key}">${held}</div></button><div id="list-${key}"></div></div>`;
+const wireDropdown = (key, label, options, onChoice = () => {}) => {
+  $('#dest-dropdownlist-button-' + key).onclick = () => {
+    const list = $('#list-' + key);
+    list.innerHTML = `<div role="listbox" aria-label="${label}">`
+      + options.map(option => `<div role="option"><span>${option}</span></div>`).join('') + '</div>';
+    for (const option of list.querySelectorAll('[role="option"]')) {
+      option.onclick = () => {
+        $('#selected-dropdown-item' + key).textContent = ` ${CONFIG.shown[key] || option.textContent} `;
+        list.innerHTML = '';
+        onChoice(option.textContent);
+      };
+    }
+  };
+};
+if (CONFIG.ticket === 'segmented') {
+  $('#controls').innerHTML = segment('action', 'buy-segment', 'Buy') + segment('action', 'sell-segment', 'Sell')
+    + '<div class="eqt-quantity__container"><input id="eqt-shared-quantity" aria-invalid="false"></div>'
+    + segment('type', 'market-yes-segment', 'Market') + segment('type', 'market-no-segment', 'Limit')
+    + '<div id="limit-price"><input id="eqt-ordsel-limit-price-field" type="number" step="any" aria-invalid="false"></div>'
+    + '<div id="price-error"></div>';
+  const shown = { action: { Buy: 'buy-segment', Sell: 'sell-segment' },
+                  ordertype: { Market: 'market-yes-segment', Limit: 'market-no-segment' } };
+  for (const [key, label] of Object.entries(CONFIG.shown)) {
+    for (const id of Object.values(shown[key] || {})) {
+      document.getElementById(id).onchange = () => { document.getElementById(shown[key][label]).checked = true; };
+    }
+  }
+}
+if (CONFIG.ticket === 'dropdown') {
+  $('#controls').innerHTML = dropdown('action', 'Action', 'eq-ticket-action-label')
+    + '<quantity id="eqt-mts-stock-quatity"><div class="eqt-quantity__container"><input id="eqt-shared-quantity" aria-invalid="false"><label for="eqt-shared-quantity">Quantity</label></div></quantity>'
+    + dropdown('ordertype', 'Order type', '')
+    + '<div id="price" hidden><input id="eqt-mts-limit-price" type="number" step="any" aria-invalid="false"><label for="eqt-mts-limit-price">Limit price</label></div>'
+    + '<div id="price-error"></div>';
+  wireDropdown('action', 'Action', CONFIG.actions);
+  wireDropdown('ordertype', 'Order type', CONFIG.orderTypes, choice => { $('#price').hidden = choice !== 'Limit'; });
+}
+if (CONFIG.timesInForce) {
+  $('#time-in-force').innerHTML = dropdown('timeinforce', 'Time in force', '', CONFIG.timeInForce);
+  wireDropdown('timeinforce', 'Time in force', CONFIG.timesInForce, () => count('timesInForceChosen'));
+}
+const quantity = $('#eqt-shared-quantity');
+const price = $('#eqt-mts-limit-price') || $('#eqt-ordsel-limit-price-field');
+if (quantity) {
+  // Decimals past the limit are dropped as typed, without an error.
+  quantity.oninput = () => { quantity.value = quantity.value.match(new RegExp(`^[^.]*(\\.\\d{0,${CONFIG.quantityDecimals}})?`))[0]; };
+  quantity.onblur = () => new Function('field', CONFIG.onQuantity)(quantity);
+}
+if (price) {
+  // Every decimal typed stays, and the field is marked.
+  price.onblur = () => {
+    const invalid = (price.value.split('.')[1] || '').length > CONFIG.priceDecimals;
+    price.setAttribute('aria-invalid', invalid);
+    $('#price-error').innerHTML = invalid && CONFIG.namesDecimals
+      ? `<p>Enter a price with ${CONFIG.priceDecimals} decimal places or fewer</p>` : '';
+    new Function('field', CONFIG.onPrice)(price);
+  };
+}
+
+$('#preview').onclick = () => {
+  count('previews');
+  for (const [delay, html] of CONFIG.preview) {
+    setTimeout(() => $('#order-preview').insertAdjacentHTML('beforeend', html), delay);
+  }
+};
+$('#order-preview').onclick = event => {
+  if (event.target.textContent !== 'Place order') return;
+  count('placed');
+  $('#order-preview').innerHTML = CONFIG.confirmation;
+};
+$('#late').onclick = () => new Function(CONFIG.onLate)();
+</script>
+</body>

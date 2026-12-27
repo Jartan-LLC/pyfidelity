@@ -9,6 +9,7 @@ Camoufox, without network.
 
 import asyncio
 import copy
+import dataclasses
 import json
 import logging
 import os
@@ -35,6 +36,7 @@ from pyfidelity import (
     SessionExpiredError,
     SessionStateError,
     SMSCodeRequiredError,
+    TwoFactorCodeRejectedError,
     ValidationError,
 )
 from pyfidelity._pages import login, session
@@ -107,14 +109,12 @@ class FakeBrowser:
             if not self.shown:
                 self.url = session.SUMMARY_URL
                 self.state["cookies"].append(FC_COOKIE)
+        elif selector == login.SEND_NOTIFICATION_BUTTON:
+            self.shown = {login.NOTIFICATION_SENT_HEADER}
 
     async def is_visible(self, selector: str) -> bool:
         self._require_alive()
         return selector in self.shown
-
-    async def query_selector(self, selector: str) -> object | None:
-        self._require_alive()
-        return object() if selector in self.shown else None
 
     async def cookies(self) -> list[dict[str, Any]]:
         self._require_alive()
@@ -243,11 +243,26 @@ async def after_an_abandoned_2fa(client: FidelityAsyncClient, fidelity: Fidelity
 
 
 async def after_a_failed_2fa(client: FidelityAsyncClient, fidelity: Fidelity) -> None:
-    fidelity.shows = {login.TEXT_ME_BUTTON}
+    fidelity.shows = {login.CODE_INPUT, login.SMS_CODE_PROMPT}
     with pytest.raises(SMSCodeRequiredError):
         await client.login("user", "password", save_session=False)
-    with pytest.raises(SessionExpiredError):
+    fidelity.browser.shown.add(login.CODE_REJECTED)
+    # The page still shows the mark when the wait for an answer ends.
+    client._browser.settings = dataclasses.replace(client._browser.settings, page_load_timeout_ms=1)
+    with pytest.raises(TwoFactorCodeRejectedError):
         await client.submit_2fa("000000", save_session=False)
+    fidelity.shows = set()
+
+
+async def after_a_2fa_that_ended(client: FidelityAsyncClient, fidelity: Fidelity) -> None:
+    """The code was right, but the session it gave was refused: no browser is left."""
+    fidelity.shows = {login.CODE_INPUT, login.SMS_CODE_PROMPT}
+    with pytest.raises(SMSCodeRequiredError):
+        await client.login("user", "password", save_session=False)
+    fidelity.browser.url = session.SUMMARY_URL
+    with pytest.raises(SessionExpiredError):
+        await client.submit_2fa("123456", save_session=False)
+    assert fidelity.running == []
     fidelity.shows = set()
 
 
@@ -284,7 +299,9 @@ def client_for(path: Path, has_file: bool) -> FidelityAsyncClient:
 
 
 @with_and_without_a_file
-@pytest.mark.parametrize("reach", [*OPEN_BROWSER, after_a_crash], ids=by_name)
+@pytest.mark.parametrize(
+    "reach", [*OPEN_BROWSER, after_a_crash, after_a_2fa_that_ended], ids=by_name
+)
 async def test_one_login_works_whatever_browser_is_open(
     reach: Reach, has_file: bool, fidelity: Fidelity, tmp_path: Path
 ):
@@ -734,7 +751,6 @@ async def test_a_real_browser_restarts_as_the_same_device(killed: bool, tmp_path
         wait_for_loading=AsyncMock(),
         type_text=AsyncMock(),
         click=AsyncMock(),
-        select=AsyncMock(return_value=None),
         get_cookies=AsyncMock(return_value=[FC_COOKIE]),
     )
     address = patch.object(type(manager), "url", session.SUMMARY_URL)

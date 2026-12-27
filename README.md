@@ -8,10 +8,11 @@ Modern async Python library for Fidelity trading automation - Automate your Fide
 ## Features
 
 - ✅ Async-first architecture for high performance
-- ✅ Full 2FA support (App notifications, SMS, TOTP)
+- ✅ 2FA support: app notifications and SMS. Authenticator app codes (TOTP) are tested offline only
+  and await a live check
 - ✅ Session persistence to avoid re-authentication
 - ✅ Account and position management
-- ✅ Trading operations (market and limit orders)
+- ✅ Trading operations (market and limit Day orders)
 
 ## Installation
 
@@ -56,10 +57,18 @@ from pyfidelity import (
     AppNotificationRequiredError,
     SMSCodeRequiredError,
     TOTPCodeRequiredError,
+    TwoFactorRequiredError,
     Order,
     OrderAction,
     OrderType,
 )
+
+
+async def finish_by_sms(client):
+    if await client.request_sms_code():
+        await client.submit_2fa(input("SMS code: "))
+    else:  # approved after all: no text was sent
+        await client.confirm_2fa()
 
 
 async def main():
@@ -71,14 +80,15 @@ async def main():
             try:
                 await client.login("username", "password")
             except AppNotificationRequiredError:
-                input("Please approve the app notification and press Enter...")
-                await client.confirm_2fa()
+                print("Approve the notification on your device")
+                try:
+                    await client.confirm_2fa()
+                except TwoFactorRequiredError:  # not approved: ask for a text instead
+                    await finish_by_sms(client)
             except SMSCodeRequiredError:
-                code = input("Enter SMS code: ")
-                await client.submit_2fa(code)
+                await finish_by_sms(client)
             except TOTPCodeRequiredError:
-                code = input("Enter TOTP code: ")
-                await client.submit_2fa(code)
+                await client.submit_2fa(input("Authenticator code: "))
 
         # Get accounts
         accounts = await client.get_accounts()

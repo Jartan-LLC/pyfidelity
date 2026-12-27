@@ -13,10 +13,13 @@ The PyFidelity library is structured as an async-first client library for intera
 ### 2. Core Layer
 
 - **AsyncAuthModule** (`_core/auth.py`) - Session management and login flows
+- **Login page reader** (`_core/login_page.py`, private) - Which login or 2FA page the browser shows
 - **AsyncBrowserManager** (`_core/browser.py`) - Browser automation: Camoufox, driven through Playwright
 - **AsyncAccountModule** (`_core/accounts.py`) - Account data retrieval and processing
 - **AsyncTradingModule** (`_core/trading.py`) - Order placement and price quotes
 - **SessionFile** (`_core/session.py`, private) - The session file: its format, reading, writing and deleting it
+- **Ticket entry** (`_core/_ticket_entry.py`) - Fills the trade ticket and confirms what it holds
+- **Confirmation number** (`_core/_confirmation.py`, private) - Reads Fidelity's confirmation number from the page after an order was submitted
 - **Page fetch** (`_core/_page_fetch.py`, private) - Calls to Fidelity's endpoints with `fetch()` inside the logged-in page, checks on what came back, and the check for an ended session
 
 ### 3. Model Layer
@@ -55,8 +58,9 @@ The PyFidelity library is structured as an async-first client library for intera
 - `__init__()` - Initialize client with browser and session configuration
 - `__aenter__()/__aexit__()` - Async context manager for resource cleanup
 - `login()` - Authenticate and establish session, whatever state the client is in; replaces an open browser
-- `confirm_2fa()` - Handle app notification confirmation
-- `submit_2fa()` - Submit 2FA codes (SMS/TOTP)
+- `confirm_2fa()` - Wait for the app notification's approval and finish the login
+- `request_sms_code()` - Ask Fidelity to text a code; the only call that does. False when the login has gone through
+- `submit_2fa()` - Enter an SMS or TOTP code, wait for the answer and finish the login
 - `save_session()` - Write the session to the session file
 - `load_session()` - Restore the session from the session file; False when there is none to use. Replaces an open browser once the file has been read
 - `clear_session()` - Delete the session file; `close()` doesn't write it back. An open browser stays the same device
@@ -79,7 +83,7 @@ The PyFidelity library is structured as an async-first client library for intera
 | `load_session()` returned False for a refused session, or raised after its file was read | none |
 | `load_session()` found no file or an unusable one | as it was |
 
-A failed `submit_2fa()` or `confirm_2fa()` leaves the browser open. An error elsewhere, or a cancelled call, can leave one open too; the next `login()`, `load_session()` or `close()` deals with it.
+After a failed `confirm_2fa()`, `request_sms_code()` or `submit_2fa()` the browser stays open for a `TwoFactorRequiredError`, a `BrowserError` or a `ValidationError`, as the caller can call again; any other error closes it. An error elsewhere, or a cancelled call, can leave one open too; the next `login()`, `load_session()` or `close()` deals with it.
 
 **Dependencies**:
 
@@ -114,9 +118,12 @@ A failed `submit_2fa()` or `confirm_2fa()` leaves the browser open. An error els
 - `read_open_device()` - The open browser's state and fingerprint, or None if none is open or it can't be read
 - `login()` - Execute login sequence with credentials
 - `_end_browser()` - Forget the login and close the browser; an error in closing is logged, not raised
-- `_handle_2fa()` - Detect and initiate 2FA flows
-- `confirm_2fa()` - Complete app notification flow
-- `submit_2fa()` - Submit 2FA codes
+- `_browser_kept_for()` - End the browser if a call fails with an error it isn't kept for
+- `_page_after_credentials()` - Wait for the page the credentials lead to; send an offered notification, once
+- `_require_signed_in()` - Raise the error of a page that isn't the signed-in one; the one table from page to error
+- `confirm_2fa()` - Wait while the app notification is pending
+- `request_sms_code()` - Reach the page that takes an SMS code, asking for a text if none was sent
+- `submit_2fa()` - Enter a code and read the page's answer to it
 - `validate_session()` - Say whether the session is still logged in
 - `_check_session()` - Load the summary page and check the FC cookie; raises SessionExpiredError for an ended session
 - `get_current_session_data()` - Capture the username, browser state and fingerprint as `SessionData`
@@ -126,6 +133,7 @@ A failed `submit_2fa()` or `confirm_2fa()` leaves the browser open. An error els
 **Dependencies**:
 
 - `_core.browser.AsyncBrowserManager` - For web automation
+- `_core.login_page` - For which page a login shows
 - `_core.session.SessionData` - For the session it captures and restores
 - `_pages.login`, `_pages.session` - For selectors and URLs
 - `_utils.validators.validate_non_empty_string` - For input validation
@@ -165,6 +173,26 @@ Other keys are ignored, so a file from 4.0.0-rc.1 restores.
 **Dependencies**:
 
 - `exceptions.SessionStateError` - For every failure
+
+#### Login Page Reader
+
+**File**: `src/pyfidelity/_core/login_page.py` (private)
+
+**Primary Responsibilities**:
+
+- Say which login or 2FA page the browser shows, and whether a code entry page marks the code as rejected
+- Never click, type, raise for a page or close the browser: that is `AsyncAuthModule`'s
+
+**Key Functions**:
+
+- `look()` - The page shown now, as a `Reading`
+- `wait()` - Look until a page is an answer. A recognised page is one at once, an unrecognised one after lasting the client's page-load timeout. A reading the caller says is no answer yet is one only once that timeout, or the caller's own, has passed
+- `still_on()`, `unanswered_code()` - Those tests: for a page just clicked on or a pending notification, and for a code just sent
+
+**Dependencies**:
+
+- `_core.browser.AsyncBrowserManager` - For what the page shows, and the timeout
+- `_pages.login`, `_pages.session` - For what each page is known by
 
 #### AsyncBrowserManager
 
@@ -348,8 +376,8 @@ The [Exception Handling Development Guide](development/exception_handling.md) co
 - `login` - The login URL, credential fields, login errors and 2FA pages
 - `session` - The base and summary URLs, how login and summary pages are recognised by URL, and the loading spinners
 - `accounts` - The positions and transfer URLs, the account request URL, the download controls and the CSRF token's `<meta>` tag
-- `ticket` - The trade ticket's URLs, account list, symbol entry, quote panel and order fields
-- `preview` - The Preview and Place Order buttons, the preview's warnings and errors, and the order confirmation
+- `ticket` - The trade ticket's URLs, account list, symbol entry, quote panel, order fields and time in force
+- `preview` - The Preview and Place Order buttons, the preview's fields, warnings and errors, and the order confirmation
 
 ## Call Flow Hierarchies
 
@@ -369,15 +397,22 @@ FidelityAsyncClient.login()
 │   ├── AsyncBrowserManager.goto(BASE_URL), then goto(LOGIN_URL)
 │   ├── AsyncBrowserManager.type_text() [username/password]
 │   ├── AsyncBrowserManager.click() [login button]
-│   ├── Raise InvalidCredentialsError [wrong username or password]
-│   ├── Raise RateLimitedError [rate limit page]
-│   ├── AsyncAuthModule._handle_2fa()
-│   │   ├── Return [already on the portfolio summary: no 2FA]
-│   │   ├── AsyncAuthModule._save_device() [if save_device]
-│   │   ├── Raise TOTPCodeRequiredError [if TOTP needed]
-│   │   ├── Raise AppNotificationRequiredError [after sending the app notification]
-│   │   ├── Raise SMSCodeRequiredError [after requesting the SMS code]
-│   │   └── Raise TwoFactorRequiredError [unknown 2FA page]
+│   ├── AsyncAuthModule._page_after_credentials()
+│   │   ├── login_page.wait() [a known page at once; an unrecognised one after the page-load timeout]
+│   │   └── If the page offers a notification:
+│   │       ├── AsyncAuthModule._save_device() [if save_device]
+│   │       ├── AsyncBrowserManager.click() [Send notification, once]
+│   │       └── login_page.wait(still_on) [the next page; BrowserTimeoutError if the notification is still offered]
+│   ├── AsyncAuthModule._save_device() [if save_device, on a 2FA page]
+│   ├── AsyncAuthModule._require_signed_in()
+│   │   ├── Return [portfolio summary]
+│   │   ├── Raise InvalidCredentialsError [wrong username or password]
+│   │   ├── Raise RateLimitedError [rate limit page]
+│   │   ├── Raise AppNotificationRequiredError [the notification waits for approval]
+│   │   ├── Raise AppNotificationFailedError [the notification ended]
+│   │   ├── Raise SMSCodeRequiredError [a code by SMS is offered or wanted; none is asked for]
+│   │   ├── Raise TOTPCodeRequiredError [authenticator app code wanted]
+│   │   └── Raise LoginPageChangedError [unrecognised page]
 │   └── AsyncAuthModule._check_session()
 └── FidelityAsyncClient._keep_after_login(save_session)
 ```
@@ -385,17 +420,45 @@ FidelityAsyncClient.login()
 ### 2FA Completion Flow
 
 ```text
-FidelityAsyncClient.submit_2fa()
-├── AsyncAuthModule.submit_2fa()
-│   ├── AsyncAuthModule._save_device() [if save_device]
-│   ├── AsyncBrowserManager.type_text() [SMS/TOTP code]
-│   ├── AsyncBrowserManager.click() [Continue or Submit button]
+FidelityAsyncClient.confirm_2fa()
+├── AsyncAuthModule.confirm_2fa()
+│   ├── Return [already logged in]
+│   ├── login_page.wait(still_on, timeout_ms) [while the notification is pending]
+│   ├── AsyncAuthModule._require_signed_in() [raises the page's error]
 │   └── AsyncAuthModule._check_session()
 └── FidelityAsyncClient._keep_after_login(save_session)
 
-FidelityAsyncClient.confirm_2fa()
-├── AsyncAuthModule.confirm_2fa()
-│   ├── Raise SMSCodeRequiredError [notification not approved or timed out: requests an SMS code]
+FidelityAsyncClient.request_sms_code()
+└── AsyncAuthModule.request_sms_code()
+    ├── Return False [already logged in]
+    ├── login_page.wait() [the page shown now]
+    ├── AsyncAuthModule._page_after_other_way() [a notification or TOTP page]
+    │   ├── AsyncBrowserManager.click() [Try another way, once]
+    │   ├── login_page.wait(still_on) [the next page]
+    │   └── Raise AuthenticationError [no text message on offer]
+    ├── AsyncAuthModule._page_after_text_request() [the page that offers a text]
+    │   ├── AsyncBrowserManager.click() [Text me the code]
+    │   ├── login_page.wait(still_on) [the next page]
+    │   └── Raise BrowserTimeoutError [the text is still on offer]
+    ├── Return True [the page takes the SMS code]
+    ├── AsyncAuthModule._require_signed_in() [raises the page's error]
+    └── Return False [the login has gone through]
+
+FidelityAsyncClient.submit_2fa()
+├── AsyncAuthModule.submit_2fa()
+│   ├── Raise ValidationError [empty code]
+│   ├── Return [already logged in]
+│   ├── login_page.wait() [the page shown now]
+│   ├── If the page takes a code:
+│   │   ├── AsyncAuthModule._save_device() [if save_device]
+│   │   └── AsyncAuthModule._page_after_code()
+│   │       ├── AsyncBrowserManager.type_text() [SMS/TOTP code]
+│   │       ├── login_page.look() [does the page still mark the last code as rejected?]
+│   │       ├── AsyncBrowserManager.click() [Continue or Submit button]
+│   │       ├── login_page.wait(unanswered_code) [the answer]
+│   │       ├── Raise TwoFactorCodeRejectedError [the page marks the code as rejected]
+│   │       └── Raise BrowserTimeoutError [no answer: the code may have been accepted]
+│   ├── AsyncAuthModule._require_signed_in() [raises the page's error]
 │   └── AsyncAuthModule._check_session()
 └── FidelityAsyncClient._keep_after_login(save_session)
 
@@ -479,17 +542,32 @@ FidelityAsyncClient.place_order()
     ├── Check the order's values and normalize them on a copy of their own
     ├── AsyncBrowserManager.goto(SUMMARY_URL), then check for the login page
     ├── AsyncBrowserManager.goto(TRADE_URL), then check for the login page
-    ├── Select the account [if it isn't listed: reload the page once, then check for the login page]
-    ├── Enter the symbol and read its last price
-    ├── Set the action, quantity, order type and limit price
-    ├── AsyncBrowserManager.click() [Preview]
-    ├── Check the preview against the order
-    ├── ── a failure below this line is never reported as an ended session ──
+    ├── enter_order() [_core/_ticket_entry.py; each step is confirmed on the ticket before the next]
+    │   ├── Select the account of exactly that number [if it isn't listed: reload the page once, then check for the login page]
+    │   ├── Enter the symbol and read the last price of its own quote [if the ticket doesn't accept it: ask the quote service whether Fidelity knows it]
+    │   ├── Refuse a market order under $1.00
+    │   ├── Set the action, quantity, order type and limit price
+    │   ├── Choose Day as the time in force, also where it already shows
+    │   └── Read every value again and compare it with the order
+    ├── check_preview() [_core/_preview_check.py; the same for a dry and a live order]
+    │   ├── AsyncBrowserManager.click() [Preview], wait for loading
+    │   ├── Wait for the Place Order button or the error dialog
+    │   ├── Wait for loading once more [the button came: a notice can appear after it]
+    │   ├── Raise OrderRejectedError [the error dialog, a known refusal or the fee notice shows]
+    │   ├── Raise TicketMismatchError [neither the button nor the dialog came]
+    │   ├── Read the visible text of the one preview
+    │   ├── Look for a refusal or the fee notice again
+    │   └── Raise TicketMismatchError [a field differs from what the ticket holds, or can't be read]
     ├── Return an OrderResult: PREVIEWED [dry order]
-    └── AsyncBrowserManager.click() [Place Order], wait for the confirmation, return an OrderResult: PLACED [live order]
+    ├── ── from here on the order may have been placed ──
+    └── AsyncTradingModule._execute_order() [live order; holds the only Place Order click]
+        ├── AsyncBrowserManager.click() [Place Order], wait for loading, wait for "Order received"
+        ├── Return an OrderResult: PLACED [confirmed; read_confirmation_number() gives its number, or None]
+        ├── Raise OrderMayBePlacedError [anything failed before the confirmation; with the number if the page shows one]
+        └── Log a WARNING and let the CancelledError through [the call was cancelled]
 ```
 
-If the browser is on the login page after a navigation, or when a step above the line fails, `place_order()` raises SessionExpiredError: nothing was placed. A failure below the line keeps its own error, because the order may have been placed.
+If the browser is on the login page after a navigation, or when a step above the line fails, `place_order()` raises SessionExpiredError: nothing was placed. A failure below the line raises OrderMayBePlacedError, on the login page too, because the order may have been placed.
 
 ### Session Validation Flow
 
@@ -524,7 +602,7 @@ Public operation of a core module
 └── Propagate through FidelityAsyncClient to the caller
 ```
 
-Nothing retries an operation: applications choose their own retry strategy, and [Rate Limiting](exceptions.md#rate-limiting) says why a failed login must not be retried in a loop. A few steps repeat on their own where Fidelity's page is slow to settle: `AsyncAccountModule.download_positions_csv()` clicks Available Actions again with `force=True` after a click times out, and `AsyncTradingModule._select_account()` reloads the trade ticket once when the account is missing from its dropdown.
+Nothing retries an operation: applications choose their own retry strategy, and [Rate Limiting](exceptions.md#rate-limiting) says why a failed login must not be retried in a loop. A few steps repeat on their own where Fidelity's page is slow to settle: `AsyncAccountModule.download_positions_csv()` clicks Available Actions again with `force=True` after a click times out, and `enter_order()` reloads the trade ticket once when the account is missing from its dropdown.
 
 ## Key Design Patterns
 
@@ -584,6 +662,7 @@ async_client.py
 
 _core/auth.py
 ├── _core.browser.AsyncBrowserManager
+├── _core.login_page [LoginPage, wait]
 ├── _core.session.SessionData
 ├── _pages [login, session]
 ├── _redaction.url_without_query
@@ -591,6 +670,10 @@ _core/auth.py
 ├── _utils.exception_handlers
 ├── _utils.logging
 └── _utils.validators
+
+_core/login_page.py
+├── _core.browser.AsyncBrowserManager
+└── _pages [login, session]
 
 _core/session.py
 └── exceptions.SessionStateError

@@ -17,6 +17,7 @@ from pyfidelity import (
     RateLimitedError,
     SMSCodeRequiredError,
     TOTPCodeRequiredError,
+    TwoFactorRequiredError,
 )
 from tests.integration.conftest import SESSION_PATH
 from tests.integration.credentials import get_credentials
@@ -30,21 +31,21 @@ async def _restore_session(headless: bool) -> bool:
         return await client.load_session()
 
 
-async def _submit_sms_code(client: FidelityAsyncClient) -> None:
-    """Prompt for the SMS code and submit it."""
-    code = (await asyncio.to_thread(input, "Enter SMS code: ")).strip()
-    await client.submit_2fa(code)
+async def _finish_by_sms(client: FidelityAsyncClient) -> None:
+    """Ask for an SMS code, prompt for it and submit it."""
+    if await client.request_sms_code():
+        code = (await asyncio.to_thread(input, "Enter SMS code: ")).strip()
+        await client.submit_2fa(code)
+    else:  # approved after all: no text was sent
+        await client.confirm_2fa()
 
 
 async def _confirm_app_notification(client: FidelityAsyncClient) -> None:
-    """Wait for the app notification to be accepted, falling back to SMS if asked."""
-    await asyncio.to_thread(
-        input, "Please accept the app notification and press Enter to continue..."
-    )
+    """Wait for the app notification to be approved; ask for an SMS code if it isn't."""
     try:
         await client.confirm_2fa()
-    except SMSCodeRequiredError:
-        await _submit_sms_code(client)
+    except TwoFactorRequiredError:
+        await _finish_by_sms(client)
 
 
 async def _submit_totp_code(client: FidelityAsyncClient, totp_secret: str | None) -> None:
@@ -92,7 +93,7 @@ async def test_establish_async_authentication_session(request: pytest.FixtureReq
         except AppNotificationRequiredError:
             await _confirm_app_notification(client)
         except SMSCodeRequiredError:
-            await _submit_sms_code(client)
+            await _finish_by_sms(client)
         except TOTPCodeRequiredError:
             await _submit_totp_code(client, credentials.totp_secret)
         except RateLimitedError:

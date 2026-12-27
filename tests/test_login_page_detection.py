@@ -1,9 +1,8 @@
-"""Unit tests for how login() and validate_session() read the page Fidelity shows.
+"""Unit tests for how a session check reads the page Fidelity shows.
 
 They tell a login page as session.is_login_url() does, by the URL's path, so a query
 that names login does not make a page a login page. An ended session is an answer from
-validate_session() and an error from a login. login() tells a refused password
-from a refused device by the page's error. The browser is mocked.
+validate_session() and an error from a login. The browser is mocked.
 """
 
 import logging
@@ -20,10 +19,7 @@ from pyfidelity.exceptions import (
     AuthenticationError,
     BrowserError,
     FidelityAPIError,
-    InvalidCredentialsError,
-    RateLimitedError,
     SessionExpiredError,
-    TwoFactorRequiredError,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.auth]
@@ -145,7 +141,6 @@ async def test_a_login_whose_session_is_refused_raises_and_saves_nothing(
     """Right after a login, no usable session is a failure, not an answer."""
     landing, cookies = refusal
     browser = AsyncMock(url=session.SUMMARY_URL)
-    browser.select.return_value = None
     browser.is_visible.return_value = False
     browser.get_cookies.return_value = cookies
 
@@ -165,6 +160,7 @@ async def test_a_login_whose_session_is_refused_raises_and_saves_nothing(
 
     assert excinfo.value.context == context
     assert not client.is_authenticated
+    browser.close.assert_awaited()
     assert not session_file.exists()
 
 
@@ -174,66 +170,3 @@ async def test_validate_session_passes_a_page_whose_query_names_login():
 
     assert await auth.validate_session() is True
     assert auth.is_authenticated
-
-
-@pytest.mark.asyncio
-async def test_handle_2fa_skips_2fa_on_the_summary_page_whose_query_names_login():
-    browser = Mock(url=SUMMARY_NAMING_LOGIN, wait_for_selector=AsyncMock())
-
-    assert await AsyncAuthModule(browser)._handle_2fa(save_device=False)
-    browser.wait_for_selector.assert_not_awaited()
-
-
-@pytest.mark.parametrize(
-    "url",
-    [
-        f"{login.LOGIN_URL}?AuthRedUrl={session.SUMMARY_URL}",
-        f"{SIGNIN_URL}?AuthRedUrl={session.SUMMARY_URL}",
-    ],
-)
-@pytest.mark.asyncio
-async def test_handle_2fa_looks_for_2fa_on_a_login_page_naming_the_summary(url: str):
-    browser = Mock(
-        url=url,
-        wait_for_selector=AsyncMock(),
-        is_visible=AsyncMock(return_value=False),
-    )
-
-    with pytest.raises(TwoFactorRequiredError):
-        await AsyncAuthModule(browser)._handle_2fa(save_device=False)
-    browser.wait_for_selector.assert_awaited_once()
-
-
-@pytest.mark.parametrize(
-    ("shown", "error_class", "text"),
-    [
-        (login.INVALID_CREDENTIALS, InvalidCredentialsError, "Invalid username or password"),
-        (
-            login.RATE_LIMIT_ERROR,
-            RateLimitedError,
-            "Login rate limit exceeded. Please try again later.",
-        ),
-    ],
-    ids=["wrong-password", "rate-limit"],
-)
-@pytest.mark.asyncio
-async def test_login_raises_what_fidelity_answered(
-    shown: str, error_class: type[AuthenticationError], text: str
-):
-    async def select(selector: str) -> object | None:
-        return object() if selector == shown else None
-
-    browser = AsyncMock(url=login.LOGIN_URL, is_open=False)
-
-    async def start(**_options: object) -> None:
-        browser.is_open = True
-
-    browser.start.side_effect = start
-    browser.select.side_effect = select
-
-    with pytest.raises(error_class) as excinfo:
-        await AsyncAuthModule(browser).login("user", "password")
-
-    # The reason is said once.
-    assert str(excinfo.value) == text
-    browser.close.assert_awaited_once()

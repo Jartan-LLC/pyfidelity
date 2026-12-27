@@ -95,6 +95,10 @@ The [Exception Handling Guide](exceptions.md) says which one to catch.
    :members:
    :show-inheritance:
 
+.. autoclass:: pyfidelity.AppNotificationFailedError
+   :members:
+   :show-inheritance:
+
 .. autoclass:: pyfidelity.TwoFactorCodeRejectedError
    :members:
    :show-inheritance:
