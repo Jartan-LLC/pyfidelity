@@ -1,13 +1,13 @@
 # API reference
 
-Generated from source docstrings. Each object is documented once, in the submodule that
-defines it; `pyfidelity` re-exports the public ones, so `from pyfidelity import ...` works
-for each name in `pyfidelity.__all__`.
+The public API: every name here is imported from `pyfidelity`. The models can also be imported from
+`pyfidelity.models`, and the exceptions from `pyfidelity.exceptions`. Anything not on this page is
+internal and can change in any release.
 
 ## Client
 
 ```{eval-rst}
-.. automodule:: pyfidelity.async_client
+.. autoclass:: pyfidelity.FidelityAsyncClient
    :members:
    :show-inheritance:
 ```
@@ -15,63 +15,158 @@ for each name in `pyfidelity.__all__`.
 ## Models
 
 ```{eval-rst}
-.. automodule:: pyfidelity.models.account
+.. autoclass:: pyfidelity.Account
    :members:
    :show-inheritance:
 
-.. automodule:: pyfidelity.models.position
+.. autoclass:: pyfidelity.Position
    :members:
    :show-inheritance:
 
-.. automodule:: pyfidelity.models.order
+.. autoclass:: pyfidelity.PositionType
    :members:
    :show-inheritance:
 
-.. automodule:: pyfidelity.models.session
+.. autoclass:: pyfidelity.Order
+   :members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.OrderAction
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.OrderType
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.OrderResult
+   :members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.OrderOutcome
    :members:
    :show-inheritance:
 ```
 
 ## Exceptions
 
+The [Exception Handling Guide](exceptions.md) says which one to catch.
+
 ```{eval-rst}
-.. automodule:: pyfidelity.exceptions
+.. autoclass:: pyfidelity.FidelityAPIError
+   :members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.AuthenticationError
+   :members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.SessionExpiredError
+   :members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.SessionStateError
+   :members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.InvalidCredentialsError
+   :members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.RateLimitedError
+   :members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.TwoFactorRequiredError
+   :members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.SMSCodeRequiredError
+   :members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.TOTPCodeRequiredError
+   :members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.AppNotificationRequiredError
+   :members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.TwoFactorCodeRejectedError
+   :members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.AccountError
+   :members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.TradingError
+   :members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.OrderRejection
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.OrderRejectedError
+   :members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.TicketMismatchError
+   :members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.SymbolNotFoundError
+   :members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.OrderMayBePlacedError
+   :members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.PageChangedError
+   :members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.LoginPageChangedError
+   :members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.AccountPageChangedError
+   :members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.TradingPageChangedError
+   :members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.ValidationError
+   :members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.BrowserError
+   :members:
+   :show-inheritance:
+
+.. autoclass:: pyfidelity.BrowserTimeoutError
    :members:
    :show-inheritance:
 ```
 
-## Core modules
+## Validators
 
 ```{eval-rst}
-.. automodule:: pyfidelity.core.auth
-   :members:
-   :show-inheritance:
+.. autofunction:: pyfidelity.validate_account_number
 
-.. automodule:: pyfidelity.core.accounts
-   :members:
-   :show-inheritance:
+.. autofunction:: pyfidelity.validate_non_empty_string
 
-.. automodule:: pyfidelity.core.trading
-   :members:
-   :show-inheritance:
+.. autofunction:: pyfidelity.validate_price
 
-.. automodule:: pyfidelity.core.browser
-   :members:
-   :show-inheritance:
-```
+.. autofunction:: pyfidelity.validate_quantity
 
-## Utilities
-
-```{eval-rst}
-.. automodule:: pyfidelity.utils.validators
-   :members:
-   :show-inheritance:
-
-.. automodule:: pyfidelity.utils.exception_handlers
-   :members:
-   :show-inheritance:
-
-.. automodule:: pyfidelity.utils.logging
-   :members:
-   :show-inheritance:
+.. autofunction:: pyfidelity.validate_symbol
 ```

@@ -54,7 +54,6 @@ from pathlib import Path
 from pyfidelity import (
     FidelityAsyncClient,
     AppNotificationRequiredError,
-    AuthenticationError,
     SMSCodeRequiredError,
     TOTPCodeRequiredError,
     Order,
@@ -66,23 +65,20 @@ from pyfidelity import (
 async def main():
     # Initialize client with session persistence
     async with FidelityAsyncClient(headless=True, session_file_path=Path("session.json")) as client:
-        # Try to restore session, otherwise login
-        try:
-            await client.load_session()
-            print("Session restored successfully")
-        except AuthenticationError:
-            # Login with 2FA handling
+        # Restore the saved session; log in only when there is none to use
+        if not await client.load_session():
+            # Login with 2FA handling; it saves the session for the next run
             try:
-                await client.login("username", "password", save_session=True)
+                await client.login("username", "password")
             except AppNotificationRequiredError:
                 input("Please approve the app notification and press Enter...")
-                await client.confirm_2fa(save_session=True)
+                await client.confirm_2fa()
             except SMSCodeRequiredError:
                 code = input("Enter SMS code: ")
-                await client.submit_2fa(code, save_session=True)
+                await client.submit_2fa(code)
             except TOTPCodeRequiredError:
                 code = input("Enter TOTP code: ")
-                await client.submit_2fa(code, save_session=True)
+                await client.submit_2fa(code)
 
         # Get accounts
         accounts = await client.get_accounts()
@@ -99,7 +95,7 @@ async def main():
         # that is not listed, no order is placed.
         chosen = next((a for a in accounts if a.account_number == "Z12345678"), None)
         if chosen is not None:
-            order = await client.place_order(
+            result = await client.place_order(
                 Order(
                     account_number=chosen.account_number,
                     symbol="AAPL",
@@ -109,7 +105,7 @@ async def main():
                     dry=True,  # Set to False for real trades
                 )
             )
-            print(f"Order {'executed' if order.executed else 'failed'}")
+            print(f"Order {result.outcome.value}")  # previewed, or placed with dry=False
 
 
 if __name__ == "__main__":

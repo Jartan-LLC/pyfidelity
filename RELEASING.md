@@ -39,8 +39,9 @@ How to cut a release from `main`. The workflows a tag runs are listed in
    `gh run list` prints nothing until GitHub has created the run; run it again until the run
    appears. If the run fails, fix `main` through another pull request and repeat this step
    with that one.
-6. Run the integration tests on that commit, in dry mode (the default), with a Fidelity
-   login: `make test-integration`. CI never runs them.
+6. When the owner asks for it, run the integration tests on that commit, on your own computer,
+   in dry mode (the default), with a Fidelity login: `make test-integration`. CI never runs
+   them.
 7. Tag that commit and push the tag, with git, from an account that has the repository's admin
    role: the `v*` tag ruleset lets only that role create release tags.
 

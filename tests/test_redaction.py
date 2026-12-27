@@ -24,23 +24,13 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 import pyfidelity
 import pyfidelity.exceptions
+from pyfidelity._core.auth import AsyncAuthModule
+from pyfidelity._core.browser import AsyncBrowserManager
+from pyfidelity._core.trading import AsyncTradingModule
 from pyfidelity._pages import preview
+from pyfidelity._redaction import url_without_query
 from pyfidelity._settings import ClientSettings
-from pyfidelity.async_client import FidelityAsyncClient
-from pyfidelity.core.auth import AsyncAuthModule
-from pyfidelity.core.browser import AsyncBrowserManager
-from pyfidelity.core.trading import AsyncTradingModule
-from pyfidelity.exceptions import (
-    AuthenticationError,
-    BrowserError,
-    FidelityAPIError,
-    TradingError,
-    TwoFactorRequiredError,
-    ValidationError,
-    url_without_query,
-)
-from pyfidelity.models.order import Order, OrderAction, OrderType
-from pyfidelity.utils.exception_handlers import (
+from pyfidelity._utils.exception_handlers import (
     _PLAIN_CONTEXT_TYPES,
     _build_safe_context,
     account_operation,
@@ -49,7 +39,17 @@ from pyfidelity.utils.exception_handlers import (
     trading_operation,
     wrap_exceptions,
 )
-from pyfidelity.utils.validators import validate_account_number
+from pyfidelity._utils.validators import validate_account_number
+from pyfidelity.async_client import FidelityAsyncClient
+from pyfidelity.exceptions import (
+    AuthenticationError,
+    BrowserError,
+    FidelityAPIError,
+    TradingError,
+    TwoFactorRequiredError,
+    ValidationError,
+)
+from pyfidelity.models.order import Order, OrderAction, OrderType
 
 pytestmark = pytest.mark.unit
 
@@ -477,9 +477,9 @@ def plain_parameters_in_context(member: MemberFunction) -> set[str]:
 def test_decorated_methods_put_only_reviewed_parameters_in_error_context():
     functions = context_building_functions(pyfidelity_namespaces())
     assert {
-        "pyfidelity.core.auth.AsyncAuthModule.login",
-        "pyfidelity.core.trading.AsyncTradingModule.place_order",
-        "pyfidelity.core.accounts.AsyncAccountModule.get_accounts",
+        "pyfidelity._core.auth.AsyncAuthModule.login",
+        "pyfidelity._core.trading.AsyncTradingModule.place_order",
+        "pyfidelity._core.accounts.AsyncAccountModule.get_accounts",
     } <= functions.keys()
 
     in_context = {name: plain_parameters_in_context(member) for name, member in functions.items()}
@@ -599,8 +599,8 @@ async def test_failed_save_on_close_warning_names_the_error_class(
 ):
     session_file = tmp_path / "private-dir" / "fidelity_session.json"
     client = FidelityAsyncClient(session_file_path=session_file)
-    client.auth = Mock(is_authenticated=True)
-    client.browser = Mock(context=object(), close=AsyncMock())
+    client._auth = Mock(is_authenticated=True)
+    client._browser = Mock(context=object(), close=AsyncMock())
     client._session_file_in_use = True
     denied = PermissionError(13, "Permission denied", str(session_file))
 
@@ -615,13 +615,19 @@ async def test_failed_save_on_close_warning_names_the_error_class(
 
 
 @pytest.mark.asyncio
-async def test_missing_session_file_error_names_only_the_file(tmp_path: Path):
-    client = FidelityAsyncClient(
-        session_file_path=tmp_path / "private-dir" / "fidelity_session.json"
-    )
+async def test_failed_save_after_a_login_warning_names_the_error_class(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+):
+    session_file = tmp_path / "private-dir" / "fidelity_session.json"
+    client = FidelityAsyncClient(session_file_path=session_file)
+    client._auth = Mock(login=AsyncMock())
+    denied = PermissionError(13, "Permission denied", str(session_file))
 
-    with pytest.raises(AuthenticationError) as excinfo:
-        await client.load_session()
+    with (
+        patch.object(client, "save_session", AsyncMock(side_effect=denied)),
+        caplog.at_level(logging.WARNING),
+    ):
+        await client.login(USERNAME, PASSWORD)
 
-    assert "fidelity_session.json" in str(excinfo.value)
-    assert "private-dir" not in str(excinfo.value)
+    (record,) = pyfidelity_records(caplog)
+    assert record.getMessage() == "Logged in, but could not save the session: PermissionError"

@@ -7,32 +7,56 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 
+from pyfidelity._redaction import mask_account, model_repr
 from pyfidelity.exceptions import AccountError
 from pyfidelity.models.position import Position
 
 
-@dataclass
+@dataclass(kw_only=True)
 class Account:
-    """Represents a Fidelity account."""
+    """A Fidelity account with its balances and, when they were read, its positions.
 
-    # Required fields
+    Balances are US dollars, with at least two decimal places. A balance is None, never 0,
+    when Fidelity gives no amount for it or when the amount couldn't be read; only the second
+    is in `balance_errors`.
+
+    An error compares by identity, so accounts from two reads compare unequal while either
+    holds one in `balance_errors`.
+
+    Attributes:
+        account_number: The number, as Fidelity lists it.
+        account_name: The name Fidelity shows, in Fidelity's casing: the nickname, if the user
+            set one. "" if Fidelity gives none.
+        total_value: The account's total value (Fidelity's `totalAcctVal`). Negative if
+            Fidelity reports it so.
+        cash_available_to_withdraw: Cash that can leave the account now (Fidelity's
+            `totalAcctCashToWithdraw`). This isn't buying power: it can be lower than the cash
+            available to trade.
+        balances_as_of: The time Fidelity gives for the balances (its `asOfDateTime`), in UTC.
+            None if the response has no such time, or it isn't one.
+        positions: The holdings the positions download lists for the account; [] when it lists
+            none. None when they weren't read: in accounts from `get_simple_accounts()`, and in
+            managed accounts, which the download skips.
+        balance_errors: The error for each balance that couldn't be read, by field name
+            ("total_value", "cash_available_to_withdraw"). Filled only with
+            `allow_unreadable_balances=True`; {} when both balances were read.
+    """
+
     account_number: str
     account_name: str
-    # At least two decimal places, as Fidelity's pages show them (1234.50). None,
-    # never 0, when Fidelity reports no amount for the balance, or when it could
-    # not be read and balance_errors has its field name.
     total_value: Decimal | None
-    available_cash: Decimal | None
-
-    # Optional fields
-    positions: list[Position] = field(default_factory=list[Position])
-    last_updated: datetime | None = None
-    # Field name ("total_value", "available_cash") -> the error that left it
-    # None. Filled only by get_accounts(allow_unreadable_balances=True) and
-    # get_simple_accounts(allow_unreadable_balances=True). An AccountError
-    # compares by identity, so Accounts from separate reads compare unequal
-    # while either holds one.
+    cash_available_to_withdraw: Decimal | None
+    balances_as_of: datetime | None = None
+    positions: list[Position] | None = None
     balance_errors: dict[str, AccountError] = field(default_factory=dict[str, AccountError])
+
+    def __repr__(self) -> str:
+        """Show the masked account number only."""
+        return model_repr(
+            self,
+            self.account_number,
+            lambda: {"account_number": mask_account(self.account_number)},
+        )
 
     # def __post_init__(self):
     #     """Validate and normalize account data after initialization."""
@@ -42,7 +66,7 @@ class Account:
     #     # Convert string amounts to Decimal if needed
     #     for field in [
     #         "balance",
-    #         "available_cash",
+    #         "cash_available_to_withdraw",
     #         "buying_power",
     #         "day_change",
     #         "total_gain_loss",
@@ -81,8 +105,8 @@ class Account:
     #     return f"${self.balance:,.2f}"
 
     # @property
-    # def formatted_available_cash(self) -> str:
+    # def formatted_cash_available_to_withdraw(self) -> str:
     #     """Get formatted available cash string."""
-    #     if self.available_cash is None:
+    #     if self.cash_available_to_withdraw is None:
     #         return "N/A"
-    #     return f"${self.available_cash:,.2f}"
+    #     return f"${self.cash_available_to_withdraw:,.2f}"

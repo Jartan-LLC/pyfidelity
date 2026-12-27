@@ -11,9 +11,9 @@ from unittest.mock import AsyncMock, Mock, call
 import pytest
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+from pyfidelity._core.trading import AsyncTradingModule
 from pyfidelity._pages import ticket
 from pyfidelity._settings import ClientSettings
-from pyfidelity.core.trading import AsyncTradingModule
 from pyfidelity.exceptions import TicketMismatchError
 from pyfidelity.models.order import Order, OrderAction, OrderType
 

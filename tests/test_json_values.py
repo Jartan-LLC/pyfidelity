@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 
-from pyfidelity.utils._json_values import at_least_two_places
+from pyfidelity._utils._json_values import at_least_two_places
 
 pytestmark = pytest.mark.unit
 

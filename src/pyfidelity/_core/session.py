@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Any
 
 
-@dataclass
+@dataclass(kw_only=True)
 class SessionData:
     """Container for session metadata and browser state.
 
@@ -22,3 +22,7 @@ class SessionData:
     is_authenticated: bool
     expires_at: datetime | None  # Session expiration time (UTC)
     metadata: dict[str, Any]  # For any additional metadata
+
+    def __repr__(self) -> str:
+        """Show the class name only: the browser state holds live login cookies."""
+        return f"{type(self).__name__}()"

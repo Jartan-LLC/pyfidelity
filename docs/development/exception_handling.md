@@ -47,7 +47,7 @@ FidelityAPIError (base)
 Exception decorators automatically wrap external exceptions at module boundaries:
 
 ```python
-from pyfidelity.utils.exception_handlers import browser_operation
+from pyfidelity._utils.exception_handlers import browser_operation
 
 
 class AsyncBrowserManager:
@@ -65,7 +65,7 @@ class AsyncBrowserManager:
 Generic decorator for any module:
 
 ```python
-from pyfidelity.utils.exception_handlers import wrap_exceptions
+from pyfidelity._utils.exception_handlers import wrap_exceptions
 from pyfidelity.exceptions import AccountError
 
 
@@ -98,7 +98,7 @@ The decorators use a private `_decorator_wrapped` marker to distinguish between:
 - **Business logic exceptions**: Raised intentionally in our code (logged)
 - **Decorator-wrapped exceptions**: Already wrapped by a decorator (not re-logged)
 
-The snippet below is simplified from the decorators in `pyfidelity.utils.exception_handlers`:
+The snippet below is simplified from the decorators in `pyfidelity._utils.exception_handlers`:
 `operation` is the decorator's argument.
 
 ```python
@@ -178,7 +178,7 @@ except ExternalError as e:
 Sensitive data must be sanitized in exceptions:
 
 ```python
-from pyfidelity.exceptions import mask_account
+from pyfidelity._redaction import mask_account
 
 
 # Implement to_safe_dict() for models
@@ -192,7 +192,7 @@ class Order:
         }
 ```
 
-`_build_safe_context()` in `pyfidelity.utils.exception_handlers` builds a wrapped exception's
+`_build_safe_context()` in `pyfidelity._utils.exception_handlers` builds a wrapped exception's
 context from the method's arguments. It stores `to_safe_dict()` for an argument that has one,
 stores a str, int, float or bool argument unless its parameter name is in that function's list of
 sensitive names, and leaves out every other argument. A new parameter that holds a secret needs its
@@ -213,7 +213,7 @@ Here's a complete example showing proper boundary enforcement:
 
 ```python
 # browser.py - Low level module
-from pyfidelity.utils.exception_handlers import browser_operation
+from pyfidelity._utils.exception_handlers import browser_operation
 
 
 class AsyncBrowserManager:
@@ -230,12 +230,12 @@ class AsyncBrowserManager:
 
 
 # auth.py - Higher level module using browser
-from pyfidelity.utils.exception_handlers import auth_operation
+from pyfidelity._utils.exception_handlers import auth_operation
 
 
 class AsyncAuthModule:
     @auth_operation("login")
-    async def login(self, username: str, password: str) -> bool:
+    async def login(self, username: str, password: str) -> None:
         """Login to Fidelity.
 
         Raises:
@@ -308,7 +308,13 @@ def test_exception_chaining():
 
 ```python
 def test_order_sanitization():
-    order = Order(account_number="123456789012", symbol="AAPL", quantity=10, action=OrderAction.BUY)
+    order = Order(
+        account_number="123456789012",
+        symbol="AAPL",
+        quantity=Decimal(10),
+        action=OrderAction.BUY,
+        order_type=OrderType.MARKET,
+    )
 
     safe_dict = order.to_safe_dict()
 
@@ -377,7 +383,8 @@ except Exception as e:
 ### 3. Exposing Sensitive Data
 
 ```python
-from pyfidelity.exceptions import OrderRejectedError, OrderRejection, mask_account
+from pyfidelity._redaction import mask_account
+from pyfidelity.exceptions import OrderRejectedError, OrderRejection
 
 # WRONG - The message, and every traceback that shows it, holds the full account
 raise OrderRejectedError(
@@ -395,7 +402,7 @@ raise OrderRejectedError(
 ```
 
 A URL in a message goes through `url_without_query()`, and the text of a Fidelity dialog through
-`dialog_text_without_numbers()`, in the message and the context alike.
+`dialog_text_without_numbers()`, both from `pyfidelity._redaction`, in the message and the context alike.
 
 `FidelityAPIError` cleans its context when it is built, nested dictionaries included: a value whose
 key ends in `account_number` is masked, and one whose key is `url` or ends in `_url` loses its query.
@@ -475,9 +482,9 @@ When implementing exception handling:
 Example module showing proper exception handling.
 """
 
-from ..exceptions import ExampleError
-from ..utils.exception_handlers import wrap_exceptions
-from ..utils.logging import get_logger
+from pyfidelity._utils.exception_handlers import wrap_exceptions
+from pyfidelity._utils.logging import get_logger
+from pyfidelity.exceptions import ExampleError
 
 logger = get_logger(__name__)
 

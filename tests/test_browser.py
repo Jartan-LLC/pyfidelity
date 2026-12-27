@@ -27,12 +27,12 @@ from camoufox.fingerprints import generate_fingerprint
 from camoufox.pkgman import camoufox_path, launch_path
 
 from pyfidelity import FidelityAsyncClient
-from pyfidelity._settings import ClientSettings
-from pyfidelity.core.browser import (
+from pyfidelity._core.browser import (
     AsyncBrowserManager,
     host_os,
     require_fetched_browser,
 )
+from pyfidelity._settings import ClientSettings
 from pyfidelity.exceptions import BrowserError
 from tests import camoufox_not_fetched, skip_if_camoufox_not_fetched
 
@@ -152,8 +152,8 @@ async def start_with_mocked_launch(
     playwright = Mock(start=AsyncMock())
 
     with (
-        patch("pyfidelity.core.browser.AsyncNewBrowser", launch),
-        patch("pyfidelity.core.browser.async_playwright", return_value=playwright),
+        patch("pyfidelity._core.browser.AsyncNewBrowser", launch),
+        patch("pyfidelity._core.browser.async_playwright", return_value=playwright),
         patch("camoufox.pkgman.camoufox_path", find_browser or Mock()),
     ):
         await manager.start(fingerprint={"saved": True})
@@ -176,7 +176,7 @@ async def test_client_time_zone_reaches_the_browser_context():
     """open() passes timezone_id through the client to the browser context."""
     client = await FidelityAsyncClient.open(timezone_id="America/Chicago")
     try:
-        launch = await start_with_mocked_launch(client.browser)
+        launch = await start_with_mocked_launch(client._browser)
     finally:
         await client.close()
 
@@ -232,7 +232,7 @@ async def test_client_executable_path_reaches_the_launch(executable_path: str | 
     client = await FidelityAsyncClient.open(executable_path=executable_path)
     find_browser = Mock()
     try:
-        launch = await start_with_mocked_launch(client.browser, find_browser)
+        launch = await start_with_mocked_launch(client._browser, find_browser)
     finally:
         await client.close()
 
@@ -320,8 +320,8 @@ async def test_missing_browser_fails_the_start_before_launching(
     launch = AsyncMock()
 
     with (
-        patch("pyfidelity.core.browser.AsyncNewBrowser", launch),
-        patch("pyfidelity.core.browser.async_playwright") as playwright,
+        patch("pyfidelity._core.browser.AsyncNewBrowser", launch),
+        patch("pyfidelity._core.browser.async_playwright") as playwright,
         patch("camoufox.pkgman.camoufox_path", Mock(side_effect=missing)),
         pytest.raises(BrowserError) as excinfo,
     ):
@@ -356,9 +356,9 @@ async def test_failed_launch_leaves_the_manager_startable(
     failed_launch = AsyncMock(side_effect=launch_error)
 
     with (
-        patch("pyfidelity.core.browser.AsyncNewBrowser", failed_launch),
+        patch("pyfidelity._core.browser.AsyncNewBrowser", failed_launch),
         patch(
-            "pyfidelity.core.browser.async_playwright",
+            "pyfidelity._core.browser.async_playwright",
             return_value=Mock(start=AsyncMock(return_value=playwright)),
         ),
         pytest.raises(raised),
@@ -380,9 +380,9 @@ async def test_failed_cleanup_still_leaves_the_manager_startable():
     playwright = Mock(stop=AsyncMock(side_effect=RuntimeError("driver gone")))
 
     with (
-        patch("pyfidelity.core.browser.AsyncNewBrowser", AsyncMock(side_effect=launch_error)),
+        patch("pyfidelity._core.browser.AsyncNewBrowser", AsyncMock(side_effect=launch_error)),
         patch(
-            "pyfidelity.core.browser.async_playwright",
+            "pyfidelity._core.browser.async_playwright",
             return_value=Mock(start=AsyncMock(return_value=playwright)),
         ),
         pytest.raises(BrowserError) as excinfo,
@@ -463,7 +463,7 @@ linux_only = pytest.mark.skipif(
 START_WITHOUT_BROWSER = """
 import asyncio, json
 from pyfidelity._settings import ClientSettings
-from pyfidelity.core.browser import AsyncBrowserManager
+from pyfidelity._core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import BrowserError
 
 async def main():
@@ -502,7 +502,7 @@ import asyncio, json
 import camoufox.pkgman
 del camoufox.pkgman.camoufox_path
 from pyfidelity._settings import ClientSettings
-from pyfidelity.core.browser import AsyncBrowserManager
+from pyfidelity._core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import BrowserError
 
 async def main():
@@ -531,7 +531,7 @@ def test_renamed_camoufox_lookup_fails_only_the_start(tmp_path: Path):
 START_FROM_EXECUTABLE = """
 import asyncio, json, sys
 from pyfidelity._settings import ClientSettings
-from pyfidelity.core.browser import AsyncBrowserManager
+from pyfidelity._core.browser import AsyncBrowserManager
 
 async def main():
     executable_path = sys.argv[1] if len(sys.argv) > 1 else None
@@ -584,7 +584,7 @@ async def test_type_text_types_each_key_after_clearing_the_field():
     manager = AsyncBrowserManager(ClientSettings())
     manager.page = page
 
-    with patch("pyfidelity.core.browser.asyncio.sleep", AsyncMock()) as sleep:
+    with patch("pyfidelity._core.browser.asyncio.sleep", AsyncMock()) as sleep:
         await manager.type_text("#field", "abc")
 
     timeout = ClientSettings().element_timeout_ms

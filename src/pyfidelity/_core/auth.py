@@ -6,9 +6,14 @@ Handles login, 2FA, session management, and authentication state.
 from datetime import UTC, datetime
 from typing import Any
 
+from pyfidelity._core import _page_fetch
+from pyfidelity._core.browser import AsyncBrowserManager
+from pyfidelity._core.session import SessionData
 from pyfidelity._pages import login, session
-from pyfidelity.core import _page_fetch
-from pyfidelity.core.browser import AsyncBrowserManager
+from pyfidelity._redaction import url_without_query
+from pyfidelity._utils.exception_handlers import auth_operation
+from pyfidelity._utils.logging import get_logger
+from pyfidelity._utils.validators import validate_non_empty_string
 from pyfidelity.exceptions import (
     AppNotificationRequiredError,
     InvalidCredentialsError,
@@ -18,12 +23,7 @@ from pyfidelity.exceptions import (
     SMSCodeRequiredError,
     TOTPCodeRequiredError,
     TwoFactorRequiredError,
-    url_without_query,
 )
-from pyfidelity.models.session import SessionData
-from pyfidelity.utils.exception_handlers import auth_operation
-from pyfidelity.utils.logging import get_logger
-from pyfidelity.utils.validators import validate_non_empty_string
 
 logger = get_logger(__name__)
 
@@ -144,7 +144,7 @@ class AsyncAuthModule:
         save_device: bool = True,
         browser_state: dict[str, Any] | None = None,
         fingerprint: dict[str, Any] | None = None,
-    ) -> bool:
+    ) -> None:
         """Login to Fidelity with comprehensive 2FA handling.
 
         Performs complete login flow including credential validation,
@@ -159,9 +159,6 @@ class AsyncAuthModule:
                 with, so Fidelity recognizes a device it has seen before.
             fingerprint: Optional Camoufox fingerprint of that device; a new one
                 is generated when None.
-
-        Returns:
-            True if login successful and session established.
 
         Raises:
             InvalidCredentialsError: If the username or password is wrong.
@@ -213,8 +210,8 @@ class AsyncAuthModule:
             # This will return True if 2fa is unnecessary, or raise an error if 2FA is required
             await self._handle_2fa(save_device)
 
-            # Check if login was successful using session validation
-            return await self.validate_session()
+            # Check that the login gave a valid session
+            await self._check_session()
 
         except (AppNotificationRequiredError, TOTPCodeRequiredError, TwoFactorRequiredError):
             # 2FA exceptions should bubble up
@@ -288,14 +285,11 @@ class AsyncAuthModule:
         )
 
     @auth_operation("confirm_2fa")
-    async def confirm_2fa(self) -> bool:
+    async def confirm_2fa(self) -> None:
         """Confirm login completion after app notification approval.
 
         Checks if app notification was approved and login completed.
         If notification timed out or failed, falls back to SMS code method.
-
-        Returns:
-            True if login successful and session validated.
 
         Raises:
             SMSCodeRequiredError: If SMS code is required as fallback after app notification timeout.
@@ -315,11 +309,10 @@ class AsyncAuthModule:
                 operation="confirm_2fa",
             )
 
-        # Validate session
-        return await self.validate_session()
+        await self._check_session()
 
     @auth_operation("submit_2fa")
-    async def submit_2fa(self, code: str, save_device: bool = True) -> bool:
+    async def submit_2fa(self, code: str, save_device: bool = True) -> None:
         """Complete login with 2FA verification code.
 
         Submits SMS or TOTP verification code to complete the authentication
@@ -328,9 +321,6 @@ class AsyncAuthModule:
         Args:
             code: SMS or TOTP verification code (6-digit string).
             save_device: Whether to save device for future logins.
-
-        Returns:
-            True if login successful and session validated.
 
         Raises:
             ValidationError: If the code is empty.
@@ -347,7 +337,7 @@ class AsyncAuthModule:
 
         await self._submit_2fa_code(code)
 
-        return await self.validate_session()
+        await self._check_session()
 
     async def _submit_2fa_code(self, code: str) -> None:
         """Submit 2FA code through the web interface.
@@ -423,21 +413,41 @@ class AsyncAuthModule:
 
     @auth_operation("validate_session")
     async def validate_session(self) -> bool:
-        """Validate current session by loading a protected page.
+        """Ask Fidelity whether the current session is still logged in.
+
+        Returns:
+            True if it is. False if there is no session to use: Fidelity ended
+            it, or no browser is open. The authentication state is then cleared;
+            an open browser stays open.
+
+        Raises:
+            AuthenticationError: If validation fails.
+            BrowserError: If loading the page or reading its cookies fails.
+        """
+        if self.browser.context is None:
+            self.clear_authentication()
+            return False
+        try:
+            await self._check_session()
+        except SessionExpiredError:
+            return False
+        return True
+
+    async def _check_session(self) -> None:
+        """Check the session by loading a protected page.
 
         Navigates to the portfolio summary, checks it did not redirect to
         login, and checks that the FC session cookie has a value. On success,
         marks the session authenticated, records last_validated_at and sets
         expires_at to None: FC is a session cookie, with no expiry to track.
 
-        Returns:
-            True if session is valid and authenticated.
+        Not decorated: an ended session is an answer to some callers, and the
+        decorator would log it as an error before they could say so.
 
         Raises:
             SessionExpiredError: If the page redirects to login, or the FC
                 cookie is missing or empty. Either also clears the
                 authentication state.
-            AuthenticationError: If validation fails in another way.
             BrowserError: If loading the page or reading its cookies fails.
         """
         try:
@@ -465,8 +475,6 @@ class AsyncAuthModule:
             # Cookie exists and is valid - update session data
             self._session_data.is_authenticated = True
             self._session_data.last_validated_at = datetime.now(UTC)
-
-            return True
         except SessionExpiredError:
             self.clear_authentication()
             raise
@@ -482,10 +490,10 @@ class AsyncAuthModule:
             session_data: Previously saved SessionData object to restore.
 
         Returns:
-            True if session restoration and validation successful.
+            True if the session is restored and logged in. False if Fidelity no
+            longer accepts it; the browser is then closed and the login forgotten.
 
         Raises:
-            SessionExpiredError: If Fidelity ended the restored session.
             AuthenticationError: If the restore fails in another way.
             BrowserError: If browser startup with restored state fails.
         """
@@ -499,8 +507,11 @@ class AsyncAuthModule:
                 fingerprint=(session_data.metadata or {}).get(FINGERPRINT_METADATA_KEY),
             )
 
-            # Validate the restored session
-            return await self.validate_session()
+            await self._check_session()
+        except SessionExpiredError:
+            await self.browser.close()
+            return False
         except Exception:
             await self.browser.close()
             raise
+        return True

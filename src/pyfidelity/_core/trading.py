@@ -3,6 +3,7 @@
 Handles order placement, order management, and trading operations.
 """
 
+import dataclasses
 import json
 import re
 from datetime import UTC, datetime
@@ -11,10 +12,20 @@ from typing import cast
 
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+from pyfidelity._core import _page_fetch
+from pyfidelity._core.browser import AsyncBrowserManager
 from pyfidelity._pages import preview, session, ticket
+from pyfidelity._redaction import dialog_text_without_numbers, mask_account
 from pyfidelity._settings import DEFAULT_ELEMENT_TIMEOUT_MS, DEFAULT_PAGE_LOAD_TIMEOUT_MS
-from pyfidelity.core import _page_fetch
-from pyfidelity.core.browser import AsyncBrowserManager
+from pyfidelity._utils._json_values import at_least_two_places, object_or_empty
+from pyfidelity._utils.exception_handlers import browser_operation, trading_operation
+from pyfidelity._utils.logging import get_logger
+from pyfidelity._utils.validators import (
+    validate_account_number,
+    validate_price,
+    validate_quantity,
+    validate_symbol,
+)
 from pyfidelity.exceptions import (
     OrderRejectedError,
     OrderRejection,
@@ -22,21 +33,8 @@ from pyfidelity.exceptions import (
     TradingError,
     TradingPageChangedError,
     ValidationError,
-    dialog_text_without_numbers,
-    mask_account,
 )
-from pyfidelity.models.order import Order, OrderAction, OrderType
-from pyfidelity.utils._json_values import at_least_two_places, object_or_empty
-from pyfidelity.utils.exception_handlers import browser_operation, trading_operation
-from pyfidelity.utils.logging import get_logger
-from pyfidelity.utils.validators import (
-    validate_account_number,
-    validate_order_action,
-    validate_order_type,
-    validate_price,
-    validate_quantity,
-    validate_symbol,
-)
+from pyfidelity.models.order import Order, OrderAction, OrderOutcome, OrderResult, OrderType
 
 logger = get_logger(__name__)
 
@@ -178,7 +176,7 @@ class AsyncTradingModule:
                 action=OrderAction.BUY,
                 order_type=OrderType.MARKET,
             )
-            executed_order = await trading.place_order(order)
+            result = await trading.place_order(order)
     """
 
     def __init__(self, browser_manager: AsyncBrowserManager):
@@ -190,19 +188,20 @@ class AsyncTradingModule:
         self.browser = browser_manager
 
     @trading_operation("place_order")
-    async def place_order(self, order: Order) -> Order:
+    async def place_order(self, order: Order) -> OrderResult:
         """Place a trading order with comprehensive validation and execution.
 
         Handles complete order placement flow including validation, account selection,
         symbol lookup, order type configuration, preview validation, and execution.
-        A dry order is simulated: it stops after the preview.
+        A dry order stops after the preview. `order` is never changed.
 
         Args:
             order: Order object containing all order parameters including account,
                   symbol, quantity, action, type, and optional configurations.
 
         Returns:
-            Order object updated with execution details and timestamps.
+            What was done, with `order` as its `request` and apart from it what went on
+            the trade ticket.
 
         Raises:
             ValidationError: If an order parameter is invalid, a limit order has no
@@ -217,8 +216,7 @@ class AsyncTradingModule:
             BrowserError: If browser operations fail; BrowserTimeoutError when one
                 times out. With `dry=False` the order may have been placed.
         """
-        # Validate the order request
-        self._validate_order_request(order)
+        checked = self._validate_order_request(order)
 
         # Ends before the Place Order click: see reports_expired_session()
         with _page_fetch.reports_expired_session(self.browser, operation="place_order"):
@@ -231,95 +229,90 @@ class AsyncTradingModule:
             _page_fetch.check_signed_in(self.browser.url, operation="place_order")
 
             # Select account
-            await self._select_account(order.account_number)
+            await self._select_account(checked.account_number)
 
             # Enter symbol and get quote
-            last_price = await self._enter_symbol_and_get_quote(order.symbol)
+            last_price = await self._enter_symbol_and_get_quote(checked.symbol)
 
-            if last_price < Decimal("1.00") and order.order_type != OrderType.LIMIT:
+            if last_price < Decimal("1.00") and checked.order_type != OrderType.LIMIT:
                 raise ValidationError(
                     "A stock under $1.00 can't be traded with a market order; use a limit order",
                     operation="place_order",
-                    context={"symbol": order.symbol, "last_price": str(last_price)},
+                    context={"symbol": checked.symbol, "last_price": str(last_price)},
                 )
 
             # Detect which UI version Fidelity is serving and use appropriate methods
             if await self._is_new_ui():
-                await self._set_order_action(order.action)
-                await self._set_quantity(order.quantity)
-                await self._set_order_type_and_price(
-                    order.order_type,
-                    order.limit_price if order.order_type == OrderType.LIMIT else None,
+                await self._set_order_action(checked.action)
+                await self._set_quantity(checked.quantity)
+                entered_limit_price = await self._set_order_type_and_price(
+                    checked.order_type,
+                    checked.limit_price if checked.order_type == OrderType.LIMIT else None,
                 )
             else:
-                await self._old_set_order_action(order.action)
-                await self._old_set_quantity(order.quantity)
-                await self._old_set_order_type_and_price(
-                    order.order_type,
-                    order.limit_price if order.order_type == OrderType.LIMIT else None,
+                await self._old_set_order_action(checked.action)
+                await self._old_set_quantity(checked.quantity)
+                entered_limit_price = await self._old_set_order_type_and_price(
+                    checked.order_type,
+                    checked.limit_price if checked.order_type == OrderType.LIMIT else None,
                 )
 
             # Preview the order
             await self._preview_order()
 
             # Validate the preview
-            await self._validate_order_preview(order)
+            await self._validate_order_preview(checked)
 
-        # Execute or simulate the order
-        if not order.dry:
-            await self._execute_order(order)
-        else:
-            # Simulate successful execution
-            order.executed = True
-            order.executed_at = datetime.now(UTC)
+        placed_at = None if checked.dry else await self._execute_order()
 
-        return order
+        return OrderResult(
+            request=order,
+            outcome=OrderOutcome.PREVIEWED if placed_at is None else OrderOutcome.PLACED,
+            entered_order_type=checked.order_type,
+            entered_limit_price=entered_limit_price,
+            placed_at=placed_at,
+            confirmation_number=None,
+        )
 
-    def _validate_order_request(self, order: Order) -> None:
-        """Validate order request parameters comprehensively.
-
-        Performs complete validation of order parameters including account number,
-        symbol format, quantity, action, order type, and limit price requirements.
+    def _validate_order_request(self, order: Order) -> Order:
+        """Check an order's values and put them in the form the trade ticket takes.
 
         Args:
-            order: Order object to validate.
+            order: The order as asked. It isn't changed.
+
+        Returns:
+            A copy with the account number, symbol, quantity and, for a limit order, limit
+            price normalized.
 
         Raises:
-            ValidationError: If any order parameter is invalid, or a limit order has
-                no price.
+            ValidationError: If a value is invalid, or a limit order has no price.
         """
-        # Validate not already executed
-        if order.executed:
-            raise ValidationError("Order already executed")
-
-        # Validate account number
-        order.account_number = validate_account_number(order.account_number)
-
-        # Validate symbol
-        order.symbol = validate_symbol(order.symbol)
-
-        # Validate quantity
-        order.quantity = validate_quantity(order.quantity)
-
-        # Validate action
-        order.action = validate_order_action(order.action)
-
-        # Validate type
-        order.order_type = validate_order_type(order.order_type)
+        account_number = validate_account_number(order.account_number)
+        symbol = validate_symbol(order.symbol)
+        quantity = validate_quantity(order.quantity)
 
         # Validate dry at runtime too: a truthy non-bool (e.g. "false") must not
         # reach a live order.
         if not isinstance(order.dry, bool):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise ValidationError(f"Invalid dry: {order.dry}")
 
-        # Check limit price provided if type is limit order
+        limit_price = order.limit_price
         if order.order_type == OrderType.LIMIT:
-            if order.limit_price is None or order.limit_price == 0:
+            # is_zero(), as comparing a signaling NaN with 0 raises InvalidOperation.
+            if limit_price is None or limit_price.is_zero():
                 raise ValidationError(
                     "Invalid order: limit_price must be set for limit orders",
                     operation="validate_order_request",
                 )
-            order.limit_price = validate_price(order.limit_price)
+            limit_price = validate_price(limit_price)
+
+        return dataclasses.replace(
+            order,
+            account_number=account_number,
+            symbol=symbol,
+            quantity=quantity,
+            limit_price=limit_price,
+        )
 
     async def _select_account(self, account_number: str) -> None:
         """Select the trading account from the trade ticket's account dropdown.
@@ -492,7 +485,9 @@ class AsyncTradingModule:
         await self.browser.click(ticket.OLD_QUANTITY_CONTAINER)
         await self.browser.fill(ticket.QUANTITY_INPUT, quantity_str)
 
-    async def _set_order_type_and_price(self, order_type: OrderType, price: Decimal | None) -> None:
+    async def _set_order_type_and_price(
+        self, order_type: OrderType, price: Decimal | None
+    ) -> Decimal | None:
         """Set the order type and limit price if applicable.
 
         Configures order type (market or limit) and sets limit price
@@ -501,6 +496,9 @@ class AsyncTradingModule:
         Args:
             order_type: OrderType enum value (MARKET or LIMIT).
             price: Limit price for limit orders, None for market orders.
+
+        Returns:
+            The limit price as typed, or None for a market order.
 
         Raises:
             ValidationError: If the order type is unknown, or a limit order has no price.
@@ -513,22 +511,22 @@ class AsyncTradingModule:
             formatted_price = f"{price:.2f}" if price > MIN_TWO_DECIMAL_PRICE else f"{price:.4f}"
             await self.browser.click(ticket.LIMIT_PRICE_CONTAINER)
             await self.browser.fill(ticket.LIMIT_PRICE_INPUT, formatted_price)
+            return Decimal(formatted_price)
 
-        elif order_type == OrderType.MARKET:
+        if order_type == OrderType.MARKET:
             # Set market order
             await self.browser.click(ticket.ORDER_TYPE_MARKET)
+            return None
 
-        else:
-            # Unknown order type
-            raise ValidationError(
-                f"Unknown order type: {order_type}",
-                operation="_set_order_type_and_price",
-                context={"order_type": str(order_type)},
-            )
+        raise ValidationError(
+            f"Unknown order type: {order_type}",
+            operation="_set_order_type_and_price",
+            context={"order_type": str(order_type)},
+        )
 
     async def _old_set_order_type_and_price(
         self, order_type: OrderType, price: Decimal | None
-    ) -> None:
+    ) -> Decimal | None:
         """Set the order type and limit price if applicable.
 
         Configures order type (market or limit) and sets limit price
@@ -537,6 +535,9 @@ class AsyncTradingModule:
         Args:
             order_type: OrderType enum value (MARKET or LIMIT).
             price: Limit price for limit orders, None for market orders.
+
+        Returns:
+            The limit price as typed, or None for a market order.
 
         Raises:
             ValidationError: If the order type is unknown, or a limit order has no price.
@@ -553,19 +554,19 @@ class AsyncTradingModule:
             formatted_price = f"{price:.2f}" if price > MIN_TWO_DECIMAL_PRICE else f"{price:.4f}"
 
             await self.browser.fill(ticket.OLD_LIMIT_PRICE_INPUT, formatted_price)
+            return Decimal(formatted_price)
 
-        elif order_type == OrderType.MARKET:
+        if order_type == OrderType.MARKET:
             # Set market order
             await self.browser.click(ticket.OLD_ORDER_TYPE_DROPDOWN)
             await self.browser.click(ticket.OLD_MARKET_ORDER_OPTION)
+            return None
 
-        else:
-            # Unknown order type
-            raise ValidationError(
-                f"Unknown order type: {order_type}",
-                operation="_old_set_order_type_and_price",
-                context={"order_type": str(order_type)},
-            )
+        raise ValidationError(
+            f"Unknown order type: {order_type}",
+            operation="_old_set_order_type_and_price",
+            context={"order_type": str(order_type)},
+        )
 
     async def _preview_order(self) -> None:
         """Preview the order before execution.
@@ -583,7 +584,7 @@ class AsyncTradingModule:
         checks for various error conditions that would prevent execution.
 
         Args:
-            order: Original order object to validate against preview.
+            order: The order as _validate_order_request() returns it.
 
         Raises:
             OrderRejectedError: If the preview refuses the order or shows a foreign
@@ -684,14 +685,11 @@ class AsyncTradingModule:
                 operation="check_for_order_errors",
             )
 
-    async def _execute_order(self, order: Order) -> None:
-        """Execute the order and update order status.
+    async def _execute_order(self) -> datetime:
+        """Click Place Order and wait for Fidelity's confirmation.
 
-        Clicks place order button, waits for execution confirmation,
-        and updates the order object with execution timestamp.
-
-        Args:
-            order: Order object to update with execution details.
+        Returns:
+            When the confirmation showed, in UTC.
 
         Raises:
             BrowserError: If browser operations fail.
@@ -714,8 +712,7 @@ class AsyncTradingModule:
             timeout_ms=_CONFIRMATION_TIMEOUT_MS,
         )
 
-        order.executed = True
-        order.executed_at = datetime.now(UTC)
+        return datetime.now(UTC)
 
     async def _quote_token(self, symbol: str) -> str:
         """Fetch the CSRF token the trade ticket's quote request needs.

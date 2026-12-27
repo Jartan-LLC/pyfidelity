@@ -37,19 +37,33 @@ credentials.
 import asyncio
 from pathlib import Path
 
-from pyfidelity import FidelityAsyncClient
+from pyfidelity import (
+    AppNotificationRequiredError,
+    FidelityAsyncClient,
+    SMSCodeRequiredError,
+    TOTPCodeRequiredError,
+)
 
 
 async def main():
     async with FidelityAsyncClient(session_file_path=Path("session.json")) as client:
-        await client.login("username", "password", save_session=True)
-        for account in await client.get_accounts():
+        if not await client.load_session():
+            try:
+                await client.login("username", "password")
+            except AppNotificationRequiredError:
+                input("Approve the notification on your device, then press Enter")
+                await client.confirm_2fa()
+            except (SMSCodeRequiredError, TOTPCodeRequiredError):
+                await client.submit_2fa(input("Enter the code: "))
+        for account in await client.get_simple_accounts():
             print(account.account_number, account.total_value)
 
 
 asyncio.run(main())
 ```
 
-A login can stop for two-factor authentication by raising `AppNotificationRequiredError`,
-`SMSCodeRequiredError` or `TOTPCodeRequiredError`. The README's Usage section shows how to
-answer each one, restore a saved session, and place an order.
+`load_session()` returns `False` on a first run, and when Fidelity no longer accepts the saved
+session. The login then saves a new one to the file. A login can stop for two-factor
+authentication, which the three exceptions report.
+
+The README's Usage section also shows how to place an order.

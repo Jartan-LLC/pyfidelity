@@ -8,8 +8,8 @@ import pytest
 import pytest_asyncio
 
 from pyfidelity import AuthenticationError, FidelityAsyncClient
-from pyfidelity.exceptions import mask_account
-from pyfidelity.utils.logging import get_logger
+from pyfidelity._redaction import mask_account
+from pyfidelity._utils.logging import get_logger
 
 logger = get_logger(__name__)
 
@@ -44,9 +44,8 @@ async def _create_authenticated_client(headless: bool = True) -> FidelityAsyncCl
         FidelityAsyncClient: Fully authenticated client
 
     Raises:
-        SessionStateError: If there is no saved session
-        SessionExpiredError: If Fidelity ended the saved session
-        AuthenticationError: If session restoration fails in another way
+        AuthenticationError: If there is no saved session Fidelity accepts, or its
+            restoration fails
     """
 
     client = await FidelityAsyncClient.open(headless=headless, session_file_path=SESSION_PATH)

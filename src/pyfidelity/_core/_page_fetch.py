@@ -27,8 +27,8 @@ from urllib.parse import urlsplit
 
 from playwright.async_api import Error as PlaywrightError
 
+from pyfidelity._core.browser import AsyncBrowserManager
 from pyfidelity._pages import session
-from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import (
     BrowserError,
     BrowserTimeoutError,
