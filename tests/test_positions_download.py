@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import ANY, AsyncMock, Mock, call
+from urllib.parse import quote
 
 import pytest
 
@@ -56,21 +57,26 @@ def write_as_playwright_does(path: Path, content: bytes) -> None:
 class FakeDownload:
     """A download that writes `content`, then does what `then` says.
 
-    `saved_to` is the path it was given.
+    `saved_to` is the path it was given; `steps` names save_as() and delete() as they are called.
     """
 
     def __init__(self, content: bytes, then: Callable[[], Awaitable[object]] | None = None) -> None:
         self.url = f"{ADDRESS}?account={ACCOUNT}&key=planted-query#planted-fragment"
         self.suggested_filename = "Portfolio_Positions.csv"
         self.saved_to = Path()
+        self.steps: list[str] = []
         self._content = content
         self._then = then
 
     async def save_as(self, path: Path) -> None:
+        self.steps.append("save_as")
         self.saved_to = path
         write_as_playwright_does(path, self._content)
         if self._then:
             await self._then()
+
+    async def delete(self) -> None:
+        self.steps.append("delete")
 
 
 def browser_with(download: FakeDownload) -> Any:
@@ -140,6 +146,14 @@ async def test_a_good_read_leaves_nothing_behind(shared_temp: Path):
     assert list(await AsyncAccountModule(browser_with(download)).get_positions()) == [ACCOUNT]
 
     assert_removed(download, shared_temp)
+
+
+async def test_playwrights_copy_is_deleted_once_the_file_is_saved():
+    download = FakeDownload(positions_file())
+
+    await AsyncAccountModule(browser_with(download)).get_positions()
+
+    assert download.steps == ["save_as", "delete"]
 
 
 async def test_a_failed_save_leaves_nothing_behind(shared_temp: Path):
@@ -354,8 +368,26 @@ async def test_no_record_holds_the_files_text_or_the_addresss_query(
         assert planted not in logged
 
     messages = [r.getMessage() for r in records]
-    assert [m for m in messages if m.endswith(f"url={ADDRESS}")]
+    assert [m for m in messages if m.endswith("url scheme=https, host=digital.fidelity.com")]
     assert [m for m in messages if m.endswith(f"length={len(text)}, lines={len(lines)}")]
+
+
+async def test_no_record_holds_a_file_carried_in_the_download_address(
+    caplog: pytest.LogCaptureFixture,
+):
+    text = f"{HEADER}\n{PLANTED_ROW}\n"
+    download = FakeDownload(text.encode())
+    download.url = f"data:text/csv;charset=utf-8,{quote(text)}"
+
+    with caplog.at_level(logging.DEBUG, logger="pyfidelity"):
+        await AsyncAccountModule(browser_with(download)).get_positions()
+
+    records = [r for r in caplog.records if r.name.startswith("pyfidelity")]
+    logged = "\n".join(logging.Formatter().format(r) + str(r.__dict__) for r in records)
+    for planted in PLANTED:
+        assert planted not in logged
+        assert quote(planted) not in logged
+    assert [r for r in records if r.getMessage().endswith("url scheme=data, host=None")]
 
 
 async def test_one_debug_record_counts_the_rows_and_the_unreadable_cells(

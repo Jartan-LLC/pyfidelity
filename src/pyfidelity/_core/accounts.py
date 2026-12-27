@@ -12,6 +12,7 @@ from decimal import Decimal
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import NamedTuple, cast
+from urllib.parse import urlsplit
 
 from pyfidelity._core import _page_fetch
 from pyfidelity._core.browser import AsyncBrowserManager
@@ -414,6 +415,10 @@ def _is_skipped_on_purpose(account_cell: str, symbol_cell: str | None) -> bool:
     )
 
 
+# Characters of an amount, which no account type has.
+_SHIFTED_TYPE = re.compile(r"[\d$%]")
+
+
 def _damaged_row(line: int, problem: str) -> AccountError:
     return AccountError(
         f"Line {line} of Fidelity's positions download {problem}",
@@ -547,16 +552,22 @@ class AsyncAccountModule:
                 logger.debug("download_positions_csv: download_callback - click completed")
 
             download = await self.browser.expect_download(download_callback)
+            # The rest of the URL can hold the file itself, as a data: URL does.
+            address = urlsplit(download.url)
             logger.debug(
-                "download_positions_csv: Download received - suggested_filename=%s, url=%s",
+                "download_positions_csv: Download received - suggested_filename=%s, "
+                "url scheme=%s, host=%s",
                 download.suggested_filename,
-                url_without_query(download.url),
+                address.scheme,
+                address.hostname,
             )
 
         with tempfile.TemporaryDirectory(prefix="pyfidelity-") as private_directory:
             positions_csv = Path(private_directory) / "positions.csv"
             with _page_fetch.reports_expired_session(self.browser, operation=operation):
                 await download.save_as(positions_csv)
+                # Playwright keeps its own copy until the browser closes.
+                await download.delete()
             received_at = datetime.now(UTC)
             csv_content = await asyncio.to_thread(_read_as_owner_only, positions_csv)
 
@@ -604,8 +615,11 @@ class AsyncAccountModule:
                     csv_reader.line_num,
                     "lacks cells: the file was cut off, or isn't the positions file",
                 )
-            # DictReader puts the cells of a long row under None.
-            if any(cell.strip() for cell in csv_row.get(None, [])):
+            # DictReader puts the cells of a long row under None. A row shifted by one comma
+            # whose Type cell was blank has nothing there, but an amount in its Type cell.
+            if any(cell.strip() for cell in csv_row.get(None, [])) or _SHIFTED_TYPE.search(
+                row["Type"]
+            ):
                 raise _damaged_row(
                     csv_reader.line_num,
                     "has text beyond its last column: its values may be in the wrong columns",

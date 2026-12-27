@@ -64,6 +64,13 @@ def response(status: int = 200, text: str = "{}", url: str = URL) -> FetchRespon
     return FetchResponse(status=status, content_type="application/json", url=url, text=text)
 
 
+def test_a_responses_repr_leaves_out_its_body():
+    shown = repr(response(text='{"acctNum": "Z12345678"}'))
+
+    assert "Z12345678" not in shown
+    assert "status=200" in shown
+
+
 @pytest.mark.asyncio
 async def test_fetch_posts_a_body_and_returns_the_response():
     """A call with a body is a POST; the response comes back as the page saw it."""

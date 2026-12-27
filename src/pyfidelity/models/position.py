@@ -41,8 +41,9 @@ class Position:
     the download's order. Nothing tells them apart; add them up by symbol.
 
     Attributes:
-        account_number: The account's number, equal to `Account.account_number`. Match
-            positions to accounts by this field.
+        account_number: The account's number, in capitals and without surrounding spaces.
+            Match positions to accounts by this field against `Account.account_number` put in
+            the same form, as get_accounts() does.
         account_name: The account's name in the download's own casing, which can differ from
             `Account.account_name`. "" if blank.
         symbol: The symbol in capitals, without the ``**`` that marks a core position. "" if

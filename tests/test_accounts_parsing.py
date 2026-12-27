@@ -442,6 +442,13 @@ def test_header_case_is_ignored():
             "Line 3 .* beyond its last column",
             id="unquoted-comma",
         ),
+        pytest.param(
+            full_row(
+                symbol="PLNTD", current_value="$1,500.00", total_cost_basis="$1000.00", type=""
+            ),
+            "Line 3 .* beyond its last column",
+            id="unquoted-comma-and-blank-type",
+        ),
     ],
 )
 def test_a_damaged_position_row_raises_with_its_line_and_none_of_its_text(row: str, message: str):
