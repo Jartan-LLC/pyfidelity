@@ -48,7 +48,6 @@ PARTS: dict[str, set[str]] = {
         "FidelityAsyncClient.is_authenticated",
         "FidelityAsyncClient.load_session",
         "FidelityAsyncClient.login",
-        "FidelityAsyncClient.open",
         "FidelityAsyncClient.save_session",
         "FidelityAsyncClient.session_file_path",
         "FidelityAsyncClient.submit_2fa",
@@ -779,7 +778,6 @@ CALLS_WITH_AN_OPTION = dict(calls_with_an_option())
 def test_the_calls_with_an_option_are_found():
     assert CALLS_WITH_AN_OPTION.keys() >= {
         "FidelityAsyncClient",
-        "open",
         "login",
         "confirm_2fa",
         "submit_2fa",
@@ -792,6 +790,12 @@ def test_an_option_cannot_be_passed_by_position(call: Callable[..., object]):
 
     with pytest.raises(TypeError, match="positional argument"):
         call(*("x" for _ in required), True)
+
+
+def test_open_is_gone():
+    """It only built the client, so the constructor is the one way to create it (#146)."""
+    assert not hasattr(FidelityAsyncClient, "open")
+    assert "FidelityAsyncClient.open(" not in (SNAPSHOT / "client_session.txt").read_text("utf-8")
 
 
 # --- The docs ---

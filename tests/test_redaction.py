@@ -26,6 +26,7 @@ import pyfidelity
 import pyfidelity.exceptions
 from pyfidelity._core.auth import AsyncAuthModule
 from pyfidelity._core.browser import AsyncBrowserManager
+from pyfidelity._core.session import SessionData
 from pyfidelity._core.trading import AsyncTradingModule
 from pyfidelity._pages import preview
 from pyfidelity._redaction import url_without_query
@@ -575,7 +576,8 @@ async def test_failed_goto_shows_its_target_url_without_its_query(
     assert excinfo.value.context["target_url"] == URL
 
 
-def test_unreadable_session_warning_names_the_file_and_error_class(
+@pytest.mark.asyncio
+async def test_unreadable_session_warning_names_the_file_and_error_class(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ):
     session_file = tmp_path / "private-dir" / "fidelity_session.json"
@@ -584,12 +586,23 @@ def test_unreadable_session_warning_names_the_file_and_error_class(
     client = FidelityAsyncClient(session_file_path=session_file)
 
     with caplog.at_level(logging.WARNING):
-        assert client._saved_device() == (None, None)
+        assert await client._saved_device() == (None, None)
 
     (record,) = pyfidelity_records(caplog)
     assert (
         record.getMessage()
         == "Ignoring unreadable session file fidelity_session.json: JSONDecodeError"
+    )
+
+
+def auth_with_a_session() -> Mock:
+    session = SessionData(username=USERNAME, browser_state={}, fingerprint=None)
+    return Mock(
+        is_authenticated=True,
+        check_credentials=AsyncMock(return_value=(USERNAME, PASSWORD)),
+        read_open_device=AsyncMock(return_value=None),
+        login=AsyncMock(),
+        get_current_session_data=AsyncMock(return_value=session),
     )
 
 
@@ -599,19 +612,19 @@ async def test_failed_save_on_close_warning_names_the_error_class(
 ):
     session_file = tmp_path / "private-dir" / "fidelity_session.json"
     client = FidelityAsyncClient(session_file_path=session_file)
-    client._auth = Mock(is_authenticated=True)
+    client._auth = auth_with_a_session()
     client._browser = Mock(context=object(), close=AsyncMock())
-    client._session_file_in_use = True
+    client._keep_session = True
     denied = PermissionError(13, "Permission denied", str(session_file))
 
     with (
-        patch.object(client, "save_session", AsyncMock(side_effect=denied)),
+        patch("tempfile.mkstemp", side_effect=denied),
         caplog.at_level(logging.WARNING),
     ):
         await client.close()
 
     (record,) = pyfidelity_records(caplog)
-    assert record.getMessage() == "Could not save session on close: PermissionError"
+    assert record.getMessage() == "Could not save session on close: SessionStateError"
 
 
 @pytest.mark.asyncio
@@ -620,14 +633,14 @@ async def test_failed_save_after_a_login_warning_names_the_error_class(
 ):
     session_file = tmp_path / "private-dir" / "fidelity_session.json"
     client = FidelityAsyncClient(session_file_path=session_file)
-    client._auth = Mock(login=AsyncMock())
+    client._auth = auth_with_a_session()
     denied = PermissionError(13, "Permission denied", str(session_file))
 
     with (
-        patch.object(client, "save_session", AsyncMock(side_effect=denied)),
+        patch("tempfile.mkstemp", side_effect=denied),
         caplog.at_level(logging.WARNING),
     ):
         await client.login(USERNAME, PASSWORD)
 
     (record,) = pyfidelity_records(caplog)
-    assert record.getMessage() == "Logged in, but could not save the session: PermissionError"
+    assert record.getMessage() == "Logged in, but could not save the session: SessionStateError"

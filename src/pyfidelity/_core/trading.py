@@ -205,7 +205,8 @@ class AsyncTradingModule:
 
         Raises:
             ValidationError: If an order parameter is invalid, a limit order has no
-                limit price, or a market order is for a stock under $1.00.
+                limit price, a market order has a `limit_price`, or a market order is
+                for a stock under $1.00.
             SessionExpiredError: If Fidelity ended the session before the order was
                 submitted; nothing was placed.
             OrderRejectedError: If Fidelity's preview refuses the order or shows a
@@ -285,7 +286,8 @@ class AsyncTradingModule:
             price normalized.
 
         Raises:
-            ValidationError: If a value is invalid, or a limit order has no price.
+            ValidationError: If a value is invalid, a limit order has no price, or a
+                market order has one.
         """
         account_number = validate_account_number(order.account_number)
         symbol = validate_symbol(order.symbol)
@@ -305,6 +307,12 @@ class AsyncTradingModule:
                     operation="validate_order_request",
                 )
             limit_price = validate_price(limit_price)
+        elif limit_price is not None:
+            raise ValidationError(
+                "Invalid order: a market order takes no limit_price; "
+                "use a limit order or leave the price out",
+                operation="validate_order_request",
+            )
 
         return dataclasses.replace(
             order,

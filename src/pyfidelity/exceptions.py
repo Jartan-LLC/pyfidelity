@@ -65,7 +65,11 @@ class SessionExpiredError(AuthenticationError):
 
 
 class SessionStateError(AuthenticationError):
-    """There is no session to use or save: log in, or set `session_file_path`."""
+    """There is no session to use or save, or its file can't be used.
+
+    Log in, or set `session_file_path`. If the session file can't be read, written or
+    deleted, `__cause__` says why.
+    """
 
 
 class InvalidCredentialsError(AuthenticationError):

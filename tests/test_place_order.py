@@ -130,6 +130,8 @@ async def test_an_order_changed_to_another_type_is_refused(field: str, value: ob
         ),
         {"limit_price": None},
         {"symbol": "not a symbol"},
+        {"symbol": ""},
+        {"account_number": ""},
     ],
     ids=str,
 )
@@ -141,6 +143,31 @@ async def test_a_value_no_ticket_takes_is_refused_before_the_browser_is_used(
 
     with pytest.raises(ValidationError):
         await client_on(browser).place_order(order)
+
+    assert browser.mock_calls == []
+
+
+@pytest.mark.parametrize("limit_price", ["5", "0", "NaN"])
+async def test_a_market_order_with_a_limit_price_is_refused_before_the_browser_is_used(
+    limit_price: str,
+):
+    browser = ticket_through_the_preview()
+
+    with pytest.raises(ValidationError) as excinfo:
+        await client_on(browser).place_order(market_buy(limit_price=Decimal(limit_price)))
+
+    message = str(excinfo.value)
+    assert "limit_price" in message
+    assert "limit order" in message
+    assert browser.mock_calls == []
+
+
+@pytest.mark.parametrize("dry", ["false", "", 1, 0, None], ids=repr)
+async def test_a_dry_that_is_no_bool_is_refused_before_the_browser_is_used(dry: Any):
+    browser = ticket_through_the_preview()
+
+    with pytest.raises(ValidationError, match="Invalid dry"):
+        await client_on(browser).place_order(market_buy(dry=dry))
 
     assert browser.mock_calls == []
 
@@ -222,11 +249,10 @@ async def test_the_result_holds_the_price_typed_apart_from_the_one_asked(
 async def test_a_market_order_enters_no_limit_price(old: bool):
     browser = ticket_through_the_preview(old=old)
 
-    result = await client_on(browser).place_order(market_buy(limit_price=Decimal("150.25")))
+    result = await client_on(browser).place_order(market_buy())
 
     assert result.entered_order_type is OrderType.MARKET
     assert result.entered_limit_price is None
-    assert result.request.limit_price == Decimal("150.25")
 
 
 async def test_the_result_holds_the_order_as_asked():

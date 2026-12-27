@@ -16,12 +16,12 @@ The PyFidelity library is structured as an async-first client library for intera
 - **AsyncBrowserManager** (`_core/browser.py`) - Browser automation: Camoufox, driven through Playwright
 - **AsyncAccountModule** (`_core/accounts.py`) - Account data retrieval and processing
 - **AsyncTradingModule** (`_core/trading.py`) - Order placement and price quotes
+- **SessionFile** (`_core/session.py`, private) - The session file: its format, reading, writing and deleting it
 - **Page fetch** (`_core/_page_fetch.py`, private) - Calls to Fidelity's endpoints with `fetch()` inside the logged-in page, checks on what came back, and the check for an ended session
 
 ### 3. Model Layer
 
 - **Data Models** (`models/`) - Structured data representations
-- **SessionData** (`_core/session.py`, private) - The session file's contents
 
 ### 4. Utility Layer
 
@@ -45,7 +45,8 @@ The PyFidelity library is structured as an async-first client library for intera
 **Primary Responsibilities**:
 
 - Main client interface for all library operations
-- Session lifecycle management through JSON file persistence
+- Session lifecycle management, including whether the session is saved before its browser closes
+- Choosing the device a login presents: the open browser's, else the session file's, else a new one
 - Coordination between core modules
 - High-level convenience methods for common operations
 
@@ -53,17 +54,32 @@ The PyFidelity library is structured as an async-first client library for intera
 
 - `__init__()` - Initialize client with browser and session configuration
 - `__aenter__()/__aexit__()` - Async context manager for resource cleanup
-- `login()` - Authenticate and establish session
+- `login()` - Authenticate and establish session, whatever state the client is in; replaces an open browser
 - `confirm_2fa()` - Handle app notification confirmation
 - `submit_2fa()` - Submit 2FA codes (SMS/TOTP)
-- `save_session()` - Persist session to JSON file
-- `load_session()` - Restore session from JSON file; False when there is none to use
+- `save_session()` - Write the session to the session file
+- `load_session()` - Restore the session from the session file; False when there is none to use. Replaces an open browser once the file has been read
+- `clear_session()` - Delete the session file; `close()` doesn't write it back. An open browser stays the same device
 - `validate_session()` - Ask Fidelity whether the client is still logged in
 - `get_accounts()` - Retrieve account information with positions
 - `get_simple_accounts()` - Get accounts without positions (faster)
 - `get_account_numbers()` - Get account numbers only, reading no balance
 - `get_positions()` - Get position data for accounts
-- `close()` - Save the session if its file is in use, close the browser and forget the login; does not log out on Fidelity's site
+- `close()` - Save the session if it is kept in the file, close the browser and forget the login; does not log out on Fidelity's site
+
+**The browser's lifetime**: a client has at most one browser.
+
+| Client state | Browser |
+|---|---|
+| New, or after `close()` | none |
+| Logged in | open |
+| 2FA wanted | open, on the 2FA page |
+| Session found expired by a data call or `validate_session()` | open: it still holds the device |
+| `login()` failed with anything but a 2FA request | none; refused input leaves it as it was |
+| `load_session()` returned False for a refused session, or raised after its file was read | none |
+| `load_session()` found no file or an unusable one | as it was |
+
+A failed `submit_2fa()` or `confirm_2fa()` leaves the browser open. An error elsewhere, or a cancelled call, can leave one open too; the next `login()`, `load_session()` or `close()` deals with it.
 
 **Dependencies**:
 
@@ -71,7 +87,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - `_core.auth.AsyncAuthModule` - For authentication operations
 - `_core.accounts.AsyncAccountModule` - For account operations
 - `_core.trading.AsyncTradingModule` - For order placement and price quotes
-- `_core.session.SessionData` - For session state management
+- `_core.session.SessionFile` - For the session file; `lasting_device()` for the device a login presents
 - `models.account.Account` - For account data structures
 - `models.position.Position` - For position data structures
 - `models.order.Order`, `models.order.OrderResult` - For the order it takes and the result it returns
@@ -88,28 +104,67 @@ The PyFidelity library is structured as an async-first client library for intera
 - Handle login flow automation with username/password
 - Manage 2FA flows (app notifications, SMS, TOTP)
 - Session validation (login redirect and FC cookie)
-- Browser state management for session persistence
+- Hold the username and whether Fidelity accepted the session when last checked
+- Capture a session to save, and restore a saved one
+- Close the open browser before a login or restore starts one, and after either fails
 
 **Key Methods**:
 
+- `check_credentials()` - Refuse an empty username or password before anything changes
+- `read_open_device()` - The open browser's state and fingerprint, or None if none is open or it can't be read
 - `login()` - Execute login sequence with credentials
+- `_end_browser()` - Forget the login and close the browser; an error in closing is logged, not raised
 - `_handle_2fa()` - Detect and initiate 2FA flows
 - `confirm_2fa()` - Complete app notification flow
 - `submit_2fa()` - Submit 2FA codes
 - `validate_session()` - Say whether the session is still logged in
 - `_check_session()` - Load the summary page and check the FC cookie; raises SessionExpiredError for an ended session
-- `get_current_session_data()` - Extract session state for persistence
-- `restore_from_session()` - Restore authentication from session data; False when Fidelity no longer accepts it
+- `get_current_session_data()` - Capture the username, browser state and fingerprint as `SessionData`
+- `restore_from_session()` - Start a browser with a `SessionData`; logged in only once Fidelity accepts it, False when it no longer does
 - `clear_authentication()` - Forget the login; does not touch the browser or log out on Fidelity's site
 
 **Dependencies**:
 
 - `_core.browser.AsyncBrowserManager` - For web automation
-- `_core.session.SessionData` - For session state persistence
+- `_core.session.SessionData` - For the session it captures and restores
 - `_pages.login`, `_pages.session` - For selectors and URLs
 - `_utils.validators.validate_non_empty_string` - For input validation
 - `_utils.exception_handlers.auth_operation` - For wrapping errors as AuthenticationError
 - `exceptions` - For authentication-specific errors
+
+#### SessionFile
+
+**File**: `src/pyfidelity/_core/session.py` (private)
+
+**Primary Responsibilities**:
+
+- Own the session file: no other module knows its format or touches it
+- Check the file's shape and version before returning anything from it
+- Turn every failure into a `SessionStateError` that holds none of the file's content
+- Expand a leading `~` in the path
+
+**Key Components**:
+
+- `SessionData` dataclass - What the file holds: username, browser state (Playwright's storage state) and Camoufox fingerprint
+- `SessionFile.read()` - The saved session, or None if there is no file
+- `SessionFile.write()` - Replace the file through a temporary one, readable and writable by its owner only
+- `SessionFile.delete()` - Delete the file if there is one
+- `lasting_device()` - The cookies and storage that outlast a browser restart, for a fresh login
+
+The file is a JSON object:
+
+| Key | Holds | When absent |
+|---|---|---|
+| `version` | `1`; any other value makes the file unusable | read as `1` |
+| `username` | text | unusable |
+| `browser_state` | an object with the lists `cookies` and `origins` | unusable |
+| `metadata` | an object with `camoufox_fingerprint`, an object | no fingerprint: a new one is generated |
+
+Other keys are ignored, so a file from 4.0.0-rc.1 restores.
+
+**Dependencies**:
+
+- `exceptions.SessionStateError` - For every failure
 
 #### AsyncBrowserManager
 
@@ -124,6 +179,7 @@ The PyFidelity library is structured as an async-first client library for intera
 
 **Key Methods**:
 
+- `is_open` - Whether a browser is open; `start()` then refuses
 - `start()` - Initialize browser with optional state restoration
 - `close()` - Clean browser shutdown and resource cleanup
 - `goto()` - Navigate to URLs with loading detection
@@ -150,6 +206,7 @@ The PyFidelity library is structured as an async-first client library for intera
 
 - Account and balance data from the transfer page's JSON request
 - Position data retrieval via CSV download
+- Refusing a download that holds nothing or has a damaged row
 - Data parsing and transformation to model objects
 - Account balance and metadata extraction
 
@@ -159,8 +216,8 @@ The PyFidelity library is structured as an async-first client library for intera
 - `get_simple_accounts()` - Get accounts without positions (faster)
 - `get_account_numbers()` - Get account numbers only, reading no balance
 - `get_positions()` - Download and parse positions CSV
-- `download_positions_csv()` - Download positions data
-- `_parse_positions_csv()` - Parse CSV into Position objects
+- `download_positions_csv()` - Download the positions CSV; returns its text and when it was received
+- `_parse_positions_csv()` - Parse CSV into Position objects, or raise when it holds none and skipped none on purpose
 - `_fetch_transfer_accounts()` - Fetch every account and its balances from the transfer page's account request
 
 **Dependencies**:
@@ -226,21 +283,6 @@ The PyFidelity library is structured as an async-first client library for intera
 - `OrderAction`, `OrderType` enums - Buy or sell, market or limit
 - `OrderResult` dataclass - What `place_order()` returns, frozen: the request, the outcome, the order type and limit price entered on the ticket, and when the order was placed
 - `OrderOutcome` enum - PREVIEWED or PLACED
-
-#### SessionData Model
-
-**File**: `src/pyfidelity/_core/session.py`
-
-**Primary Responsibilities**:
-
-- Session state container for persistence
-- Browser state storage (Playwright storage_state)
-- Authentication metadata and timestamps
-
-**Key Components**:
-
-- `SessionData` dataclass - Session persistence structure
-- Fields: username, timestamps, browser_state, authentication status
 
 ### Utility Layer
 
@@ -315,8 +357,14 @@ The [Exception Handling Development Guide](development/exception_handling.md) co
 
 ```text
 FidelityAsyncClient.login()
-├── FidelityAsyncClient._saved_device() [persistent cookies and fingerprint from the session file, if any]
+├── AsyncAuthModule.check_credentials() [ValidationError: nothing has changed]
+├── FidelityAsyncClient._save_before_closing() [as close() does]
+├── FidelityAsyncClient._login_device() [persistent cookies and storage, through lasting_device(), and the fingerprint]
+│   ├── AsyncAuthModule.read_open_device() [the open browser's device]
+│   └── FidelityAsyncClient._saved_device() [no open browser, or it can't be read]
+│       └── SessionFile.read() [an unusable file is logged as a warning and ignored]
 ├── AsyncAuthModule.login()
+│   ├── AsyncAuthModule._end_browser() [here, and again if the login fails with anything but a 2FA request]
 │   ├── AsyncBrowserManager.start(browser_state, fingerprint)
 │   ├── AsyncBrowserManager.goto(BASE_URL), then goto(LOGIN_URL)
 │   ├── AsyncBrowserManager.type_text() [username/password]
@@ -331,7 +379,7 @@ FidelityAsyncClient.login()
 │   │   ├── Raise SMSCodeRequiredError [after requesting the SMS code]
 │   │   └── Raise TwoFactorRequiredError [unknown 2FA page]
 │   └── AsyncAuthModule._check_session()
-└── FidelityAsyncClient._save_after_login() [unless save_session=False]
+└── FidelityAsyncClient._keep_after_login(save_session)
 ```
 
 ### 2FA Completion Flow
@@ -343,17 +391,18 @@ FidelityAsyncClient.submit_2fa()
 │   ├── AsyncBrowserManager.type_text() [SMS/TOTP code]
 │   ├── AsyncBrowserManager.click() [Continue or Submit button]
 │   └── AsyncAuthModule._check_session()
-└── FidelityAsyncClient._save_after_login() [unless save_session=False]
+└── FidelityAsyncClient._keep_after_login(save_session)
 
 FidelityAsyncClient.confirm_2fa()
 ├── AsyncAuthModule.confirm_2fa()
 │   ├── Raise SMSCodeRequiredError [notification not approved or timed out: requests an SMS code]
 │   └── AsyncAuthModule._check_session()
-└── FidelityAsyncClient._save_after_login() [unless save_session=False]
+└── FidelityAsyncClient._keep_after_login(save_session)
 
-FidelityAsyncClient._save_after_login()
-├── Return [no session_file_path]
-└── FidelityAsyncClient.save_session() [a failure is logged as a warning: Fidelity accepted the login]
+FidelityAsyncClient._keep_after_login(save_session)
+├── Set whether the session is kept in the file [save_session, and there is a session_file_path]
+├── Return [not kept]
+└── FidelityAsyncClient.save_session() [a failure is logged as a warning: Fidelity accepted the login; close() tries again]
 ```
 
 A login after which `_check_session()` finds no valid session raises SessionExpiredError.
@@ -365,21 +414,27 @@ FidelityAsyncClient.save_session()
 ├── AsyncAuthModule.get_current_session_data()
 │   ├── AsyncBrowserManager.get_state() [browser state]
 │   └── Return SessionData object
-├── Convert SessionData to JSON dict
-└── Write to a temporary file, then replace the session file (never left half-written)
+├── SessionFile.write() [a temporary file, then replace the session file (never left half-written)]
+└── Mark the session as kept in the file
 
 FidelityAsyncClient.load_session()
-├── Read JSON from session file
+├── SessionFile.read() [SessionStateError if the file can't be used]
 ├── Return False [no file: nothing in the client changes]
-├── Convert to SessionData object
-└── AsyncAuthModule.restore_from_session()
-    ├── AsyncBrowserManager.start(browser_state)
-    ├── AsyncAuthModule._check_session()
-    ├── Return True [restored and logged in]
-    └── AsyncBrowserManager.close(), return False [Fidelity no longer accepts the session]
+├── AsyncAuthModule.restore_from_session()
+│   ├── AsyncAuthModule._end_browser() [here, and again if the restore fails]
+│   ├── AsyncBrowserManager.start(browser_state, fingerprint)
+│   ├── AsyncAuthModule._check_session()
+│   ├── Return True [restored and logged in]
+│   └── AsyncAuthModule._end_browser(), return False [Fidelity no longer accepts the session]
+└── Mark the session as kept in the file [restored]
+
+FidelityAsyncClient.clear_session()
+├── Mark the session as not kept in the file
+└── SessionFile.delete()
 
 FidelityAsyncClient.close()
-├── FidelityAsyncClient.save_session() [if this client loaded or saved the session file and is authenticated]
+├── FidelityAsyncClient._save_before_closing()
+│   └── FidelityAsyncClient.save_session() [if the session is kept in the file, the browser is open and the client is authenticated; a failure is logged as a warning]
 ├── AsyncBrowserManager.close()
 └── AsyncAuthModule.clear_authentication() [even when closing the browser fails]
 ```
@@ -393,19 +448,24 @@ FidelityAsyncClient.get_accounts()
 │   │   ├── fetch() in the page: GET TRANSFER_URL [its HTML holds the CSRF token]
 │   │   │   └── AsyncBrowserManager.goto(TRANSFER_URL) [only off Fidelity's origin, or no token in the HTML]
 │   │   ├── fetch() in the page: POST TRANSFER_ELIGIBILITY_FROM_URL [every account and its balances]
-│   │   └── Map each account's balances to Decimal or None
+│   │   └── Map each account's balances to Decimal or None, and their time to balances_as_of
 │   ├── AsyncAccountModule.get_positions()
 │   │   ├── AsyncAccountModule.download_positions_csv()
 │   │   │   ├── AsyncBrowserManager.goto(SUMMARY_URL), then check for the login page
 │   │   │   ├── AsyncBrowserManager.goto(POSITIONS_URL), then check for the login page
 │   │   │   ├── AsyncBrowserManager.click() [Available Actions]
 │   │   │   ├── AsyncBrowserManager.click() [Download]
-│   │   │   └── Save the file
+│   │   │   ├── Save the file in a private temporary directory
+│   │   │   └── Read it and remove the directory, also when a step fails
 │   │   └── AsyncAccountModule._parse_positions_csv()
-│   │       ├── Parse CSV rows into Position objects
-│   │       ├── Group positions by account number
-│   │       └── Return Dict[account_number, List[Position]]
-│   └── Merge positions into account objects
+│   │       ├── Raise AccountError [empty file]
+│   │       ├── Raise AccountPageChangedError [a required column is missing]
+│   │       ├── Skip disclaimer, managed-account and pending-activity rows
+│   │       ├── Raise AccountError [a position's row lacks a cell, or has text beyond the last column]
+│   │       ├── Parse the other rows into Position objects [a number that can't be read: None, its text in unparsed_fields]
+│   │       ├── Raise AccountError [a header and no rows]
+│   │       └── Return the positions, grouped by account number
+│   └── Set each account's positions by account number [None if managed, [] if the download lists none]
 └── Return List[Account] with positions
 ```
 
@@ -441,7 +501,7 @@ AsyncAuthModule.validate_session()
 │   ├── Check URL for login redirect
 │   ├── AsyncBrowserManager.get_cookies()
 │   ├── Find the FC cookie
-│   └── Update SessionData [authenticated, last_validated_at; expires_at None, as FC is a session cookie]
+│   └── Mark the session authenticated
 ├── Return False [SessionExpiredError from _check_session(): the session ended]
 └── Return True
 ```
@@ -480,7 +540,7 @@ Nothing retries an operation: applications choose their own retry strategy, and 
 
 ### 3. Session State Management
 
-- Centralized session handling through SessionData model
+- One owner of the session file, SessionFile
 - Browser state persistence for seamless restoration
 
 ### 4. Error Handling Hierarchy
@@ -516,6 +576,7 @@ async_client.py
 ├── _core.browser.AsyncBrowserManager
 ├── _core.auth.AsyncAuthModule
 ├── _core.accounts.AsyncAccountModule
+├── _core.session [SessionFile, lasting_device]
 ├── _core.trading.AsyncTradingModule
 ├── models.*
 ├── exceptions.*
@@ -530,6 +591,9 @@ _core/auth.py
 ├── _utils.exception_handlers
 ├── _utils.logging
 └── _utils.validators
+
+_core/session.py
+└── exceptions.SessionStateError
 
 _core/browser.py
 ├── _pages.session

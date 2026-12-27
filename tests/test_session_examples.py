@@ -53,9 +53,7 @@ READS = {"get_accounts", "get_simple_accounts"}
 
 
 def signs_in(example: str) -> bool:
-    return bool(
-        re.search(r"\bFidelityAsyncClient(\.open)?\(", example) and re.search(r"\.login\(", example)
-    )
+    return bool(re.search(r"\bFidelityAsyncClient\(", example) and re.search(r"\.login\(", example))
 
 
 def docstring_blocks(docstring: str) -> list[str]:
@@ -260,7 +258,7 @@ def test_a_wrong_order_is_reported(run_example: RunExample):
 
 def test_a_short_snippet_and_an_example_without_a_login_are_no_sign_in_example():
     assert signs_in(LOGS_IN_FIRST)
-    assert signs_in("client = await FidelityAsyncClient.open()\nawait client.login(u, p)\n")
+    assert signs_in("client = FidelityAsyncClient()\nawait client.login(u, p)\n")
     assert not signs_in("await client.login(username, password)\n")
     assert not signs_in("client = FidelityAsyncClient(headless=False)\n")
 

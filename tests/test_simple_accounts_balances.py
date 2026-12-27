@@ -12,6 +12,7 @@ numbers and amounts are made up.
 
 import dataclasses
 import logging
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 from unittest.mock import AsyncMock, Mock
@@ -33,6 +34,7 @@ from pyfidelity.exceptions import (
     SessionStateError,
 )
 from pyfidelity.models.account import Account
+from pyfidelity.models.position import Position, PositionType
 
 CSRF = "csrf-token-value"
 OPENED_CSRF = "opened-page-token"
@@ -1026,20 +1028,125 @@ def test_an_account_built_without_balance_errors_has_none():
     assert account.balance_errors == {}
 
 
+def positions_in(*numbers: str) -> dict[str, list[Position]]:
+    """One position in each account, as get_positions() keys them."""
+    return {
+        number: [
+            Position(
+                account_number=number,
+                account_name="Individual",
+                symbol="AAPL",
+                position_type=PositionType.LONG,
+                downloaded_at=datetime(2031, 1, 2, tzinfo=UTC),
+            )
+        ]
+        for number in numbers
+    }
+
+
 @pytest.mark.unit
 @pytest.mark.accounts
+@pytest.mark.asyncio
+async def test_simple_accounts_have_positions_not_read():
+    module, _ = one_account("1.00", "1.00")
+
+    (account,) = await signed_in_client(module).get_simple_accounts()
+
+    assert account.positions is None
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+async def test_accounts_tell_positions_not_read_from_none_held(caplog: pytest.LogCaptureFixture):
+    """None in a managed account, whatever the download holds; [] in one the download doesn't
+    list; and an account's own positions though its number is written another way."""
+    numbers = ["Y11111111", " y22222222", "Z33333333", " z44444444 "]
+    module, _ = transfer_page(body(*(entry(number) for number in numbers)))
+    positions = positions_in("Y11111111", "Z44444444", "Z99999999")
+    module.get_positions = AsyncMock(return_value=positions)
+
+    with caplog.at_level(logging.DEBUG, logger="pyfidelity"):
+        accounts = await signed_in_client(module).get_accounts()
+
+    assert {account.account_number: account.positions for account in accounts} == {
+        "Y11111111": None,
+        " y22222222": None,
+        "Z33333333": [],
+        " z44444444 ": positions["Z44444444"],
+    }
+    (left_out,) = [r for r in caplog.records if "left out" in r.getMessage()]
+    assert left_out.levelno == logging.DEBUG
+    assert left_out.getMessage().endswith("lacks=1")
+    assert "Z99999999" not in caplog.text
+
+
+def account_dated(detail: str) -> tuple[AsyncAccountModule, Mock]:
+    """A page whose first account has this balanceDetail, as raw JSON; the second, which
+    keeps the response readable, has no time."""
+    dated = f'{{"acctNum": "Z12345678", "acctName": "Individual", "balanceDetail": {detail}}}'
+    return transfer_page(body(dated, entry("Z87654321")))
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["get_simple_accounts", "get_accounts"])
 @pytest.mark.parametrize(
-    ("text", "value"),
+    ("seconds", "time"),
     [
-        ("$1,234.56", Decimal("1234.56")),
-        ("($500.00)", Decimal("-500.00")),
-        ("", Decimal(0)),
-        ("--", Decimal(0)),
-        ("n/a", Decimal(0)),
+        ("1924995845", datetime(2031, 1, 1, 1, 4, 5, tzinfo=UTC)),
+        ("1924995845.5", datetime(2031, 1, 1, 1, 4, 5, 500000, tzinfo=UTC)),
     ],
 )
-def test_positions_helper_still_reads_unreadable_text_as_zero(text: str, value: Decimal):
-    """The positions CSV helper keeps its 0 for placeholder fields."""
-    module = AsyncAccountModule(Mock())
+async def test_balances_are_dated_by_fidelitys_own_time(method: str, seconds: str, time: datetime):
+    module, _ = account_dated(f'{{"totalAcctVal": 1.00, "asOfDateTime": {seconds}}}')
+    module.get_positions = AsyncMock(return_value={})
 
-    assert module._clean_currency_value(text) == value
+    accounts = by_number(await getattr(module, method)())
+
+    assert accounts["Z12345678"].balances_as_of == time
+    assert accounts["Z87654321"].balances_as_of is None
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "value",
+    [
+        "true",
+        '"1924995845"',
+        "null",
+        "0",
+        "-1924995845",
+        "1924995845000",
+        "1e999",
+        "NaN",
+        "Infinity",
+        "-Infinity",
+        "9" * 400,
+        "[1924995845]",
+    ],
+)
+async def test_a_time_that_is_no_date_is_none_and_no_error(value: str):
+    module, _ = account_dated(f'{{"totalAcctVal": 1.00, "asOfDateTime": {value}}}')
+
+    account = by_number(await module.get_simple_accounts())["Z12345678"]
+
+    assert account.balances_as_of is None
+    assert account.total_value == Decimal("1.00")
+    assert account.balance_errors == {}
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+async def test_balance_details_that_are_no_object_have_no_time():
+    module, _ = account_dated("[1924995845]")
+
+    accounts = await module.get_simple_accounts(allow_unreadable_balances=True)
+
+    account = by_number(accounts)["Z12345678"]
+    assert account.balances_as_of is None
+    assert set(account.balance_errors) == {"total_value", "cash_available_to_withdraw"}

@@ -40,9 +40,9 @@ def validate_account_data(account: Account) -> list[str]:
     if not isinstance(account.cash_available_to_withdraw, (Decimal, type(None))):
         errors.append("cash_available_to_withdraw should be Decimal or None")
 
-    # Check that positions is a list
-    if not isinstance(account.positions, list):
-        errors.append("positions should be a list")
+    # Positions are None in a managed account, which the download skips.
+    if not isinstance(account.positions, (list, type(None))):
+        errors.append("positions should be a list or None")
 
     return errors
 
@@ -167,9 +167,7 @@ async def test_position_data_structure(client: FidelityAsyncClient):
         for position in account_positions:
             # Test symbol format (should be uppercase letters/numbers)
             assert position.symbol.isupper(), f"Symbol should be uppercase: {position.symbol}"
-            assert position.symbol.replace("*", "").isalnum(), (
-                f"Invalid symbol format: {position.symbol}"
-            )
+            assert position.symbol.isalnum(), f"Invalid symbol format: {position.symbol}"
 
             # Test position type is valid
             assert position.position_type in PositionType, (

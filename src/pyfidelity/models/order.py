@@ -40,7 +40,7 @@ class Order:
         order_type: A market or a limit order, an `OrderType`.
         dry: Whether to stop after Fidelity's preview. Only False places the order.
         limit_price: The limit price per share in US dollars, a `Decimal`. A limit order needs
-            it; a market order ignores it.
+            it; `place_order()` refuses a market order that has one.
         created_at: When the order was created. If None, `place_order()` puts the current time
             in its result's `request`.
     """

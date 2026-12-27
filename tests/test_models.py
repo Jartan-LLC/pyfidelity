@@ -122,12 +122,8 @@ PLANTED: dict[type, dict[str, Planted]] = {
     },
     SessionData: {
         "username": Planted("planted-user"),
-        "created_at": Planted(datetime(2036, 1, 2, tzinfo=UTC)),
-        "last_validated_at": Planted(datetime(2037, 1, 2, tzinfo=UTC)),
         "browser_state": Planted({"cookies": [{"name": "planted", "value": "cookie-secret"}]}),
-        "is_authenticated": Planted(True),
-        "expires_at": Planted(datetime(2038, 1, 2, tzinfo=UTC)),
-        "metadata": Planted({"fingerprint": "planted-device"}),
+        "fingerprint": Planted({"planted-navigator": "planted-device"}),
     },
 }
 

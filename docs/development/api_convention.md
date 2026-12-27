@@ -75,7 +75,7 @@ when the files and the code differ.
 | File | Holds |
 |---|---|
 | `package_exports.txt` | What `pyfidelity` and `pyfidelity.models` export, with each validator's signature |
-| `client_session.txt` | The client's constructor, `open()`, `close()`, properties, and login and session methods |
+| `client_session.txt` | The client's constructor, `close()`, properties, and login and session methods |
 | `client_accounts.txt` | The client's account methods |
 | `client_orders.txt` | The client's order and quote methods |
 | `order.txt` | `Order`, `OrderResult` and their enums |

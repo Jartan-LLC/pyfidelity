@@ -10,6 +10,8 @@ the API.
 
 import re
 from decimal import Decimal, InvalidOperation
+from itertools import takewhile
+from typing import cast
 
 from pyfidelity._redaction import mask_account
 from pyfidelity.exceptions import ValidationError
@@ -17,6 +19,9 @@ from pyfidelity.exceptions import ValidationError
 MAX_SYMBOL_LENGTH = 10
 MAX_QUANTITY_DECIMALS = 6  # fractional shares
 MAX_PRICE_DECIMALS = 4
+
+# No group follows a leading zero: "0,500" is more likely a half than 500.
+_GROUPED_THOUSANDS = re.compile(r"[+-]?[1-9][0-9]{0,2}(,[0-9]{3})+(\.[0-9]*)?")
 
 
 def _require_finite(value: Decimal, name: str) -> None:
@@ -27,6 +32,45 @@ def _require_finite(value: Decimal, name: str) -> None:
     """
     if not value.is_finite():
         raise ValidationError(f"{name} must be a finite number")
+
+
+def read_number(text: str, *, dollar_sign: bool = False) -> Decimal:
+    """Read a string that is, as a whole, one number.
+
+    >>> read_number(" 1,000.5 ")
+    Decimal('1000.5')
+
+    Args:
+        text: The number. A comma may only separate thousands, and surrounding spaces are
+            ignored.
+        dollar_sign: Whether one "$" may stand in front.
+
+    Returns:
+        The number, with every digit given.
+
+    Raises:
+        InvalidOperation: If the string isn't one number.
+    """
+    number = text.strip()
+    if dollar_sign:
+        number = number.removeprefix("$").lstrip()
+    if _GROUPED_THOUSANDS.fullmatch(number):
+        number = number.replace(",", "")
+    # Decimal() refuses any other comma, but ignores underscores.
+    if "_" in number:
+        raise InvalidOperation(f"not a number: {text!r}")
+    return Decimal(number)
+
+
+def _decimal_places(value: Decimal) -> int:
+    """Count a finite, non-zero number's decimals without its trailing zeros.
+
+    Counted on the digits, as Decimal.normalize() rounds to the context's precision.
+    """
+    _, digits, exponent = value.as_tuple()
+    trailing_zeros = sum(1 for _ in takewhile(lambda digit: digit == 0, reversed(digits)))
+    # The exponent is a letter only for NaN and Infinity.
+    return max(0, -cast("int", exponent) - trailing_zeros)
 
 
 def validate_symbol(symbol: str) -> str:
@@ -91,13 +135,15 @@ def validate_quantity(quantity: int | float | str | Decimal) -> Decimal:
     """Validate and normalize a quantity value.
 
     Args:
-        quantity: Quantity to validate
+        quantity: Quantity to validate. In a string, a comma may only separate
+            thousands: "1,000.5" is accepted, "1,5" and "0,500" are not.
 
     Returns:
-        Normalized quantity as Decimal
+        The quantity as a Decimal, never rounded
 
     Raises:
-        ValidationError: If quantity is invalid
+        ValidationError: If quantity isn't a number, isn't positive, is above
+            1,000,000 or has more than 6 decimals, trailing zeros not counted
     """
     if quantity is None:
         raise ValidationError("Quantity cannot be None")
@@ -105,9 +151,7 @@ def validate_quantity(quantity: int | float | str | Decimal) -> Decimal:
     try:
         # Convert to Decimal for precise arithmetic
         if isinstance(quantity, str):
-            # Remove common formatting
-            clean_quantity = quantity.replace(",", "").strip()
-            decimal_quantity = Decimal(clean_quantity)
+            decimal_quantity = read_number(quantity)
         else:
             decimal_quantity = Decimal(str(quantity))
     except (InvalidOperation, ValueError) as e:
@@ -123,8 +167,7 @@ def validate_quantity(quantity: int | float | str | Decimal) -> Decimal:
         raise ValidationError("Quantity exceeds maximum allowed value")
 
     # Check decimal places (most brokers allow up to 6 decimal places for fractional shares)
-    exponent = decimal_quantity.as_tuple().exponent
-    if isinstance(exponent, int) and exponent < -MAX_QUANTITY_DECIMALS:
+    if _decimal_places(decimal_quantity) > MAX_QUANTITY_DECIMALS:
         raise ValidationError("Quantity has too many decimal places (max 6)")
 
     return decimal_quantity
@@ -134,13 +177,15 @@ def validate_price(price: int | float | str | Decimal) -> Decimal:
     """Validate and normalize a price value.
 
     Args:
-        price: Price to validate
+        price: Price to validate. A string may have one "$" in front, and a comma may
+            only separate thousands: "$1,000.50" is accepted, "1,5" and "0,500" are not.
 
     Returns:
-        Normalized price as Decimal
+        The price as a Decimal, never rounded
 
     Raises:
-        ValidationError: If price is invalid
+        ValidationError: If price isn't a number, isn't positive, is above 100,000 or
+            has more than 4 decimals, trailing zeros not counted
     """
     if price is None:
         raise ValidationError("Price cannot be None")
@@ -148,9 +193,7 @@ def validate_price(price: int | float | str | Decimal) -> Decimal:
     try:
         # Convert to Decimal for precise arithmetic
         if isinstance(price, str):
-            # Remove common formatting
-            clean_price = price.replace("$", "").replace(",", "").strip()
-            decimal_price = Decimal(clean_price)
+            decimal_price = read_number(price, dollar_sign=True)
         else:
             decimal_price = Decimal(str(price))
     except (InvalidOperation, ValueError) as e:
@@ -166,8 +209,7 @@ def validate_price(price: int | float | str | Decimal) -> Decimal:
         raise ValidationError("Price exceeds maximum allowed value")
 
     # Check decimal places (prices typically have 2-4 decimal places)
-    exponent = decimal_price.as_tuple().exponent
-    if isinstance(exponent, int) and exponent < -MAX_PRICE_DECIMALS:
+    if _decimal_places(decimal_price) > MAX_PRICE_DECIMALS:
         raise ValidationError("Price has too many decimal places (max 4)")
 
     return decimal_price
