@@ -13,6 +13,7 @@ import pytest
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+from pyfidelity._settings import ClientSettings
 from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.core.trading import AsyncTradingModule
 from pyfidelity.exceptions import (
@@ -215,26 +216,19 @@ class TestOrderSanitization:
             order_type=OrderType.LIMIT,
             limit_price=Decimal("150.25"),
             dry=False,
-            extended_hours=True,
-            push_penny=True,
             executed=True,
         )
 
-        safe_dict = order.to_safe_dict()
-
-        # Check that sensitive data is masked
-        assert safe_dict["account_suffix"] == "9012"  # Only last 4 digits
-
-        # Check that other data is preserved
-        assert safe_dict["symbol"] == "AAPL"
-        assert safe_dict["quantity"] == "10.5"
-        assert safe_dict["action"] == "buy"
-        assert safe_dict["order_type"] == "limit"
-        assert safe_dict["limit_price"] == "150.25"
-        assert safe_dict["dry"] is False
-        assert safe_dict["extended_hours"] is True
-        assert safe_dict["push_penny"] is True
-        assert safe_dict["executed"] is True
+        assert order.to_safe_dict() == {
+            "symbol": "AAPL",
+            "quantity": "10.5",
+            "action": "buy",
+            "order_type": "limit",
+            "account_suffix": "9012",
+            "dry": False,
+            "limit_price": "150.25",
+            "executed": True,
+        }
 
     def test_order_to_safe_dict_short_account(self):
         """Test to_safe_dict with short account number."""
@@ -370,7 +364,7 @@ class TestExceptionWrapping:
     @pytest.mark.asyncio
     async def test_playwright_timeout_wrapped(self):
         """Test that Playwright TimeoutError is wrapped in BrowserError."""
-        browser = AsyncBrowserManager()
+        browser = AsyncBrowserManager(ClientSettings())
 
         # Mock the page to raise Playwright TimeoutError
         with patch.object(browser, "page") as mock_page:
@@ -388,7 +382,7 @@ class TestExceptionWrapping:
     @pytest.mark.asyncio
     async def test_playwright_error_wrapped(self):
         """Test that generic Playwright Error is wrapped in BrowserError."""
-        browser = AsyncBrowserManager()
+        browser = AsyncBrowserManager(ClientSettings())
 
         # Mock the page to raise Playwright Error
         with patch.object(browser, "page") as mock_page:
@@ -406,7 +400,7 @@ class TestExceptionWrapping:
 
     @pytest.mark.asyncio
     async def test_selector_passed_by_keyword_is_in_context(self):
-        browser = AsyncBrowserManager()
+        browser = AsyncBrowserManager(ClientSettings())
 
         with patch.object(browser, "page") as mock_page:
             mock_page.click = AsyncMock(side_effect=PlaywrightError("Element not found"))
@@ -420,7 +414,7 @@ class TestExceptionWrapping:
     @pytest.mark.asyncio
     async def test_browser_not_initialized_error(self):
         """Test that browser operations fail properly when not initialized."""
-        browser = AsyncBrowserManager()
+        browser = AsyncBrowserManager(ClientSettings())
         # Don't call start(), so browser is not initialized
 
         with pytest.raises(BrowserError) as exc_info:
@@ -432,7 +426,7 @@ class TestExceptionWrapping:
     @pytest.mark.asyncio
     async def test_already_wrapped_exception_not_rewrapped(self):
         """Test that already wrapped exceptions are not wrapped again."""
-        browser = AsyncBrowserManager()
+        browser = AsyncBrowserManager(ClientSettings())
 
         # Create a BrowserError
         browser_error = BrowserError("Already wrapped", operation="test", context={"test": True})

@@ -39,8 +39,6 @@ class Order:
     dry: bool = True  # Default to dry run for safety
 
     # Optional fields
-    extended_hours: bool = False  # Changes market orders to limit orders for extended hours
-    push_penny: bool = False  # Changes market orders to limit orders for penny stocks
     limit_price: Decimal | None = None
 
     # Status
@@ -67,8 +65,6 @@ class Order:
                 else self.account_number
             ),
             "dry": self.dry,
-            "extended_hours": self.extended_hours,
-            "push_penny": self.push_penny,
             "limit_price": str(self.limit_price) if self.limit_price else None,
             "executed": self.executed,
         }

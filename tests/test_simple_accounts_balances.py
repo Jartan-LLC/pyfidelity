@@ -17,12 +17,14 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from pyfidelity._pages import accounts as accounts_page
+from pyfidelity._pages import session
+from pyfidelity._settings import ClientSettings
 from pyfidelity.async_client import FidelityAsyncClient
-from pyfidelity.config import config
 from pyfidelity.core import accounts as accounts_module
 from pyfidelity.core.accounts import AsyncAccountModule
 from pyfidelity.exceptions import AccountError, AuthenticationError, BrowserError
-from pyfidelity.models.account import Account, AccountType
+from pyfidelity.models.account import Account
 
 CSRF = "csrf-token-value"
 OPENED_CSRF = "opened-page-token"
@@ -66,12 +68,12 @@ def transfer_page(  # noqa: PLR0913 -- one keyword per part of the page a test v
     text: str,
     *,
     status: int = 200,
-    response_url: str = config.TRANSFER_ELIGIBILITY_FROM_URL,
+    response_url: str = accounts_page.TRANSFER_ELIGIBILITY_FROM_URL,
     html_token: str | None = CSRF,
     html_status: int = 200,
-    html_url: str = config.TRANSFER_URL,
+    html_url: str = accounts_page.TRANSFER_URL,
     token: str | None = OPENED_CSRF,
-    page_url: str = config.SUMMARY_URL,
+    page_url: str = session.SUMMARY_URL,
     opens_on: str | None = None,
 ) -> tuple[AsyncAccountModule, Mock]:
     """An account module whose browser is on `page_url` and whose transfer page answers
@@ -82,7 +84,7 @@ def transfer_page(  # noqa: PLR0913 -- one keyword per part of the page a test v
     lookup finds `token`. browser.page_gets and browser.requests record the fetch()
     calls for the page and for the account endpoint.
     """
-    browser = Mock(url=page_url)
+    browser = Mock(url=page_url, settings=ClientSettings())
     browser.wait_for_loading = AsyncMock()
     browser.page_gets = []
     browser.requests = []
@@ -93,7 +95,7 @@ def transfer_page(  # noqa: PLR0913 -- one keyword per part of the page a test v
     async def evaluate(script: str, arg: Any) -> Any:
         if isinstance(arg, str):  # the opened page's CSRF meta tag lookup
             return token
-        if arg["url"] == config.TRANSFER_URL:
+        if arg["url"] == accounts_page.TRANSFER_URL:
             browser.page_gets.append(arg)
             answer = (html_status, "text/html", html_url, transfer_html(html_token))
         else:
@@ -150,8 +152,8 @@ async def test_balances_keep_the_exact_amount_sent(
 @pytest.mark.unit
 @pytest.mark.accounts
 @pytest.mark.asyncio
-async def test_name_and_type_come_from_the_account_name():
-    """The account's name is Fidelity's acctName, and its type is read from it."""
+async def test_name_is_the_account_name_fidelity_sends():
+    """The account's name is Fidelity's acctName, stripped, or empty when it sends none."""
     module, _ = transfer_page(
         body(
             entry("Z11111111", name="ROTH IRA"),
@@ -162,10 +164,10 @@ async def test_name_and_type_come_from_the_account_name():
 
     accounts = await module.get_simple_accounts()
 
-    assert {n: (a.account_name, a.account_type) for n, a in by_number(accounts).items()} == {
-        "Z11111111": ("ROTH IRA", AccountType.ROTH_IRA),
-        "Z22222222": ("Joint WROS", AccountType.JOINT),
-        "Z33333333": ("", AccountType.OTHER),
+    assert {n: a.account_name for n, a in by_number(accounts).items()} == {
+        "Z11111111": "ROTH IRA",
+        "Z22222222": "Joint WROS",
+        "Z33333333": "",
     }
 
 
@@ -311,7 +313,7 @@ async def test_a_response_where_no_account_has_a_balance_field_raises(
         assert excinfo.value.context["balance_fields_missing"] is True
         assert excinfo.value.context["account_count"] == len(accounts)
         assert excinfo.value.context["status_code"] == 200
-        assert excinfo.value.context["url"] == config.TRANSFER_ELIGIBILITY_FROM_URL
+        assert excinfo.value.context["url"] == accounts_page.TRANSFER_ELIGIBILITY_FROM_URL
     get_positions.assert_not_awaited()
     assert len(await module.get_account_numbers()) == len(accounts)
 
@@ -445,7 +447,7 @@ async def test_the_request_is_the_transfer_pages_own():
     assert page_get["method"] == "GET"
     assert page_get["headers"] == {"accept": "text/html"}
     (request,) = browser.requests
-    assert request["url"] == config.TRANSFER_ELIGIBILITY_FROM_URL
+    assert request["url"] == accounts_page.TRANSFER_ELIGIBILITY_FROM_URL
     assert request["method"] == "POST"
     assert request["headers"]["csrf-token"] == CSRF
     assert request["headers"]["content-type"] == "application/json"
@@ -454,7 +456,7 @@ async def test_the_request_is_the_transfer_pages_own():
         '"isBankWireOutModeEnabled": false, "isBankWireOutModeNewEligibleAccountsAPIEnabled": true, '
         '"isEFTOutModeEnabled": false, "isRMDHandoffOutModeEnabled": false}'
     )
-    assert request["timeoutMs"] == config.timeouts.account_load
+    assert request["timeoutMs"] == 30000
 
 
 @pytest.mark.unit
@@ -590,7 +592,7 @@ async def test_an_http_error_raises_account_error(method: str, kwargs: dict[str,
         await getattr(module, method)(**kwargs)
 
     assert excinfo.value.context["status_code"] == status
-    assert excinfo.value.context["url"] == config.TRANSFER_ELIGIBILITY_FROM_URL
+    assert excinfo.value.context["url"] == accounts_page.TRANSFER_ELIGIBILITY_FROM_URL
 
 
 @pytest.mark.unit
@@ -694,7 +696,7 @@ async def test_a_transfer_page_without_a_csrf_token_raises(
         await getattr(module, method)(**kwargs)
 
     assert excinfo.value.context["csrf_token_missing"] is True
-    browser.goto.assert_awaited_once_with(config.TRANSFER_URL)
+    browser.goto.assert_awaited_once_with(accounts_page.TRANSFER_URL)
     assert browser.requests == []
 
 
@@ -713,7 +715,7 @@ async def test_fetched_html_without_a_token_falls_back_to_opening_the_page(page:
 
     assert await module.get_account_numbers() == ["Z12345678"]
 
-    browser.goto.assert_awaited_once_with(config.TRANSFER_URL)
+    browser.goto.assert_awaited_once_with(accounts_page.TRANSFER_URL)
     (request,) = browser.requests
     assert request["headers"]["csrf-token"] == OPENED_CSRF
 
@@ -750,7 +752,7 @@ async def test_a_page_off_fidelitys_origin_opens_the_transfer_page(page_url: str
 
     assert await module.get_account_numbers() == ["Z12345678"]
 
-    browser.goto.assert_awaited_once_with(config.TRANSFER_URL)
+    browser.goto.assert_awaited_once_with(accounts_page.TRANSFER_URL)
     assert browser.page_gets == []
     (request,) = browser.requests
     assert request["headers"]["csrf-token"] == OPENED_CSRF
@@ -883,8 +885,13 @@ async def test_client_get_account_numbers_requires_authentication():
 @pytest.mark.unit
 @pytest.mark.accounts
 def test_an_account_built_without_balance_errors_has_none():
-    """An Account built from the five required fields has no balance errors."""
-    account = Account("Z12345678", "Individual", AccountType.INDIVIDUAL, Decimal(1), None)
+    """An Account built from only the required fields has no balance errors."""
+    account = Account(
+        account_number="Z12345678",
+        account_name="Individual",
+        total_value=Decimal(1),
+        available_cash=None,
+    )
 
     assert account.balance_errors == {}
 

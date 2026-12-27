@@ -5,7 +5,6 @@ Provides async browser automation functionality used across all modules.
 
 import asyncio
 import contextlib
-import os
 import platform
 import random
 import warnings
@@ -29,7 +28,8 @@ from playwright.async_api import (
     async_playwright,
 )
 
-from pyfidelity.config import config
+from pyfidelity._pages import session
+from pyfidelity._settings import ClientSettings
 from pyfidelity.exceptions import BrowserError
 from pyfidelity.utils.exception_handlers import browser_operation
 from pyfidelity.utils.logging import get_logger
@@ -56,9 +56,8 @@ def unset_if_blank(
 ) -> str | Path | None:
     """`executable_path`, or None when it is a blank string.
 
-    Camoufox would launch "" as the working directory, and skip
-    CAMOUFOX_EXECUTABLE_PATH for it. A Path is kept: Path("") is Path("."), which
-    cannot be told apart from a path the caller meant.
+    Camoufox would launch "" as the working directory. A Path is kept: Path("")
+    is Path("."), which cannot be told apart from a path the caller meant.
     """
     if isinstance(executable_path, str) and not executable_path.strip():
         return None
@@ -68,28 +67,40 @@ def unset_if_blank(
 def require_fetched_browser(executable_path: str | Path | None) -> None:
     """Raise BrowserError where launching would make Camoufox download a browser.
 
-    Camoufox looks in its cache folder only when neither `executable_path` nor a
-    non-blank CAMOUFOX_EXECUTABLE_PATH names a build, and downloads one when the
-    folder lacks a usable one. camoufox_path() is the lookup that launch uses;
-    asked not to download, it raises instead.
+    Without `executable_path`, Camoufox launches the build its own
+    CAMOUFOX_EXECUTABLE_PATH variable names, else the one in its cache folder,
+    and downloads one when the folder lacks a usable one. camoufox_path() is the
+    lookup that launch uses; asked not to download, it raises instead. A fetched
+    build whose executable is gone is not caught here: its launch fails with a
+    BrowserError caused by Camoufox's CamoufoxNotInstalled.
+
+    When that lookup fails, Camoufox is asked whether its variable names a
+    build: launch_options() refuses `browser` together with the variable, in a
+    ValueError naming it, and never downloads the build `browser` selects. Any
+    other answer refuses the start, because the alternative is an unasked
+    download of about 1.3 GB.
 
     camoufox.pkgman and camoufox.exceptions are not part of Camoufox's
-    documented interface. They are imported here, not at the top of the module,
-    so that a Camoufox upgrade renaming them fails only a start() that needs
+    documented interface. The Camoufox imports are here, not at the top of the
+    module, so that an upgrade renaming one fails only a start() that needs
     this check, not `import pyfidelity`.
     """
     if unset_if_blank(executable_path) is not None:
         return
-    if os.environ.get("CAMOUFOX_EXECUTABLE_PATH", "").strip():
-        return
 
     # Not at the top of the module: see the docstring.
+    from camoufox import launch_options  # noqa: PLC0415
     from camoufox.exceptions import CamoufoxNotInstalled, UnsupportedVersion  # noqa: PLC0415
     from camoufox.pkgman import camoufox_path  # noqa: PLC0415
 
     try:
         camoufox_path(download_if_missing=False)
     except (CamoufoxNotInstalled, UnsupportedVersion) as e:
+        try:
+            launch_options(browser="pyfidelity/not-installed")
+        except Exception as answer:
+            if isinstance(answer, ValueError) and "CAMOUFOX_EXECUTABLE_PATH" in str(answer):
+                return
         raise BrowserError(
             f"Camoufox has no browser to launch: {e} Run "
             "`python -m camoufox fetch`, or pass executable_path.",
@@ -108,15 +119,12 @@ class AsyncBrowserManager:
     rather than directly by end users.
 
     Args:
-        headless: Whether to run browser in headless mode. If None, uses config default.
-        timezone_id: IANA time zone pages see, such as "America/New_York".
-        executable_path: Camoufox executable to launch instead of the one in
-            Camoufox's cache folder.
+        settings: How to launch the browser, and the default waits of every
+            method that takes `timeout_ms`.
 
     Attributes:
-        headless: Browser headless mode setting
-        timezone_id: IANA time zone pages see; None leaves the host's
-        executable_path: Camoufox executable to launch, or None; see __init__
+        settings: The settings given to the constructor; the feature modules
+            read their waits from here too
         fingerprint: Camoufox fingerprint of the running browser, kept in the
             session file so later runs present the same device
         playwright: Playwright instance
@@ -128,12 +136,12 @@ class AsyncBrowserManager:
         ::
 
             # Typical usage within other modules
-            browser = AsyncBrowserManager(headless=True)
+            browser = AsyncBrowserManager(ClientSettings())
             auth_module = AsyncAuthModule(browser)
             await auth_module.login("username", "password")
 
             # Direct usage (less common)
-            browser = AsyncBrowserManager()
+            browser = AsyncBrowserManager(ClientSettings(headless=False))
             await browser.start()
             try:
                 await browser.goto("https://example.com")
@@ -142,33 +150,14 @@ class AsyncBrowserManager:
                 await browser.close()
     """
 
-    def __init__(
-        self,
-        headless: bool | None = None,
-        timezone_id: str | None = None,
-        executable_path: str | Path | None = None,
-    ):
+    def __init__(self, settings: ClientSettings):
         """Initialize the async browser manager.
 
         Args:
-            headless: Whether to run browser in headless mode. If None, uses config default.
-            timezone_id: IANA time zone pages see, such as "America/New_York".
-                None leaves the host's, which is UTC in most containers.
-            executable_path: Camoufox executable to launch, for a build kept
-                outside Camoufox's cache folder, such as one an application
-                bundles. Camoufox reads the build's other files from beside it,
-                or on macOS from the app bundle's Contents/Resources. None, or
-                a blank string, launches the build CAMOUFOX_EXECUTABLE_PATH
-                names when that is set and not blank, else the one
-                `python -m camoufox fetch` installed; when none was fetched or
-                the fetched one is outdated, start() raises BrowserError rather
-                than letting Camoufox download one. A fetched build whose
-                executable is gone is not caught then: its launch fails with a
-                BrowserError caused by Camoufox's CamoufoxNotInstalled.
+            settings: How to launch the browser, and the default waits of every
+                method that takes `timeout_ms`.
         """
-        self.headless = headless if headless is not None else config.browser.headless
-        self.timezone_id = timezone_id
-        self.executable_path = unset_if_blank(executable_path)
+        self.settings = settings
         self.fingerprint: dict[str, Any] | None = None
 
         self.playwright = None
@@ -207,8 +196,8 @@ class AsyncBrowserManager:
 
         Raises:
             BrowserError: If browser is already started or startup fails, including
-                when Camoufox has no usable browser to launch (see __init__) and
-                when Firefox does not know `timezone_id`. A launch that fails or is
+                when Camoufox has no usable browser to launch and when Firefox
+                does not know the settings' time zone. A launch that fails or is
                 cancelled closes what it opened, so start() can be called again.
         """
         # If browser already started raise error
@@ -220,7 +209,8 @@ class AsyncBrowserManager:
             )
 
         # Checked before Playwright starts, so a failure leaves nothing to close.
-        require_fetched_browser(self.executable_path)
+        executable_path = unset_if_blank(self.settings.executable_path)
+        require_fetched_browser(executable_path)
 
         self.fingerprint = fingerprint or generate_fingerprint(os=host_os())
         self.playwright = await async_playwright().start()
@@ -232,18 +222,18 @@ class AsyncBrowserManager:
             # ticket's controls.
             self.browser = await AsyncNewBrowser(
                 self.playwright,
-                headless=self.headless,
+                headless=self.settings.headless,
                 fingerprint=self.fingerprint,
                 os=host_os(),
                 humanize=False,
                 locale="en-US",
-                executable_path=self.executable_path,
+                executable_path=executable_path,
             )
             # Set on the context, not in AsyncNewBrowser's config, where a
             # timezone raises Camoufox's geolocation LeakWarning.
             self.context = await self.browser.new_context(
                 storage_state=cast("StorageState | None", browser_state),
-                timezone_id=self.timezone_id,
+                timezone_id=self.settings.timezone_id,
             )
             self.page = await self.context.new_page()
         except BaseException:
@@ -301,7 +291,8 @@ class AsyncBrowserManager:
 
         Args:
             url: Target URL to navigate to.
-            timeout_ms: Page load timeout in milliseconds. Uses config default if None.
+            timeout_ms: Page load timeout in milliseconds. Uses the settings'
+                page load timeout if None.
             wait_until: Page load state to wait for ('load', 'domcontentloaded',
                 'networkidle'); wait_for_loading() waits for it again.
 
@@ -315,7 +306,7 @@ class AsyncBrowserManager:
                 context={"not_initialized": True},
             )
 
-        timeout_ms = timeout_ms or config.timeouts.page_load
+        timeout_ms = timeout_ms or self.settings.page_load_timeout_ms
 
         await self.page.goto(url, timeout=timeout_ms, wait_until=wait_until)
         await self.wait_for_loading(state=wait_until, timeout_ms=timeout_ms)
@@ -327,7 +318,8 @@ class AsyncBrowserManager:
         hidden before proceeding.
 
         Args:
-            timeout_ms: Wait timeout in milliseconds. Uses config default if None.
+            timeout_ms: Wait timeout in milliseconds. Uses the settings'
+                element timeout if None.
 
         Raises:
             BrowserError: If browser is not initialized.
@@ -339,9 +331,9 @@ class AsyncBrowserManager:
                 context={"not_initialized": True},
             )
 
-        timeout_ms = timeout_ms or config.timeouts.element_wait
+        timeout_ms = timeout_ms or self.settings.element_timeout_ms
 
-        for selector in config.LOADING_SELECTORS:
+        for selector in session.LOADING_SPINNERS:
             if await self.is_visible(selector):
                 await self.wait_for_selector(selector, timeout_ms=timeout_ms, state="hidden")
 
@@ -350,6 +342,7 @@ class AsyncBrowserManager:
         self,
         state: Literal["domcontentloaded", "load", "networkidle"] = "load",
         timeout_ms: int | None = None,
+        spinner_timeout_ms: int | None = None,
     ) -> None:
         """Wait for page load state and Fidelity-specific loading completion.
 
@@ -358,7 +351,10 @@ class AsyncBrowserManager:
 
         Args:
             state: Page load state to wait for ('load', 'domcontentloaded', 'networkidle').
-            timeout_ms: Wait timeout in milliseconds. Uses config default if None.
+            timeout_ms: Timeout for the page load state in milliseconds. Uses the
+                settings' page load timeout if None.
+            spinner_timeout_ms: Timeout for each loading indicator in milliseconds.
+                Uses the settings' element timeout if None.
 
         Raises:
             BrowserError: If browser is not initialized or wait times out.
@@ -370,10 +366,10 @@ class AsyncBrowserManager:
                 context={"not_initialized": True},
             )
 
-        timeout_ms = timeout_ms or config.timeouts.page_load
+        timeout_ms = timeout_ms or self.settings.page_load_timeout_ms
 
         await self.page.wait_for_load_state(state, timeout=timeout_ms)
-        await self._wait_for_fidelity_loading()
+        await self._wait_for_fidelity_loading(spinner_timeout_ms)
         await asyncio.sleep(3)
 
     @browser_operation("wait_for_selector")
@@ -387,7 +383,8 @@ class AsyncBrowserManager:
 
         Args:
             selector: CSS selector or XPath for the target element.
-            timeout_ms: Wait timeout in milliseconds. Uses config default if None.
+            timeout_ms: Wait timeout in milliseconds. Uses the settings'
+                element timeout if None.
             state: Element state to wait for ('visible', 'hidden', 'attached', 'detached').
 
         Raises:
@@ -400,7 +397,7 @@ class AsyncBrowserManager:
                 context={"not_initialized": True},
             )
 
-        timeout_ms = timeout_ms or config.timeouts.element_wait
+        timeout_ms = timeout_ms or self.settings.element_timeout_ms
 
         await self.page.wait_for_selector(selector, timeout=timeout_ms, state=state)
 
@@ -412,7 +409,8 @@ class AsyncBrowserManager:
 
         Args:
             selector: CSS selector or XPath for the target element.
-            timeout_ms: Click timeout in milliseconds. Uses config default if None.
+            timeout_ms: Click timeout in milliseconds. Uses the settings'
+                element timeout if None.
             force: Click even if Playwright's actionability checks (visible, stable,
                 enabled, receiving events) don't pass.
 
@@ -426,7 +424,7 @@ class AsyncBrowserManager:
                 context={"not_initialized": True},
             )
 
-        timeout_ms = timeout_ms or config.timeouts.element_wait
+        timeout_ms = timeout_ms or self.settings.element_timeout_ms
 
         await self.page.click(selector, timeout=timeout_ms, force=force)
 
@@ -439,7 +437,8 @@ class AsyncBrowserManager:
         Args:
             selector: CSS selector or XPath for the input element.
             value: Text value to enter into the field.
-            timeout_ms: Fill timeout in milliseconds. Uses config default if None.
+            timeout_ms: Fill timeout in milliseconds. Uses the settings'
+                element timeout if None.
 
         Raises:
             BrowserError: If browser is not initialized, element not found, element not fillable, or timeout occurs.
@@ -451,7 +450,7 @@ class AsyncBrowserManager:
                 context={"not_initialized": True},
             )
 
-        timeout_ms = timeout_ms or config.timeouts.element_wait
+        timeout_ms = timeout_ms or self.settings.element_timeout_ms
 
         await self.page.fill(selector, value, timeout=timeout_ms)
 
@@ -468,8 +467,8 @@ class AsyncBrowserManager:
         Args:
             selector: CSS selector or XPath for the input element.
             text: Text to type. Never logged.
-            timeout_ms: Wait timeout for the field in milliseconds. Uses config
-                default if None.
+            timeout_ms: Wait timeout for the field in milliseconds. Uses the
+                settings' element timeout if None.
 
         Raises:
             BrowserError: If browser is not initialized, element not found, or
@@ -482,7 +481,7 @@ class AsyncBrowserManager:
                 context={"not_initialized": True},
             )
 
-        timeout_ms = timeout_ms or config.timeouts.element_wait
+        timeout_ms = timeout_ms or self.settings.element_timeout_ms
 
         await self.page.click(selector, timeout=timeout_ms)
         await self.page.fill(selector, "", timeout=timeout_ms)
@@ -496,7 +495,8 @@ class AsyncBrowserManager:
 
         Args:
             selector: CSS selector or XPath for the target element.
-            timeout_ms: Wait timeout in milliseconds. Uses config default if None.
+            timeout_ms: Wait timeout in milliseconds. Uses the settings'
+                element timeout if None.
 
         Returns:
             Text content of the element, or empty string if no content.
@@ -511,7 +511,7 @@ class AsyncBrowserManager:
                 context={"not_initialized": True},
             )
 
-        timeout_ms = timeout_ms or config.timeouts.element_wait
+        timeout_ms = timeout_ms or self.settings.element_timeout_ms
 
         return await self.page.text_content(selector, timeout=timeout_ms) or ""
 
@@ -522,7 +522,8 @@ class AsyncBrowserManager:
         Args:
             selector: CSS selector or XPath for the select element.
             value: Value of the option to select.
-            timeout_ms: Selection timeout in milliseconds. Uses config default if None.
+            timeout_ms: Selection timeout in milliseconds. Uses the settings'
+                element timeout if None.
 
         Raises:
             BrowserError: If browser is not initialized, element not found, option not found, or timeout occurs.
@@ -534,7 +535,7 @@ class AsyncBrowserManager:
                 context={"not_initialized": True},
             )
 
-        timeout_ms = timeout_ms or config.timeouts.element_wait
+        timeout_ms = timeout_ms or self.settings.element_timeout_ms
 
         await self.page.select_option(selector, value, timeout=timeout_ms)
 

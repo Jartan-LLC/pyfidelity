@@ -187,7 +187,7 @@ def penny_stock_ticker(request: pytest.FixtureRequest) -> str:
     """Get the optional penny stock ticker symbol from command line options.
 
     Returns:
-        str: Penny stock ticker symbol for testing
+        str: Ticker of a stock under $1.00, whose market order must be refused
     """
     ticker = request.config.getoption("--penny-stock-ticker")
     if not ticker:
@@ -200,7 +200,7 @@ async def penny_stock_price(request: pytest.FixtureRequest) -> Decimal:
     """Get the current price for the penny stock ticker symbol.
 
     This fixture validates the penny stock ticker symbol by fetching its current price
-    and provides the price for use in penny stock tests.
+    and provides the price, which the refused market order test checks is under $1.00.
 
     Returns:
         Decimal: Current price of the penny stock ticker

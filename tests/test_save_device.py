@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
-from pyfidelity.config import config
+from pyfidelity._settings import ClientSettings
 from pyfidelity.core.auth import AsyncAuthModule
 from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import BrowserError
@@ -105,13 +105,12 @@ customElements.define("pvd-cc-auth-checkbox", class extends HTMLElement {
 @pytest.mark.unit
 @pytest.mark.auth
 @pytest.mark.asyncio
-async def test_ticks_shadow_dom_checkbox_and_keeps_it_ticked(monkeypatch: pytest.MonkeyPatch):
+async def test_ticks_shadow_dom_checkbox_and_keeps_it_ticked():
     """The selector reaches the checkbox through the shadow root, clicks what
     receives the click (its label), and calling _save_device() twice, as the
     SMS path does, leaves it ticked."""
     # A click that cannot land fails at this timeout instead of the default 10 s.
-    monkeypatch.setattr(config.timeouts, "element_wait", 2000)
-    browser = AsyncBrowserManager(headless=True)
+    browser = AsyncBrowserManager(ClientSettings(element_timeout_ms=2000))
     try:
         await browser.start()
     except BrowserError as e:

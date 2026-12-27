@@ -249,7 +249,7 @@ class AsyncAuthModule:
 ```python
 @pytest.mark.asyncio
 async def test_playwright_timeout_wrapped():
-    browser = AsyncBrowserManager()
+    browser = AsyncBrowserManager(ClientSettings())
 
     with patch.object(browser, "page") as mock_page:
         mock_page.goto = AsyncMock(side_effect=PlaywrightTimeoutError("Timeout"))

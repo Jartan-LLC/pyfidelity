@@ -48,7 +48,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
         "--penny-stock-ticker",
         action="store",
-        help="Optional penny stock ticker symbol for penny stock handling tests",
+        help="Optional ticker of a stock under $1.00, for the test that a market order for it is refused",
     )
     parser.addoption(
         "--headless",

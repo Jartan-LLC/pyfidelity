@@ -27,7 +27,7 @@ from camoufox.fingerprints import generate_fingerprint
 from camoufox.pkgman import camoufox_path, launch_path
 
 from pyfidelity import FidelityAsyncClient
-from pyfidelity.config import config
+from pyfidelity._settings import ClientSettings
 from pyfidelity.core.browser import (
     AsyncBrowserManager,
     host_os,
@@ -59,7 +59,7 @@ async def read_device(
     fingerprint: dict[str, Any], timezone_id: str | None = None
 ) -> dict[str, Any]:
     """Launch Camoufox as pyfidelity does and return what page scripts see."""
-    manager = AsyncBrowserManager(headless=True, timezone_id=timezone_id)
+    manager = AsyncBrowserManager(ClientSettings(timezone_id=timezone_id))
     try:
         await manager.start(fingerprint=fingerprint)
     except BrowserError as e:
@@ -126,7 +126,7 @@ async def test_pages_report_the_given_time_zone():
 async def test_unknown_time_zone_fails_the_start():
     """Firefox rejects a zone it does not know, so a mistyped one cannot leave
     pages on the host's zone unnoticed."""
-    manager = AsyncBrowserManager(headless=True, timezone_id="Not/AZone")
+    manager = AsyncBrowserManager(ClientSettings(timezone_id="Not/AZone"))
     try:
         with pytest.raises(BrowserError) as excinfo:
             await manager.start()
@@ -164,7 +164,7 @@ async def start_with_mocked_launch(
 @pytest.mark.asyncio
 async def test_unset_time_zone_leaves_the_hosts():
     """Without timezone_id the context gets none, so pages see the host's zone."""
-    launch = await start_with_mocked_launch(AsyncBrowserManager(headless=True))
+    launch = await start_with_mocked_launch(AsyncBrowserManager(ClientSettings()))
 
     new_context = launch.return_value.new_context
     assert new_context.await_args.kwargs["timezone_id"] is None
@@ -197,7 +197,7 @@ async def test_unset_executable_path_launches_the_fetched_browser(
     find_browser = Mock()
 
     launch = await start_with_mocked_launch(
-        AsyncBrowserManager(headless=True, executable_path=executable_path),
+        AsyncBrowserManager(ClientSettings(executable_path=executable_path)),
         find_browser,
     )
 
@@ -243,19 +243,57 @@ async def test_client_executable_path_reaches_the_launch(executable_path: str | 
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_camoufox_executable_path_variable_skips_the_fetch_check(
+async def test_build_named_in_camoufoxs_variable_launches_with_nothing_fetched(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """CAMOUFOX_EXECUTABLE_PATH names the build as executable_path would, and
-    Camoufox reads it itself, so an empty cache folder is no reason to fail."""
+    """Camoufox launches the build its own variable names, so an empty cache
+    folder is no reason to refuse; Camoufox reads the variable, not pyfidelity."""
     monkeypatch.setenv("CAMOUFOX_EXECUTABLE_PATH", "/opt/ci/camoufox-bin")
     find_browser = Mock(side_effect=CamoufoxNotInstalled("nothing fetched"))
 
-    launch = await start_with_mocked_launch(AsyncBrowserManager(headless=True), find_browser)
+    launch = await start_with_mocked_launch(AsyncBrowserManager(ClientSettings()), find_browser)
 
     assert launch.await_args is not None
     assert launch.await_args.kwargs["executable_path"] is None
-    find_browser.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "answer",
+    [
+        Mock(return_value={}),
+        Mock(side_effect=RuntimeError("CAMOUFOX_EXECUTABLE_PATH names a binary too")),
+        Mock(side_effect=ValueError("browser= is no longer supported")),
+    ],
+    ids=["returns", "another-type", "variable-not-named"],
+)
+async def test_unknown_answer_from_camoufox_fails_the_start(
+    monkeypatch: pytest.MonkeyPatch, answer: Mock
+):
+    """An answer pyfidelity doesn't know refuses the start, even with the
+    variable set: launching could make Camoufox download a browser."""
+    monkeypatch.setenv("CAMOUFOX_EXECUTABLE_PATH", "/opt/ci/camoufox-bin")
+    missing = CamoufoxNotInstalled("nothing fetched")
+
+    with patch("camoufox.launch_options", answer), pytest.raises(BrowserError) as excinfo:
+        await start_with_mocked_launch(
+            AsyncBrowserManager(ClientSettings()), Mock(side_effect=missing)
+        )
+
+    answer.assert_called_once()
+    assert excinfo.value.context["browser_not_fetched"] is True
+    assert excinfo.value.__cause__ is missing
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_fetched_browser_starts_without_asking_camoufox_for_a_named_build():
+    """A usable fetched build settles the check, so a normal start does no more."""
+    with patch("camoufox.launch_options") as launch_options:
+        await start_with_mocked_launch(AsyncBrowserManager(ClientSettings()))
+
+    launch_options.assert_not_called()
 
 
 @pytest.mark.unit
@@ -267,13 +305,18 @@ async def test_camoufox_executable_path_variable_skips_the_fetch_check(
         UnsupportedVersion("Camoufox executable is outdated."),
     ],
 )
+@pytest.mark.parametrize("variable", [None, "", "  "])
 async def test_missing_browser_fails_the_start_before_launching(
-    monkeypatch: pytest.MonkeyPatch, missing: Exception
+    monkeypatch: pytest.MonkeyPatch, missing: Exception, variable: str | None
 ):
     """Where Camoufox would download a browser, start() raises BrowserError
-    instead, before Playwright starts, so the manager can be started again."""
-    monkeypatch.delenv("CAMOUFOX_EXECUTABLE_PATH", raising=False)
-    manager = AsyncBrowserManager(headless=True)
+    instead, before Playwright starts, so the manager can be started again.
+    Camoufox takes a blank CAMOUFOX_EXECUTABLE_PATH as unset."""
+    if variable is None:
+        monkeypatch.delenv("CAMOUFOX_EXECUTABLE_PATH", raising=False)
+    else:
+        monkeypatch.setenv("CAMOUFOX_EXECUTABLE_PATH", variable)
+    manager = AsyncBrowserManager(ClientSettings())
     launch = AsyncMock()
 
     with (
@@ -308,7 +351,7 @@ async def test_failed_launch_leaves_the_manager_startable(
     """A launch that fails after Playwright started, as one from an
     executable_path that does not exist does, or that is cancelled, stops
     Playwright again, so start() can be called again without close()."""
-    manager = AsyncBrowserManager(headless=True, executable_path="/missing/camoufox")
+    manager = AsyncBrowserManager(ClientSettings(executable_path="/missing/camoufox"))
     playwright = Mock(stop=AsyncMock())
     failed_launch = AsyncMock(side_effect=launch_error)
 
@@ -332,7 +375,7 @@ async def test_failed_launch_leaves_the_manager_startable(
 async def test_failed_cleanup_still_leaves_the_manager_startable():
     """When stopping Playwright fails too, the caller gets the launch's error,
     and start() can still be called again."""
-    manager = AsyncBrowserManager(headless=True, executable_path="/missing/camoufox")
+    manager = AsyncBrowserManager(ClientSettings(executable_path="/missing/camoufox"))
     launch_error = RuntimeError("executable doesn't exist")
     playwright = Mock(stop=AsyncMock(side_effect=RuntimeError("driver gone")))
 
@@ -356,7 +399,7 @@ async def test_failed_cleanup_still_leaves_the_manager_startable():
 async def test_close_stops_playwright_when_closing_the_browser_fails():
     """close() raises the browser's failure but still stops Playwright and
     clears the manager."""
-    manager = AsyncBrowserManager(headless=True)
+    manager = AsyncBrowserManager(ClientSettings())
     playwright = Mock(stop=AsyncMock())
     manager.playwright = playwright
     manager.browser = Mock(close=AsyncMock(side_effect=RuntimeError("crashed")))
@@ -419,11 +462,12 @@ linux_only = pytest.mark.skipif(
 
 START_WITHOUT_BROWSER = """
 import asyncio, json
+from pyfidelity._settings import ClientSettings
 from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import BrowserError
 
 async def main():
-    manager = AsyncBrowserManager(headless=True)
+    manager = AsyncBrowserManager(ClientSettings())
     try:
         await manager.start()
     except BrowserError as e:
@@ -457,11 +501,12 @@ START_WITH_RENAMED_LOOKUP = """
 import asyncio, json
 import camoufox.pkgman
 del camoufox.pkgman.camoufox_path
+from pyfidelity._settings import ClientSettings
 from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import BrowserError
 
 async def main():
-    manager = AsyncBrowserManager(headless=True)
+    manager = AsyncBrowserManager(ClientSettings())
     try:
         await manager.start()
     except BrowserError as e:
@@ -485,11 +530,12 @@ def test_renamed_camoufox_lookup_fails_only_the_start(tmp_path: Path):
 
 START_FROM_EXECUTABLE = """
 import asyncio, json, sys
+from pyfidelity._settings import ClientSettings
 from pyfidelity.core.browser import AsyncBrowserManager
 
 async def main():
     executable_path = sys.argv[1] if len(sys.argv) > 1 else None
-    manager = AsyncBrowserManager(headless=True, executable_path=executable_path)
+    manager = AsyncBrowserManager(ClientSettings(executable_path=executable_path))
     try:
         await manager.start()
         await manager.page.goto("data:text/html,<title>outside</title>")
@@ -509,9 +555,9 @@ def test_launches_a_build_outside_camoufoxs_cache_folder(tmp_path: Path, named_b
     Camoufox's cache folder does not hold: here the locally fetched one, run
     with an empty cache folder.
 
-    pyfidelity skips its fetch check for the variable because Camoufox then
-    never consults its cache folder. After a Camoufox upgrade, a failure of the
-    variable's case means Camoufox no longer honours it that way.
+    pyfidelity lets the variable's case start because Camoufox's own error names
+    the variable. After a Camoufox upgrade, a failure of that case means Camoufox
+    no longer honours the variable, or no longer says so that way.
     """
     try:
         executable = launch_path(camoufox_path(download_if_missing=False))
@@ -535,13 +581,13 @@ def test_launches_a_build_outside_camoufoxs_cache_folder(tmp_path: Path, named_b
 @pytest.mark.asyncio
 async def test_type_text_types_each_key_after_clearing_the_field():
     page = Mock(click=AsyncMock(), fill=AsyncMock(), keyboard=Mock(type=AsyncMock()))
-    manager = AsyncBrowserManager(headless=True)
+    manager = AsyncBrowserManager(ClientSettings())
     manager.page = page
 
     with patch("pyfidelity.core.browser.asyncio.sleep", AsyncMock()) as sleep:
         await manager.type_text("#field", "abc")
 
-    timeout = config.timeouts.element_wait
+    timeout = ClientSettings().element_timeout_ms
     page.click.assert_awaited_once_with("#field", timeout=timeout)
     page.fill.assert_awaited_once_with("#field", "", timeout=timeout)
     assert [c.args[0] for c in page.keyboard.type.await_args_list] == ["a", "b", "c"]
@@ -554,7 +600,7 @@ async def test_type_text_types_each_key_after_clearing_the_field():
 @pytest.mark.asyncio
 async def test_get_text_waits_the_given_timeout():
     page = Mock(text_content=AsyncMock(return_value="$1.00"))
-    manager = AsyncBrowserManager(headless=True)
+    manager = AsyncBrowserManager(ClientSettings())
     manager.page = page
 
     text = await manager.get_text("#price", timeout_ms=1000)
@@ -567,12 +613,14 @@ async def test_get_text_waits_the_given_timeout():
 @pytest.mark.asyncio
 async def test_get_text_waits_the_element_wait_by_default():
     page = Mock(text_content=AsyncMock(return_value="$1.00"))
-    manager = AsyncBrowserManager(headless=True)
+    manager = AsyncBrowserManager(ClientSettings())
     manager.page = page
 
     await manager.get_text("#price")
 
-    page.text_content.assert_awaited_once_with("#price", timeout=config.timeouts.element_wait)
+    page.text_content.assert_awaited_once_with(
+        "#price", timeout=ClientSettings().element_timeout_ms
+    )
 
 
 @pytest.mark.unit
@@ -580,7 +628,7 @@ async def test_get_text_waits_the_element_wait_by_default():
 async def test_launch_keeps_the_cursor_direct():
     """Camoufox's humanized cursor stays off: its curved paths hover Fidelity's
     top navigation, whose submenu then covers the trade ticket's controls."""
-    launch = await start_with_mocked_launch(AsyncBrowserManager(headless=True))
+    launch = await start_with_mocked_launch(AsyncBrowserManager(ClientSettings()))
 
     assert launch.await_args is not None
     assert launch.await_args.kwargs["humanize"] is False
@@ -589,7 +637,7 @@ async def test_launch_keeps_the_cursor_direct():
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_type_text_requires_started_browser():
-    manager = AsyncBrowserManager(headless=True)
+    manager = AsyncBrowserManager(ClientSettings())
 
     with pytest.raises(BrowserError) as excinfo:
         await manager.type_text("#field", "abc")

@@ -4,9 +4,11 @@ Fidelity rate-limits logins from devices it does not recognize. A real browser
 keeps its persistent cookies when a session ends and keeps the ones Fidelity
 rotates during a visit, and it stays the same browser. These tests check the
 client does the same: a fresh login or a restore starts from the saved device
-cookies and Camoufox fingerprint, and close() saves the session.
+cookies and Camoufox fingerprint, and close() saves the session, then forgets the
+login.
 
-These tests run offline - mocked browser and auth module, no credentials.
+These tests run offline - mocked browser, no credentials. The auth module is mocked
+too, except where its own state is what a test checks.
 """
 
 import json
@@ -21,6 +23,7 @@ import pytest
 
 from pyfidelity import FidelityAsyncClient
 from pyfidelity.core.auth import FINGERPRINT_METADATA_KEY, AsyncAuthModule
+from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import AuthenticationError
 from pyfidelity.models.session import SessionData
 
@@ -314,3 +317,80 @@ async def test_close_still_closes_browser_when_saving_fails(tmp_path: Path):
 
     logger.warning.assert_called_once()
     browser.close.assert_awaited_once()
+
+
+def logged_in_client(session_file: Path) -> tuple[FidelityAsyncClient, Mock]:
+    """A logged-in client with a real auth module, on a mocked browser."""
+    client = FidelityAsyncClient(session_file_path=session_file)
+    browser = Mock(
+        context=object(),
+        close=AsyncMock(),
+        get_state=AsyncMock(return_value={"cookies": [], "origins": []}),
+        fingerprint=FINGERPRINT,
+    )
+    client.browser = browser
+    client.auth = AsyncAuthModule(browser)
+    client.auth._session_data = session_data({"cookies": [], "origins": []})
+    return client, browser
+
+
+@pytest.mark.unit
+@pytest.mark.auth
+@pytest.mark.parametrize("owner", [FidelityAsyncClient, AsyncAuthModule])
+def test_logout_is_gone(owner: type):
+    """close() is the one way to end a login, as Fidelity was never told of a logout."""
+    assert not hasattr(owner, "logout")
+
+
+@pytest.mark.unit
+@pytest.mark.auth
+@pytest.mark.asyncio
+async def test_close_saves_the_session_then_forgets_the_login(tmp_path: Path):
+    """The file keeps the logged-in session; the client doesn't."""
+    session_file = tmp_path / "session.json"
+    client, browser = logged_in_client(session_file)
+    await client.save_session()
+    assert client.is_authenticated
+    assert client.username == "user"
+
+    rotated = {"cookies": [DEVICE_COOKIE], "origins": ORIGINS}
+    browser.get_state.return_value = rotated
+    await client.close()
+
+    saved = json.loads(session_file.read_text())
+    assert saved["browser_state"] == rotated
+    assert saved["is_authenticated"] is True
+    assert saved["username"] == "user"
+    assert client.is_authenticated is False
+    assert client.username is None
+
+
+@pytest.mark.unit
+@pytest.mark.auth
+@pytest.mark.asyncio
+async def test_close_forgets_the_login_when_closing_the_browser_fails(tmp_path: Path):
+    """The caller sees the browser's error, and the client is logged out anyway."""
+    client, browser = logged_in_client(tmp_path / "session.json")
+    browser.close.side_effect = RuntimeError("browser crashed")
+
+    with pytest.raises(RuntimeError, match="browser crashed"):
+        await client.close()
+
+    assert client.is_authenticated is False
+    assert client.username is None
+
+
+@pytest.mark.unit
+@pytest.mark.auth
+@pytest.mark.asyncio
+async def test_close_without_a_login_can_be_repeated():
+    """Closing a client that never logged in raises nothing and starts no browser."""
+    client = FidelityAsyncClient()
+
+    with patch.object(AsyncBrowserManager, "start", AsyncMock()) as start:
+        await client.close()
+        await client.close()
+
+    start.assert_not_awaited()
+    assert client.is_authenticated is False
+    assert client.username is None

@@ -21,7 +21,7 @@ from pyfidelity.exceptions import (
     TwoFactorRequiredError,
     ValidationError,
 )
-from pyfidelity.models.account import Account, AccountType
+from pyfidelity.models.account import Account
 from pyfidelity.models.order import Order, OrderAction, OrderType
 from pyfidelity.models.position import Position, PositionType
 from pyfidelity.models.session import SessionData
@@ -48,7 +48,6 @@ __author__ = "Fidelity API Contributors"
 __all__ = [
     "Account",
     "AccountError",
-    "AccountType",
     "AppNotificationRequiredError",
     "AuthenticationError",
     "BrowserError",

@@ -42,8 +42,6 @@ def validate_order_data(order: Order) -> list[str]:
         (order.order_type, OrderType, "order_type should be OrderType enum"),
         (order.dry, bool, "dry should be boolean"),
         (order.limit_price, (Decimal, type(None)), "limit_price should be Decimal if present"),
-        (order.extended_hours, bool, "extended_hours should be boolean"),
-        (order.push_penny, bool, "push_penny should be boolean"),
         (order.executed, bool, "executed should be boolean"),
         (order.created_at, (datetime, type(None)), "created_at should be datetime if present"),
         (order.executed_at, (datetime, type(None)), "executed_at should be datetime if present"),
@@ -70,7 +68,6 @@ async def test_place_order_market_buy(
             action=OrderAction.BUY,
             order_type=OrderType.MARKET,
             dry=dry_mode,
-            push_penny=True,
         )
     )
 
@@ -108,7 +105,6 @@ async def test_place_order_market_sell(
                 action=OrderAction.SELL,
                 order_type=OrderType.MARKET,
                 dry=dry_mode,
-                push_penny=True,
             )
         )
     except TradingError as e:
@@ -162,7 +158,6 @@ async def test_place_order_limit_buy(
             order_type=OrderType.LIMIT,
             limit_price=limit_price,
             dry=dry_mode,
-            push_penny=True,
         )
     )
 
@@ -203,7 +198,6 @@ async def test_place_order_limit_sell(
                 order_type=OrderType.LIMIT,
                 limit_price=limit_price,
                 dry=dry_mode,
-                push_penny=True,
             )
         )
     except TradingError as e:
@@ -249,7 +243,6 @@ async def test_place_order_with_string_parameters(
             action="buy",  # pyright: ignore[reportArgumentType]
             order_type="market",  # pyright: ignore[reportArgumentType]
             dry=True,
-            push_penny=True,
         )
     )
 
@@ -262,63 +255,31 @@ async def test_place_order_with_string_parameters(
 
 @pytest.mark.trading
 @pytest.mark.asyncio
-async def test_place_order_extended_hours(
-    client: FidelityAsyncClient, test_account_number: str, test_ticker: str
-):
-    """Test placing an order with extended hours enabled. (Dry mode only)"""
-    # This test only runs in dry mode for safety
-    order = await client.place_order(
-        Order(
-            account_number=test_account_number,
-            symbol=test_ticker,
-            quantity=Decimal(1),
-            action=OrderAction.BUY,
-            order_type=OrderType.MARKET,
-            extended_hours=True,
-            dry=True,
-            push_penny=True,
-        )
-    )
-
-    # Extended hours should convert market orders to limit orders
-    # (This behavior is handled in the trading module)
-    assert order.extended_hours is True
-    assert order.dry is True
-    assert order.executed is True
-
-
-@pytest.mark.trading
-@pytest.mark.asyncio
-async def test_place_order_penny_stock_handling(
+async def test_place_order_penny_stock_market_order_is_refused(
     client: FidelityAsyncClient,
     test_account_number: str,
     penny_stock_ticker: str,
     penny_stock_price: Decimal,
 ):
-    """Test placing an order with penny stock handling enabled. (Dry mode only)"""
-    # This test only runs in dry mode for safety
-    order = await client.place_order(
-        Order(
-            account_number=test_account_number,
-            symbol=penny_stock_ticker,
-            quantity=Decimal(1),
-            action=OrderAction.BUY,
-            order_type=OrderType.MARKET,
-            push_penny=True,
-            dry=True,
-        )
+    """Test that a market order for a stock under $1.00 is refused. (Dry mode only)"""
+    assert penny_stock_price < Decimal("1.00"), (
+        f"Expected penny stock price < $1.00, got ${penny_stock_price}"
     )
 
-    assert order.push_penny is True
-    assert order.dry is True
-    assert order.executed is True
-    assert order.symbol == penny_stock_ticker
-
-    # Verify that the penny stock price is indeed under $1.00 (typical penny stock threshold)
-    if penny_stock_price is not None:
-        assert penny_stock_price < Decimal("1.00"), (
-            f"Expected penny stock price < $1.00, got ${penny_stock_price}"
+    # This test only runs in dry mode for safety
+    with pytest.raises(TradingError, match="limit order") as exc_info:
+        await client.place_order(
+            Order(
+                account_number=test_account_number,
+                symbol=penny_stock_ticker,
+                quantity=Decimal(1),
+                action=OrderAction.BUY,
+                order_type=OrderType.MARKET,
+                dry=True,
+            )
         )
+
+    assert exc_info.value.context["symbol"] == penny_stock_ticker
 
 
 @pytest.mark.trading
@@ -336,7 +297,6 @@ async def test_order_data_structure_validation(
             action=OrderAction.BUY,
             order_type=OrderType.MARKET,
             dry=True,
-            push_penny=True,
         )
     )
 
@@ -378,7 +338,6 @@ async def test_order_validation_errors(
                 action=OrderAction.BUY,
                 order_type=OrderType.MARKET,
                 dry=True,
-                push_penny=True,
             )
         )
 
@@ -392,7 +351,6 @@ async def test_order_validation_errors(
                 action=OrderAction.BUY,
                 order_type=OrderType.MARKET,
                 dry=True,
-                push_penny=True,
             )
         )
 
@@ -406,7 +364,6 @@ async def test_order_validation_errors(
                 action=OrderAction.BUY,
                 order_type=OrderType.MARKET,
                 dry=True,
-                push_penny=True,
             )
         )
 
@@ -433,7 +390,6 @@ async def test_limit_order_requires_price(
                 order_type=OrderType.LIMIT,
                 # limit_price=None,  # Missing limit price
                 dry=True,
-                push_penny=True,
             )
         )
 
@@ -451,7 +407,6 @@ async def test_limit_order_requires_price(
             order_type=OrderType.LIMIT,
             limit_price=limit_price,
             dry=True,
-            push_penny=True,
         )
     )
 
@@ -485,6 +440,5 @@ async def test_authentication_required(
                     action=OrderAction.BUY,
                     order_type=OrderType.MARKET,
                     dry=True,
-                    push_penny=True,
                 )
             )

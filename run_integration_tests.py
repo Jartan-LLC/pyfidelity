@@ -219,7 +219,7 @@ Examples:
 
     parser.add_argument(
         "--penny-stock-ticker",
-        help="Optional penny stock ticker symbol for penny stock handling tests",
+        help="Optional ticker of a stock under $1.00, for the test that a market order for it is refused",
     )
 
     parser.add_argument(

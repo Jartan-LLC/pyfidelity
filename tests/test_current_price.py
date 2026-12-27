@@ -10,8 +10,10 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from pyfidelity._pages import accounts as accounts_page
+from pyfidelity._pages import session, ticket
+from pyfidelity._settings import ClientSettings
 from pyfidelity.async_client import FidelityAsyncClient
-from pyfidelity.config import config
 from pyfidelity.core.trading import AsyncTradingModule
 from pyfidelity.exceptions import AuthenticationError, TradingError, ValidationError
 
@@ -46,7 +48,7 @@ def trading_page(
 ) -> tuple[AsyncTradingModule, Mock]:
     """A trading module whose page, on Fidelity's summary, answers the container and
     quote requests."""
-    browser = Mock(url=config.SUMMARY_URL)
+    browser = Mock(url=session.SUMMARY_URL, settings=ClientSettings())
 
     def goto(url: str) -> None:
         browser.url = url
@@ -56,7 +58,7 @@ def trading_page(
 
     async def evaluate(script: str, arg: dict[str, Any]) -> dict[str, Any]:
         browser.requests.append(arg)
-        if arg["url"] == config.TRADE_CONTAINER_URL:
+        if arg["url"] == ticket.TRADE_CONTAINER_URL:
             answer, answer_status = container, container_status
         else:
             answer, answer_status = quote_text, status
@@ -104,10 +106,10 @@ async def test_the_quote_request_is_the_trade_tickets_own():
     await module.get_current_price(" nok ")
 
     container, quote_request = browser.requests
-    assert container["url"] == config.TRADE_CONTAINER_URL
+    assert container["url"] == ticket.TRADE_CONTAINER_URL
     assert container["method"] == "GET"
     assert container["body"] is None
-    assert quote_request["url"] == config.TRADE_QUOTE_URL
+    assert quote_request["url"] == ticket.TRADE_QUOTE_URL
     assert quote_request["method"] == "POST"
     assert quote_request["headers"]["x-csrf-token"] == CSRF
     assert json.loads(quote_request["body"]) == {"symbols": "NOK"}
@@ -116,7 +118,7 @@ async def test_the_quote_request_is_the_trade_tickets_own():
 async def test_no_navigation_on_fidelitys_origin():
     """A page already on Fidelity's origin makes the requests where it is."""
     module, browser = trading_page(json.dumps(quote()))
-    browser.url = config.TRANSFER_URL
+    browser.url = accounts_page.TRANSFER_URL
 
     await module.get_current_price("NOK")
 
@@ -131,7 +133,7 @@ async def test_a_page_off_fidelitys_origin_opens_the_summary_first(page_url: str
 
     await module.get_current_price("NOK")
 
-    browser.goto.assert_awaited_once_with(config.SUMMARY_URL)
+    browser.goto.assert_awaited_once_with(session.SUMMARY_URL)
 
 
 async def test_an_error_code_raises_trading_error():
@@ -215,7 +217,7 @@ async def test_a_container_without_a_token_raises_before_quoting():
 
 @pytest.mark.parametrize(
     ("status", "container_status", "url"),
-    [(500, 200, config.TRADE_QUOTE_URL), (200, 403, config.TRADE_CONTAINER_URL)],
+    [(500, 200, ticket.TRADE_QUOTE_URL), (200, 403, ticket.TRADE_CONTAINER_URL)],
 )
 async def test_an_http_error_raises_trading_error(status: int, container_status: int, url: str):
     """An HTTP error on either request raises TradingError with its status."""

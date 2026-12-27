@@ -18,7 +18,9 @@ import pytest
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Route
 
-from pyfidelity.config import config
+from pyfidelity._pages import accounts as accounts_page
+from pyfidelity._pages import session, ticket
+from pyfidelity._settings import ClientSettings
 from pyfidelity.core import _page_fetch
 from pyfidelity.core._page_fetch import FetchResponse
 from pyfidelity.core.browser import AsyncBrowserManager
@@ -28,12 +30,12 @@ from tests import skip_if_camoufox_not_fetched
 
 pytestmark = pytest.mark.unit
 
-URL = config.TRADE_QUOTE_URL
+URL = ticket.TRADE_QUOTE_URL
 
 
 def browser_answering(result: Any) -> Mock:
     """A browser whose page's evaluate returns `result`, or raises it if it is an exception."""
-    browser = Mock(url=config.SUMMARY_URL)
+    browser = Mock(url=session.SUMMARY_URL, settings=ClientSettings(element_timeout_ms=4321))
     if isinstance(result, BaseException):
         browser.page.evaluate = AsyncMock(side_effect=result)
     else:
@@ -77,7 +79,7 @@ async def test_fetch_posts_a_body_and_returns_the_response():
 
 @pytest.mark.asyncio
 async def test_fetch_without_a_body_is_a_get_with_the_element_wait():
-    """Without a body the call is a GET, and it times out after config.timeouts.element_wait."""
+    """Without a body the call is a GET, and it times out after the browser's element timeout."""
     browser = browser_answering(answer())
 
     await _page_fetch.fetch(browser, URL)
@@ -86,7 +88,7 @@ async def test_fetch_without_a_body_is_a_get_with_the_element_wait():
     assert arg["method"] == "GET"
     assert arg["headers"] == {}
     assert arg["body"] is None
-    assert arg["timeoutMs"] == config.timeouts.element_wait
+    assert arg["timeoutMs"] == 4321
 
 
 @pytest.mark.asyncio
@@ -116,7 +118,7 @@ async def test_a_call_the_page_fails_raises_browser_error():
 @pytest.mark.asyncio
 async def test_a_browser_without_a_page_raises_browser_error():
     """Before the browser starts, no call is attempted."""
-    browser = AsyncBrowserManager(headless=True)
+    browser = AsyncBrowserManager(ClientSettings())
 
     with pytest.raises(BrowserError) as excinfo:
         await _page_fetch.fetch(browser, URL)
@@ -164,7 +166,7 @@ async def test_a_failed_meta_lookup_names_itself_not_a_fetch():
 
     assert excinfo.value.operation == "meta_content"
     assert "fetch" not in str(excinfo.value)
-    assert excinfo.value.context["url"] == config.SUMMARY_URL
+    assert excinfo.value.context["url"] == session.SUMMARY_URL
 
 
 def test_read_json_keeps_exact_numbers():
@@ -234,14 +236,14 @@ def test_a_redirect_to_login_raises_authentication_error(url: str):
 @pytest.mark.parametrize(
     "url",
     [
-        config.TRANSFER_URL,
-        config.TRANSFER_ELIGIBILITY_FROM_URL,
+        accounts_page.TRANSFER_URL,
+        accounts_page.TRANSFER_ELIGIBILITY_FROM_URL,
         "https://digital.fidelity.com/ftgw/digital/portfolio/summary?next=/login",
     ],
 )
 def test_other_urls_are_not_login_pages(url: str):
     """Only the path decides; a query naming login does not."""
-    assert not _page_fetch.is_login_url(url)
+    assert not session.is_login_url(url)
 
 
 ORIGIN = "https://pyfidelity.test"
@@ -254,7 +256,7 @@ async def page_on_fake_origin() -> AsyncGenerator[AsyncBrowserManager]:
     /echo answers with the request's method, body and headers as JSON; /slow answers
     only once the test is over; any other path is refused.
     """
-    manager = AsyncBrowserManager(headless=True)
+    manager = AsyncBrowserManager(ClientSettings())
     try:
         await manager.start()
     except BrowserError as e:

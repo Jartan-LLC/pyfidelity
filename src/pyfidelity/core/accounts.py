@@ -14,11 +14,12 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import NamedTuple, cast
 
-from pyfidelity.config import config
+from pyfidelity._pages import accounts as accounts_page
+from pyfidelity._pages import session
 from pyfidelity.core import _page_fetch
 from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import AccountError, BrowserError
-from pyfidelity.models.account import Account, AccountType
+from pyfidelity.models.account import Account
 from pyfidelity.models.position import Position, PositionType
 from pyfidelity.utils._json_values import at_least_two_places, object_or_empty
 from pyfidelity.utils.exception_handlers import account_operation
@@ -43,22 +44,10 @@ _ELIGIBILITY_FROM_BODY = {
     "isRMDHandoffOutModeEnabled": False,
 }
 
-# Nickname keywords and the account type each names. The first match wins, so the
-# order decides between keywords in one nickname: each specific IRA type must come
-# before "ira", which its own nicknames ("Roth IRA", "SEP IRA") contain too.
-ACCOUNT_TYPE_KEYWORDS: tuple[tuple[tuple[str, ...], AccountType], ...] = (
-    (("roth",), AccountType.ROTH_IRA),
-    (("rollover",), AccountType.ROLLOVER_IRA),
-    (("sep",), AccountType.SEP_IRA),
-    (("simple",), AccountType.SIMPLE_IRA),
-    (("traditional", "ira"), AccountType.TRADITIONAL_IRA),
-    (("joint",), AccountType.JOINT),
-    (("trust",), AccountType.TRUST),
-    (("hsa",), AccountType.HSA),
-    (("individual", "brokerage"), AccountType.INDIVIDUAL),
-)
+_ACCOUNT_REQUEST_TIMEOUT_MS = 30000
 
 # The positions CSV's columns, as Fidelity names them; the header may differ in case.
+# Nothing reads "Type", but a file without it isn't the positions file this parser knows.
 POSITION_CSV_COLUMNS = (
     "Account Number",
     "Account Name",
@@ -89,8 +78,6 @@ POSITION_CSV_DISCLAIMERS = (
 
 _GET_ACCOUNT_NUMBERS = "get_account_numbers"
 _GET_SIMPLE_ACCOUNTS = "get_simple_accounts"
-
-_CSRF_META_NAME = "csrf-token"
 
 # Account balance field -> its key in the response's balanceDetail.
 _BALANCE_KEYS = (
@@ -323,7 +310,7 @@ class _CsrfTokenParser(HTMLParser):
         if tag != "meta" or self.content is not None:
             return
         values = dict(attrs)
-        if values.get("name") == _CSRF_META_NAME:
+        if values.get("name") == accounts_page.CSRF_META_NAME:
             self.content = values.get("content")
 
 
@@ -367,27 +354,6 @@ class AsyncAccountModule:
             browser_manager: AsyncBrowserManager instance for browser operations.
         """
         self.browser = browser_manager
-
-    def _determine_account_type(self, nickname: str) -> AccountType:
-        """Determine account type from account nickname.
-
-        Analyzes account nickname text to classify account type based on
-        common keywords (roth, traditional, joint, etc.).
-
-        Args:
-            nickname: Account nickname/description text.
-
-        Returns:
-            AccountType enum value based on nickname analysis.
-
-        Raises:
-            AttributeError: If string methods fail on invalid input.
-        """
-        nickname_lower = nickname.lower()
-        for keywords, account_type in ACCOUNT_TYPE_KEYWORDS:
-            if any(keyword in nickname_lower for keyword in keywords):
-                return account_type
-        return AccountType.OTHER
 
     def _parse_currency_value(self, value: str) -> Decimal | None:  # TODO refactor
         """Convert a currency string to Decimal, or None if it cannot be read.
@@ -471,24 +437,22 @@ class AsyncAccountModule:
         """
         # Navigate to summary page
         logger.debug("download_positions_csv: Navigating to summary page")
-        await self.browser.goto(config.SUMMARY_URL)
+        await self.browser.goto(session.SUMMARY_URL)
         await self.browser.wait_for_loading()
 
         # Navigate to positions page
         logger.debug("download_positions_csv: Navigating to positions page")
-        await self.browser.goto(config.POSITIONS_URL)
+        await self.browser.goto(accounts_page.POSITIONS_URL)
         await self.browser.wait_for_loading()
         logger.debug("download_positions_csv: Current URL after navigation: %s", self.browser.url)
 
         # Check which UI elements are present (wrapped in try/except for safety)
         try:
             has_available_actions = await self.browser.is_visible(
-                config.SELECTORS["available_actions_button"]
+                accounts_page.AVAILABLE_ACTIONS_BUTTON
             )
-            has_kebab_download = await self.browser.is_visible("#kebabmenuitem-download")
-            has_kebab_trigger = await self.browser.is_visible(
-                "#posweb-grid_top-kebab_popover-button"
-            )
+            has_kebab_download = await self.browser.is_visible(accounts_page.KEBAB_DOWNLOAD)
+            has_kebab_trigger = await self.browser.is_visible(accounts_page.KEBAB_TRIGGER)
             logger.debug(
                 "download_positions_csv: UI detection - available_actions_button=%s, kebab_download=%s, kebab_trigger=%s",
                 has_available_actions,
@@ -498,12 +462,12 @@ class AsyncAccountModule:
         except Exception as e:
             logger.debug("download_positions_csv: UI detection check failed (non-fatal): %s", e)
 
-        await self.browser.wait_for_selector(config.SELECTORS["available_actions_button"])
+        await self.browser.wait_for_selector(accounts_page.AVAILABLE_ACTIONS_BUTTON)
         logger.debug("download_positions_csv: available_actions_button selector found")
 
         # Try normal click, fallback to force click on timeout
         try:
-            await self.browser.click(config.SELECTORS["available_actions_button"])
+            await self.browser.click(accounts_page.AVAILABLE_ACTIONS_BUTTON)
             logger.debug(
                 "download_positions_csv: Normal click on available_actions_button succeeded"
             )
@@ -516,7 +480,7 @@ class AsyncAccountModule:
             # Only retry with force click for timeout errors
             if e.context.get("playwright_error") == "TimeoutError":
                 # Force click bypasses actionability checks
-                await self.browser.click(config.SELECTORS["available_actions_button"], force=True)
+                await self.browser.click(accounts_page.AVAILABLE_ACTIONS_BUTTON, force=True)
                 logger.debug(
                     "download_positions_csv: Force click on available_actions_button succeeded"
                 )
@@ -525,7 +489,7 @@ class AsyncAccountModule:
                 raise
 
         # Check download_menuitem visibility after clicking actions button
-        download_visible = await self.browser.is_visible(config.SELECTORS["download_menuitem"])
+        download_visible = await self.browser.is_visible(accounts_page.DOWNLOAD_MENUITEM)
         logger.debug(
             "download_positions_csv: download_menuitem visible after click = %s", download_visible
         )
@@ -534,11 +498,11 @@ class AsyncAccountModule:
             logger.debug(
                 "download_positions_csv: download_callback - waiting for download_menuitem selector"
             )
-            await self.browser.wait_for_selector(config.SELECTORS["download_menuitem"])
+            await self.browser.wait_for_selector(accounts_page.DOWNLOAD_MENUITEM)
             logger.debug(
                 "download_positions_csv: download_callback - download_menuitem found, clicking"
             )
-            await self.browser.click(config.SELECTORS["download_menuitem"])
+            await self.browser.click(accounts_page.DOWNLOAD_MENUITEM)
             logger.debug("download_positions_csv: download_callback - click completed")
 
         download = await self.browser.expect_download(download_callback)
@@ -702,8 +666,6 @@ class AsyncAccountModule:
                 if symbol.removesuffix("**") in CASH_SYMBOLS
                 else PositionType.LONG
             ),
-            # TODO check if this actually works for margin positions
-            margin=row["Type"].strip().upper() != "CASH",
             description=row["Description"].strip(),
             quantity=amount("Quantity"),
             last_price=amount("Last Price"),
@@ -767,10 +729,10 @@ class AsyncAccountModule:
         token = await self._transfer_page_token(operation)
         response = await _page_fetch.fetch(
             self.browser,
-            config.TRANSFER_ELIGIBILITY_FROM_URL,
+            accounts_page.TRANSFER_ELIGIBILITY_FROM_URL,
             headers={"accept": "*/*", "content-type": "application/json", "csrf-token": token},
             body=json.dumps(_ELIGIBILITY_FROM_BODY),
-            timeout_ms=config.timeouts.account_load,
+            timeout_ms=_ACCOUNT_REQUEST_TIMEOUT_MS,
         )
         data = _page_fetch.read_json(response, error_class=AccountError, operation=operation)
         return _parse_transfer_accounts(
@@ -799,9 +761,9 @@ class AsyncAccountModule:
                 (context: csrf_token_missing).
             BrowserError: If the fetch or the navigation fails.
         """
-        if _page_fetch.same_origin(self.browser.url, config.TRANSFER_URL):
+        if _page_fetch.same_origin(self.browser.url, accounts_page.TRANSFER_URL):
             page = await _page_fetch.fetch(
-                self.browser, config.TRANSFER_URL, headers={"accept": "text/html"}
+                self.browser, accounts_page.TRANSFER_URL, headers={"accept": "text/html"}
             )
             _page_fetch.check_signed_in(page.url, operation=operation, status_code=page.status)
             token = _csrf_token_in(page.text)
@@ -813,10 +775,10 @@ class AsyncAccountModule:
                 page.status,
             )
 
-        await self.browser.goto(config.TRANSFER_URL)
+        await self.browser.goto(accounts_page.TRANSFER_URL)
         await self.browser.wait_for_loading()
         _page_fetch.check_signed_in(self.browser.url, operation=operation)
-        token = await _page_fetch.meta_content(self.browser, f'meta[name="{_CSRF_META_NAME}"]')
+        token = await _page_fetch.meta_content(self.browser, accounts_page.CSRF_META)
         if not token:
             raise AccountError(
                 "The transfer page has no CSRF token",
@@ -895,11 +857,10 @@ class AsyncAccountModule:
             )
             accounts.append(
                 Account(
-                    listed_account.number,
-                    listed_account.name,
-                    self._determine_account_type(listed_account.name),
-                    balances.total_value,
-                    balances.available_cash,
+                    account_number=listed_account.number,
+                    account_name=listed_account.name,
+                    total_value=balances.total_value,
+                    available_cash=balances.available_cash,
                     last_updated=datetime.now(UTC),
                     balance_errors=balance_errors,
                 )

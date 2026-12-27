@@ -25,7 +25,6 @@ class Position:
     account_name: str
     symbol: str
     type: PositionType
-    margin: bool
 
     # Optional fields
     description: str | None = None

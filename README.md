@@ -12,7 +12,6 @@ Modern async Python library for Fidelity trading automation - Automate your Fide
 - ✅ Session persistence to avoid re-authentication
 - ✅ Account and position management
 - ✅ Trading operations (market and limit orders)
-- ✅ Extended hours and penny stock support
 
 ## Installation
 
@@ -42,9 +41,9 @@ installs into, such as one your application bundles, pass its executable:
 `FidelityAsyncClient(executable_path="/opt/myapp/camoufox/camoufox-bin", ...)`.
 Keep the build's folder intact: Camoufox reads the build's other files from
 beside the executable, or on macOS from the app bundle's `Contents/Resources`.
-Without `executable_path` or Camoufox's `CAMOUFOX_EXECUTABLE_PATH` variable,
-starting the browser raises `BrowserError` when no usable browser was fetched
-(none, or an outdated one), instead of letting Camoufox download one.
+Without `executable_path`, starting the browser raises `BrowserError` when no
+usable browser was fetched (none, or an outdated one), instead of letting
+Camoufox download one.
 
 ## Usage
 
