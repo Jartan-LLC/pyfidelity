@@ -198,7 +198,7 @@ def validate_price(price: int | float | str | Decimal) -> Decimal:
     return decimal_price
 
 
-def validate_non_empty_string(value: str, field_name: str = "Field") -> str:
+def validate_non_empty_string(value: str, *, field_name: str = "Field") -> str:
     """Check that a string holds more than white space.
 
     Args:

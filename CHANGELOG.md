@@ -78,6 +78,10 @@ Put a breaking change first under its heading, starting with "Breaking:".
   `login()` (`save_device`, `save_session`), `confirm_2fa()` (`save_session`) and `submit_2fa()`
   (`save_device`, `save_session`); passing one by position raises `TypeError`. The username,
   password and code can still be passed by position.
+- Breaking: `FidelityAsyncClient` raises `ValidationError` when `headless` isn't `True` or `False`,
+  or `session_file_path` isn't a `str`, a `Path` or `None`, before it starts anything. A string
+  such as `"false"` for `headless` went to the browser as given, and a number as
+  `session_file_path` raised `TypeError`.
 - Breaking: every field of `Order`, `Account` and `Position` is keyword-only; passing one by
   position raises `TypeError`. A positional `Order` could place a live order through its sixth
   argument.
@@ -333,6 +337,8 @@ Put a breaking change first under its heading, starting with "Breaking:".
   1500. A price may have one `$` in front, as in `"$1,000.50"`.
 - Breaking: `account_suffix` in `Order.to_safe_dict()` is masked (`***5678`) instead of the bare
   last four characters.
+- Breaking: `validate_non_empty_string()` takes `field_name` by keyword only; passing it by
+  position raises `TypeError`.
 - pyfidelity installs from PyPI: `pip install pyfidelity` or `uv add pyfidelity`. A project that
   took it from the private index removes that index and pyfidelity's `[tool.uv.sources]` entry
   from its `pyproject.toml`.

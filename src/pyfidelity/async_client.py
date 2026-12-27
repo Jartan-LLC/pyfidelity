@@ -4,7 +4,7 @@ import dataclasses
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from types import TracebackType
+from types import TracebackType, UnionType
 from typing import Any, Self
 
 from pyfidelity._core.accounts import AsyncAccountModule
@@ -30,6 +30,11 @@ def _require_positive_whole_number(option: str, value: object) -> None:
     # bool is a subclass of int, so True would pass as 1.
     if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
         raise ValidationError(f"{option} must be a positive whole number, not {value!r}")
+
+
+def _require_instance(option: str, value: object, kinds: type | UnionType, expected: str) -> None:
+    if not isinstance(value, kinds):
+        raise ValidationError(f"{option} must be {expected}, not {type(value).__name__}")
 
 
 class FidelityAsyncClient:
@@ -75,7 +80,8 @@ class FidelityAsyncClient:
             but doesn't end the session at Fidelity.
 
     Raises:
-        ValidationError: If a timeout is not a positive whole number.
+        ValidationError: If a timeout is not a positive whole number, `headless` is not a bool,
+            or `session_file_path` is not a str, a Path or None.
 
     Example:
         Restore the saved session, and log in only when there is none to use::
@@ -141,6 +147,10 @@ class FidelityAsyncClient:
         """Create the client; the class docstring says what each option means."""
         _require_positive_whole_number("page_load_timeout_ms", page_load_timeout_ms)
         _require_positive_whole_number("element_timeout_ms", element_timeout_ms)
+        _require_instance("headless", headless, bool, "True or False")
+        _require_instance(
+            "session_file_path", session_file_path, str | Path | None, "a str, a Path or None"
+        )
 
         # Path("") is the working directory, so "" means no session file.
         self._session_file = SessionFile(session_file_path) if session_file_path else None
