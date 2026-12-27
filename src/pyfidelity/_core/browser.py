@@ -184,7 +184,7 @@ class AsyncBrowserManager:
         """Whether start() would refuse because a browser is open or being launched."""
         return self.playwright is not None
 
-    @browser_operation("start")
+    @browser_operation("start", keeps_text=True)
     async def start(
         self,
         browser_state: dict[str, Any] | None = None,

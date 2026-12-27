@@ -1,5 +1,5 @@
 # Task runner for the local dev loop. Run `make` or `make help` to list targets.
-.PHONY: help install lint fix typecheck test test-integration docs check all
+.PHONY: help install lint fix typecheck test test-integration build docs check all
 
 # Every target uses this checkout's .venv, which `make install` creates. It is put on
 # PATH unconditionally, so a recipe finds the tools the moment the .venv exists, even in
@@ -33,19 +33,34 @@ fix:  ## Apply ruff's safe fixes and formatting via its pre-commit hooks (git-tr
 typecheck:  ## Static type check (pyright, strict)
 	pyright
 
-test:  ## Run the unit suite (matches CI; excludes the integration tests)
-	pytest
+# The least branch coverage of the package, in percent, that `make test` accepts: the highest
+# whole percent at least 0.25 below the total with the browser tests running, on whichever
+# supported Python gives the lower one. The margin lets an unrelated change of a few lines pass.
+COVERAGE_FLOOR = 96
+# --cov-precision=2 compares the total to the hundredth; without it, one that rounds up to the
+# floor passes.
+COVERAGE_ARGS = --cov --cov-report=term:skip-covered --cov-precision=2 --cov-fail-under=$(COVERAGE_FLOOR)
+
+test:  ## Run the unit suite with its coverage floor (matches CI; excludes the integration tests)
+	pytest $(COVERAGE_ARGS)
 
 test-integration:  ## Run the integration tests against Fidelity, by hand only: make test-integration ARGS='--test-ticker X'
 	python run_integration_tests.py $(ARGS)
+
+# dist/ is emptied first, because the file check refuses what an earlier version left there. It
+# refuses dot-files too, so the .gitignore uv writes there goes.
+build:  ## Build the wheel and sdist into an emptied dist/ from the hash-locked backend, and check them
+	rm -rf dist
+	uv build --build-constraints ci/build-requirements.txt --require-hashes
+	rm -f dist/.gitignore
+	python -m twine check --strict dist/*
+	python ci/dist_shape.py dist
 
 docs:  ## Build the docs site, warnings-as-errors
 	sphinx-build -W -b html docs docs/_build/html
 
 check:  ## Run CI's lint, typecheck, test, build and docs checks, and the advisory audit
-	$(MAKE) lint typecheck test
-	uv build
-	python -m twine check dist/*
+	$(MAKE) lint typecheck test build
 # Advisory, as in CI: known vulnerabilities are reported without failing the gate.
 	-pip-audit
 	$(MAKE) docs

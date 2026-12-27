@@ -49,9 +49,10 @@ A class nearer the bottom of the hierarchy says more: `SessionExpiredError` is a
   reports. The messages and the values of `operation` and `context` can change in any release.
 - `__cause__` is the exception that caused this one, if any.
 
-Account numbers are masked (`***5678`) and URLs have no query. In Fidelity's own text, every word
-that holds a digit is replaced by `#`, except the message code at its start. This covers what
-pyfidelity writes: a chained Playwright exception, which a traceback shows, keeps its own text.
+Account numbers are masked (`***5678`) and URLs have no query. In the text of a Fidelity dialog that
+refused an order, every word that holds a digit is replaced by `#`, except the message code at its
+start. A chained exception from outside pyfidelity keeps its class and traceback, and only the part of
+its text that can't hold page or file content, such as `Page.click: Timeout 30000ms exceeded.`
 
 ## Logging in
 
@@ -151,6 +152,11 @@ Fidelity blocks logins from devices it does not recognize, and the block
 typically lasts a day or more. A browser Fidelity already knows can still log in
 from the same network meanwhile. Every attempt while blocked can extend it, so
 do not retry automatically.
+
+The session file is a live login: whoever has it can use your account, trading included, until
+Fidelity ends the session. Store it like a password, and keep it out of version control,
+CI caches and shared folders. `clear_session()` deletes it from disk but doesn't end the
+session at Fidelity.
 
 Keep the session file between runs and log in as rarely as possible: restore the
 saved session first, and log in only when there is none to use. A new login starts from

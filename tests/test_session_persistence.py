@@ -635,6 +635,11 @@ async def test_a_restore_is_logged_in_only_once_fidelity_accepts_it(tmp_path: Pa
     assert client.is_authenticated
 
 
+posix_only = pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows reports another error for this path, or no file"
+)
+
+
 def not_json(folder: Path) -> Path:
     file = folder / "session.json"
     file.write_text("not json")
@@ -659,8 +664,8 @@ def below_a_file(folder: Path) -> Path:
     ("make_path", "error"),
     [
         (not_json, json.JSONDecodeError),
-        (a_directory, IsADirectoryError),
-        (below_a_file, NotADirectoryError),
+        pytest.param(a_directory, IsADirectoryError, marks=posix_only),
+        pytest.param(below_a_file, NotADirectoryError, marks=posix_only),
     ],
 )
 async def test_an_unusable_session_file_is_not_reported_as_missing(

@@ -1,9 +1,21 @@
 # PyFidelity
 
-[![License](https://img.shields.io/badge/license-proprietary-lightgrey)](LICENSE)
+[![Docs](https://github.com/Jartan-LLC/pyfidelity/actions/workflows/pages.yml/badge.svg)](https://jartan-llc.github.io/pyfidelity/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/Jartan-LLC/pyfidelity/blob/main/LICENSE)
 [![Open in Dev Containers](https://img.shields.io/static/v1?label=Dev%20Containers&message=Open&color=blue)](https://vscode.dev/redirect?url=vscode://ms-vscode-remote.remote-containers/cloneInVolume?url=https://github.com/Jartan-LLC/pyfidelity)
+[![Sponsor](https://img.shields.io/static/v1?label=GitHub%20Sponsors&message=Sponsor&logo=githubsponsors&color=ea4aaa)](https://github.com/sponsors/Jartan-LLC)
 
 Modern async Python library for Fidelity trading automation - Automate your Fidelity accounts with a simple Python API
+
+## Before you use it
+
+<!-- start: included in docs/index.md -->
+
+pyfidelity is unofficial and isn't affiliated with Fidelity. It trades real money: an order with
+`dry=False` is placed in your account. Read its
+[limitations](https://jartan-llc.github.io/pyfidelity/limitations.html) first.
+
+<!-- end: included in docs/index.md -->
 
 ## Features
 
@@ -16,11 +28,9 @@ Modern async Python library for Fidelity trading automation - Automate your Fide
 
 ## Installation
 
-Install pyfidelity from the private `greenseed` index, as
-[Getting started](docs/getting-started.md) describes. Never run a bare
-`pip install pyfidelity`: the name is unregistered on public PyPI. Then fetch the browser:
-
 ```bash
+pip install pyfidelity   # or, in a uv project: uv add pyfidelity
+
 # Install the Camoufox browser (about 1.3 GB); starting the browser raises
 # BrowserError without it
 python -m camoufox fetch
@@ -31,6 +41,11 @@ that hides automation inside the browser; Fidelity blocks logins from Playwright
 own Firefox. Pass a `session_file_path` to the
 client: the session file keeps the browser's device identity between runs, so
 Fidelity sees a returning device instead of a new one each time.
+
+The session file is a live login: whoever has it can use your account, trading included, until
+Fidelity ends the session. Store it like a password, and keep it out of version control,
+CI caches and shared folders. `clear_session()` deletes it from disk but doesn't end the
+session at Fidelity.
 
 The browser reports the host's time zone unless you pass `timezone_id`. A
 container usually runs on UTC, so pass your own zone there, for example
@@ -124,6 +139,11 @@ if __name__ == "__main__":
 
 ## Documentation
 
-- [Documentation](docs/index.md): getting started, the API reference and the guides below.
-  `make docs` builds the site locally into `docs/_build/html`; no site is published.
-- [Architecture Overview](docs/pyfidelity_hierarchy_flow.md)
+- [Documentation](https://jartan-llc.github.io/pyfidelity/):
+  [getting started](https://jartan-llc.github.io/pyfidelity/getting-started.html), the
+  [API reference](https://jartan-llc.github.io/pyfidelity/reference.html),
+  [error handling](https://jartan-llc.github.io/pyfidelity/exceptions.html), the
+  [support policy](https://jartan-llc.github.io/pyfidelity/support.html) and the
+  [limitations](https://jartan-llc.github.io/pyfidelity/limitations.html). `make docs` builds
+  the site locally into `docs/_build/html`.
+- [Architecture Overview](https://github.com/Jartan-LLC/pyfidelity/blob/main/docs/pyfidelity_hierarchy_flow.md)

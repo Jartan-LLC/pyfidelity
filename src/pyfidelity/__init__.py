@@ -1,10 +1,4 @@
-"""Fidelity API v2 - Modern async library for Fidelity trading automation.
-
-This library provides an asynchronous interface for:
-- Authentication with 2FA support
-- Account management and holdings
-- Trading operations (buy/sell orders)
-"""
+"""Async Python library that drives Fidelity's website in a Camoufox browser: login with 2FA, accounts, positions, balances and orders."""
 
 from pyfidelity._utils.validators import (
     validate_account_number,
@@ -47,7 +41,6 @@ from pyfidelity.models.order import Order, OrderAction, OrderOutcome, OrderResul
 from pyfidelity.models.position import Position, PositionType
 
 __version__ = "4.0.0-rc.1"
-__author__ = "Fidelity API Contributors"
 
 __all__ = [
     "Account",

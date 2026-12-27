@@ -56,6 +56,11 @@ class FidelityAsyncClient:
         session_file_path: Optional path to save/load session data for persistence.
             A leading "~" or "~user" is expanded to that home folder; an empty
             string means no session file.
+            The file is a live login: whoever has it can use the account, trading
+            included, until Fidelity ends the session. Store it like a password, and
+            keep it out of version control, CI caches and shared folders.
+            clear_session() deletes it from disk but doesn't end the session at
+            Fidelity.
 
     Example:
         Restore the saved session, and log in only when there is none to use::
@@ -149,6 +154,11 @@ class FidelityAsyncClient:
                 A leading "~" or "~user" is expanded to that home folder; any
                 other path is used as given. An empty string means no session
                 file.
+                The file is a live login: whoever has it can use the account, trading
+                included, until Fidelity ends the session. Store it like a password, and
+                keep it out of version control, CI caches and shared folders.
+                clear_session() deletes it from disk but doesn't end the session at
+                Fidelity.
 
         Neither timeout shortens a wait after an order is submitted: from the
         click that places it, a value below the default counts as the default.
@@ -490,6 +500,11 @@ class FidelityAsyncClient:
     @property
     def session_file_path(self) -> Path | None:
         """The file this client saves its session to and loads it from.
+
+        The file is a live login: whoever has it can use the account, trading included,
+        until Fidelity ends the session. Store it like a password, and keep it out of
+        version control, CI caches and shared folders. clear_session() deletes it from
+        disk but doesn't end the session at Fidelity.
 
         Returns:
             The path given when the client was created, or None without one. A

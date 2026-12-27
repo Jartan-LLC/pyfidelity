@@ -1,3 +1,8 @@
+<!--
+Never post account numbers, balances, order numbers, session files or credentials.
+Check this text, your logs and screenshots, and the diff.
+-->
+
 ## Summary
 
 <!--

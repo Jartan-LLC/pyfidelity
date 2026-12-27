@@ -9,7 +9,7 @@ The exception handling system follows these principles:
 1. **Module Boundary Enforcement**: External exceptions are wrapped at public method boundaries
 2. **A Class per Condition**: What a caller acts on is a class or a typed attribute; the context holds only information for logs and bug reports
 3. **Exception Chaining**: Original exceptions are properly chained using `raise ... from`
-4. **No Information Loss**: Full tracebacks and context are maintained for debugging
+4. **Nothing Private Gets Out**: An exception from outside pyfidelity keeps its class, its traceback, its links and only the text listed under [What a foreign exception keeps](#what-a-foreign-exception-keeps)
 
 ## Exception Hierarchy
 
@@ -79,7 +79,7 @@ async def fetch_data(url: str):
 
 #### Module-Specific Decorators
 
-- `@browser_operation(operation)` - Wraps as BrowserError, or BrowserTimeoutError for a Playwright timeout
+- `@browser_operation(operation)` - Wraps as BrowserError, or BrowserTimeoutError for a Playwright timeout. `keeps_text=True` is for `start()` alone, see [What a foreign exception keeps](#what-a-foreign-exception-keeps)
 - `@auth_operation(operation)` - Wraps as AuthenticationError
 - `@trading_operation(operation)` - Wraps as TradingError
 - `@account_operation(operation)` - Wraps as AccountError
@@ -91,6 +91,34 @@ async def fetch_data(url: str):
 3. **Full logging at boundaries** - Includes traceback via `exc_info=True`
 4. **Automatic context building** - Extracts safe parameter data
 5. **Business logic exceptions are logged** - Uses the private `_decorator_wrapped` marker to distinguish
+6. **Foreign exceptions are cleaned in place before they are logged** - No code after the decorator may read their text
+
+### What a foreign exception keeps
+
+Playwright quotes the page in its errors: account numbers, names, balances and what was typed. A
+decode error keeps its whole input. So before a decorator logs or chains anything, it cleans every
+exception from outside pyfidelity that the error leads to, through causes, contexts and groups. Each
+stays the same object, with its class, traceback and links. Its notes go, its other attributes become
+`None`, and its text becomes:
+
+| Exception | Text kept |
+|---|---|
+| Playwright's | The operation with a time limit, a network code such as `NS_ERROR_UNKNOWN_HOST`, or that the page or browser was closed; nothing if the message starts another way |
+| `JSONDecodeError`, `UnicodeDecodeError`, `UnicodeEncodeError` | The reason and the position |
+| `OSError` | All of it: the system's reason and the path |
+| Any other | None |
+
+- **While the browser starts, everything is kept.** The user needs that text to fix an installation,
+  and no page is loaded. `@browser_operation("start", keeps_text=True)` does it, for what fails in the
+  method or in a decorated call it makes, and later decorators respect it. Use it nowhere else.
+- **What the caller was already handling isn't touched.** Python links it as a context when a call is
+  made in an `except` block, but it is the caller's.
+- **A group's own message stays**, because Python makes it read-only. Its members are cleaned.
+- **Decide by class, not by text.** After the decorator the text may be gone, so pyfidelity's own error
+  has to say what failed: its context names the selector and the address.
+
+An error that passes no decorator isn't cleaned. `tests/test_leak_check.py` brings every public call to
+each failure and fails when a planted value comes out.
 
 ### How Decorators Handle Exceptions
 
@@ -103,6 +131,9 @@ The snippet below is simplified from the decorators in `pyfidelity._utils.except
 `operation` is the decorator's argument.
 
 ```python
+# First, in both cases:
+call.clean(error)  # Cleans every foreign exception it leads to
+
 # When a decorator wraps an external exception:
 wrapped = BrowserError("Browser operation failed")
 _mark_logged(wrapped)  # Sets _decorator_wrapped: a decorator created and logged it
@@ -125,7 +156,7 @@ except BrowserError as exc:
 
 This ensures that:
 
-- External exceptions are logged once when wrapped
+- External exceptions are cleaned, then logged once when wrapped
 - Business logic exceptions are logged when they occur
 - Already-wrapped exceptions aren't logged multiple times
 
@@ -454,7 +485,19 @@ logger.error(
 )
 ```
 
-### 3. Don't Log Already-Wrapped
+### 3. Log a Caught Error's Class
+
+```python
+# WRONG - its text can quote the page, or name what the call was given
+except Exception as e:
+    logger.debug("The check failed: %s", e)
+
+# RIGHT
+except Exception as e:
+    logger.debug("The check failed: %s", type(e).__name__)
+```
+
+### 4. Don't Log Already-Wrapped
 
 ```python
 except BrowserError:
@@ -470,6 +513,7 @@ When implementing exception handling:
 - [ ] Raise the class whose condition it is, not the module's general one
 - [ ] Include operation name in decorator
 - [ ] Use `raise ... from` for chaining
+- [ ] Log a caught error's class, not the error
 - [ ] Mask account numbers and drop URL queries in messages (`mask_account()`, `url_without_query()`)
 - [ ] Update method docstring with Raises section
 - [ ] Don't catch and re-wrap already wrapped exceptions
@@ -550,4 +594,4 @@ class AsyncExampleModule:
             raise ValidationError("Parameter cannot be empty")
 ```
 
-This architecture ensures consistent, debuggable exception handling throughout the library while maintaining clean module boundaries and preserving all error context.
+This architecture ensures consistent, debuggable exception handling throughout the library while maintaining clean module boundaries, and keeps private values out of errors and logs.

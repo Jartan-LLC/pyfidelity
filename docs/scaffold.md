@@ -53,24 +53,46 @@ job joins or leaves that gate through two entries in `check`, `needs` and the `r
 array, so a job you add goes in both. A step added to an existing job, such as
 another step in `python`, needs no `check` change.
 
-The `python` job runs pyright, builds and checks the package, and runs pip-audit, which is
-advisory: its failure doesn't fail the job, and adds a warning annotation naming pip-audit
-to the `python` check.
+The `python` job runs pyright, builds and checks the package with `make build`, and runs
+pip-audit, which is advisory: its failure doesn't fail the job, and adds a warning annotation
+naming pip-audit to the `python` check. `make build` installs only the hash-pinned packages in
+`ci/build-requirements.txt`; when it fails because one is missing there, regenerate the file with
+the command in its header.
 
 One `test` leg fetches Camoufox and sets `PYFIDELITY_REQUIRE_CAMOUFOX`, so the
-browser-launch tests run there instead of skipping.
+browser-launch tests run there instead of skipping. Only that leg applies the coverage floor,
+`COVERAGE_FLOOR` in the `Makefile`, because the floor counts those tests. The other leg sets
+`no-coverage` in the matrix and runs every test without measuring; a leg you add applies the
+floor unless it sets `no-coverage` too.
+
+The `wider` job tests what the package claims beyond those legs: its lowest allowed dependency
+versions, macOS and Windows. It runs only when a manual run sets `wider_legs`
+(`gh workflow run ci.yml --ref <branch> -f wider_legs=true`), and `check` doesn't count it.
+`RELEASING.md` runs it on each release commit. Every leg fetches Camoufox and requires it, and
+none applies the coverage floor. The macOS and Windows legs leave out `tests/ci`, whose scripts
+run on Linux runners only. When a test needs something one of these systems lacks, skip it
+there with `sys.platform` and a reason.
 
 The `changes` job skips `python` and `test` when every changed file is Markdown,
 `.pre-commit-config.yaml`, or under `docs/`, `.claude/` or `.github/`. A change to
-`README.md`, `.github/workflows/ci.yml` or anything under `src/` or `tests/` always runs
-them. If a Python job comes to use a file in a skipped path, such as a local action under
-`.github/actions/`, add it to `_PYTHON_READS` in `ci/changes.py`.
+`README.md`, `ci.yml` or anything under `src/` or `tests/` always runs them, and so does a
+change to a file a test reads: `pages.yml`, `publish-pypi.yml`, `release.yml`,
+`docs/exceptions.md` and `docs/reference.md`.
+If a Python job or a test comes to read another file in a skipped path, such as a local
+action under `.github/actions/`, add it to `_PYTHON_READS` in `ci/changes.py`.
+
+`tests/ci/test_changes.py` fails when a test names a skipped file that `_PYTHON_READS`
+lacks. To be found, the test must build the path from `Path(__file__)`, `.parent` or
+`.parents[N]`, and string literals joined with `/`; the first part may be a module-level
+name in the same file, such as `ROOT`. Pages a test finds with `glob()` don't count, so that
+a docs change stays cheap: a pull request that breaks only such a page passes, and
+`make check` or the weekly run catches it.
 
 The dev container job runs only when a change touches one of its build inputs, which
 `_DEVCONTAINER_INPUTS` in `ci/changes.py` lists. `pyproject.toml` and `uv.lock` are not
 among them; `ci/requirements.txt` is, because `post-create.sh` reads uv's pin from it.
-Scheduled and manual runs run every job, so a `pyproject.toml` or `uv.lock` change that
-breaks only the dev container build shows at the weekly run, not on its PR.
+Scheduled and manual runs run every job but `wider`, so a `pyproject.toml` or `uv.lock`
+change that breaks only the dev container build shows at the weekly run, not on its PR.
 
 A private repository pays for Actions minutes, and GitHub bills each job as at least one
 minute. Two levers cut those minutes:
@@ -88,8 +110,15 @@ A `v*` tag runs these workflows; `RELEASING.md`, at the repository root, says ho
 
 | Workflow | Publishes |
 |---|---|
-| `release.yml` | a GitHub Release whose notes are the tag's `CHANGELOG.md` section (`## [1.2.0]` for `v1.2.0`) with its hard-wrapped lines joined, or GitHub's generated notes, with a warning in the run, when there is no `CHANGELOG.md` or that section is missing, empty or holds only HTML comments. A PEP 440 or SemVer pre-release tag (`v1.2.0rc1`, `v1.2.0-rc.1`) makes a pre-release. A full release becomes Latest only when no full release has a higher version. Runs go one at a time, in push order: a tag's run waits until the previous tag's run finishes |
-| `publish-pypi.yml` | the wheel and sdist to the private `greenseed` index, once the tag matches `__version__` in `src/pyfidelity/__init__.py`. Its `build` job builds, checks and smoke-installs them without any secret; its `publish` job, in the `pypi` environment, only uploads them, logging in with that environment's `PRIVATE_PYPI_USERNAME` and `PRIVATE_PYPI_PASSWORD` |
+| `release.yml` | a GitHub Release with the wheel and sdist that the tag's `publish-pypi.yml` run uploaded, checked again by `ci/dist_shape.py`. It waits up to 45 minutes for that run, and creates no Release unless the run succeeded. Its notes are the tag's `CHANGELOG.md` section (`## [1.2.0]` for `v1.2.0`) with its hard-wrapped lines joined, or GitHub's generated notes, with a warning in the run, when there is no `CHANGELOG.md` or that section is missing, empty or holds only HTML comments. A PEP 440 or SemVer pre-release tag (`v1.2.0rc1`, `v1.2.0-rc.1`) makes a pre-release. A re-run replaces a draft that a cancelled run left, and changes nothing once the Release is published. A full release becomes Latest only when no full release has a higher version. Runs go one at a time, in push order: a tag's run waits until the previous tag's run finishes |
+| `publish-pypi.yml` | the wheel and sdist, by trusted publishing, with no stored credential: a `v*` tag to PyPI, from the `pypi` environment, and a manual run to TestPyPI, from the `testpypi` environment. Its `build` job fails on a tag that isn't `v` and `__version__` in `src/pyfidelity/__init__.py`, then builds, checks and smoke-installs the files, and can't publish. The upload jobs, `publish-pypi` and `publish-testpypi`, only upload them |
+| `pages.yml` | the docs site, <https://jartan-llc.github.io/pyfidelity/>, from the highest full-release `v*` tag, on a `v*` tag or a manual run. A pre-release or lower tag deploys the highest full release again, and with no full-release tag the run fails. It does nothing while the repository is private. The docs are built in a job that can't write to Pages, without installing the package |
+
+The site leaves out the pages for maintainers and contributors, which are read on GitHub: this
+page, `docs/pyfidelity_hierarchy_flow.md` and everything in `docs/development/`. To keep a new
+maintainer page off the site, put it in `docs/development/`, or add it to `exclude_patterns` in
+`docs/conf.py`, and don't list it in `docs/index.md`. A page on the site links to one of these by
+its GitHub address; a relative link fails `make docs`.
 
 ## Syncing template updates
 
