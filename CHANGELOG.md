@@ -527,6 +527,8 @@ Put a breaking change first under its heading, starting with "Breaking:".
 - `get_positions()` and `get_accounts()` running at the same time in two clients no longer return
   each other's accounts or fail. One could return the other client's positions or raise
   `AccountError`.
+- `clear_session()` also deletes the temporary copy of the session (`.<file name>.tmp.<random>`)
+  that a save cut off by a crash can leave beside the file. It holds a live login.
 
 ### Security
 

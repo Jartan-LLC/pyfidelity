@@ -455,7 +455,9 @@ class FidelityAsyncClient:
     async def validate_session(self) -> bool:
         """Ask Fidelity whether this client is still logged in.
 
-        Loads a page of Fidelity's site in the client's browser.
+        Loads a page of Fidelity's site in the client's browser. While a login waits for 2FA,
+        that leaves the 2FA page, so confirm_2fa(), request_sms_code() and submit_2fa() can't
+        finish it: log in again.
 
         Returns:
             True if the client is logged in. False if it isn't: Fidelity ended
@@ -600,7 +602,10 @@ class FidelityAsyncClient:
     async def clear_session(self) -> None:
         """Delete the session file, if there is one.
 
-        close() doesn't write it back; a later save_session(), or a login that
+        It also deletes the copy a save cut off by a crash can leave beside the file, named
+        ".<file name>.tmp." and a random suffix.
+
+        close() doesn't write the file back; a later save_session(), or a login that
         saves, does. The client stays logged in, and Fidelity isn't told: the
         session may stay valid on its side.
 

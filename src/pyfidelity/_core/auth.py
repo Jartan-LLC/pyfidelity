@@ -528,7 +528,8 @@ class AsyncAuthModule:
     async def validate_session(self) -> bool:
         """Ask Fidelity whether the current session is still logged in.
 
-        Loads the portfolio summary in the browser.
+        Loads the portfolio summary in the browser. While a login waits for 2FA, that leaves the
+        2FA page, so the login can't be finished: log in again.
 
         Returns:
             True if it is. False if there is no session to use: Fidelity ended

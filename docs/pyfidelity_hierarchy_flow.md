@@ -157,7 +157,7 @@ After a failed `confirm_2fa()`, `request_sms_code()` or `submit_2fa()` the brows
 - `SessionData` dataclass - What the file holds: username, browser state (Playwright's storage state) and Camoufox fingerprint
 - `SessionFile.read()` - The saved session, or None if there is no file
 - `SessionFile.write()` - Replace the file through a temporary one, readable and writable by its owner only
-- `SessionFile.delete()` - Delete the file if there is one
+- `SessionFile.delete()` - Delete the file if there is one, and any temporary file a crashed write left
 - `lasting_device()` - The cookies and storage that outlast a browser restart, for a fresh login
 
 The file is a JSON object:
