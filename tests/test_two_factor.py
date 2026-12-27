@@ -7,6 +7,7 @@ and whole logins in a real browser are in tests/test_two_factor_paths.py.
 
 import ast
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import NamedTuple
@@ -346,6 +347,19 @@ async def test_a_push_still_pending_ends_the_wait_and_can_be_waited_for_again(
     assert clock.passed == 30
     assert shown.auth.is_authenticated
     assert shown.done == []
+
+
+async def test_a_pending_push_is_no_error_in_the_log(
+    site: MakeSite, clock: Clock, caplog: pytest.LogCaptureFixture
+):
+    """The caller is told to call confirm_2fa() again, so each call would page an alert."""
+    shown = site(WAITING)
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(AppNotificationRequiredError):
+        await confirm(shown.auth, 0)
+
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == []
+    assert "Exception in confirm_2fa: AppNotificationRequiredError" in caplog.messages
 
 
 @pytest.mark.parametrize("push_timeout", [0, -1])

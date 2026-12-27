@@ -414,6 +414,9 @@ Put a breaking change first under its heading, starting with "Breaking:".
 - The API reference's docstrings say what a caller acts on: history, request mechanics and repeated
   facts are gone, and docstrings that described behaviour pyfidelity doesn't have are corrected. The
   rules they follow are in `docs/development/api_convention.md`.
+- A 2FA request (`TwoFactorRequiredError` and its subclasses) or a `ValidationError` that a call
+  raises is logged at DEBUG without a traceback, instead of at ERROR with one. Your code handles
+  both, so an alert on ERROR records no longer fires on every login that asks for 2FA.
 
 ### Removed
 

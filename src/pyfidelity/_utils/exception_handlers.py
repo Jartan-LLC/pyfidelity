@@ -3,6 +3,7 @@
 import contextlib
 import functools
 import inspect
+import logging
 import re
 import sys
 from collections.abc import Awaitable, Callable, Container, Generator
@@ -23,6 +24,8 @@ from pyfidelity.exceptions import (
     BrowserTimeoutError,
     FidelityAPIError,
     TradingError,
+    TwoFactorRequiredError,
+    ValidationError,
 )
 
 
@@ -32,6 +35,23 @@ def _mark_logged(error: FidelityAPIError) -> None:
 
 def _was_logged(error: FidelityAPIError) -> bool:
     return error._decorator_wrapped  # pyright: ignore[reportPrivateUsage] -- the decorators' own marker
+
+
+def _log_passed_on(logger: logging.Logger, operation: str, error: FidelityAPIError) -> None:
+    """Log an error of pyfidelity's own that a decorated method raised.
+
+    A 2FA request and refused input are outcomes the caller is told to handle, not failures:
+    an ERROR record would alert on every 2FA login.
+    """
+    handled = isinstance(error, TwoFactorRequiredError | ValidationError)
+    logger.log(
+        logging.DEBUG if handled else logging.ERROR,
+        "Exception in %s: %s",
+        operation,
+        type(error).__name__,
+        exc_info=None if handled else error,
+        extra={"context": error.context},
+    )
 
 
 # A list of what may stay, so a text Playwright rewords is lost rather than leaked. A network
@@ -175,7 +195,8 @@ def wrap_exceptions(exception_class: type[FidelityAPIError], operation: str):
     cleaned of page and file content before they are logged or chained.
 
     An error that a decorator made is logged once. One that a method raised itself is logged by
-    each decorated method it passes through.
+    each decorated method it passes through: at DEBUG without a traceback for a 2FA request or a
+    ValidationError, which the caller handles.
 
     Example usage::
 
@@ -208,13 +229,7 @@ def wrap_exceptions(exception_class: type[FidelityAPIError], operation: str):
                     if _was_logged(exc):
                         # Already wrapped and logged - just re-raise
                         raise
-                    # Not yet logged: log it
-                    logger.exception(
-                        "Exception in %s: %s",
-                        operation,
-                        type(exc).__name__,
-                        extra={"context": exc.context},
-                    )
+                    _log_passed_on(logger, operation, exc)
                     raise
                 except Exception as e:
                     call.clean(e)
@@ -284,13 +299,7 @@ def browser_operation(operation: str, *, keeps_text: bool = False):
                     if _was_logged(exc):
                         # Already wrapped and logged - just re-raise
                         raise
-                    # Not yet logged: log it
-                    logger.exception(
-                        "Exception in %s: %s",
-                        operation,
-                        type(exc).__name__,
-                        extra={"context": exc.context},
-                    )
+                    _log_passed_on(logger, operation, exc)
                     raise
                 except Exception as e:
                     call.clean(e)
@@ -413,13 +422,7 @@ def auth_operation(operation: str):
                     if _was_logged(exc):
                         # Already wrapped and logged - just re-raise
                         raise
-                    # Not yet logged: log it
-                    logger.exception(
-                        "Exception in %s: %s",
-                        operation,
-                        type(exc).__name__,
-                        extra={"context": exc.context},
-                    )
+                    _log_passed_on(logger, operation, exc)
                     raise
                 except Exception as e:
                     call.clean(e)
@@ -474,13 +477,7 @@ def trading_operation(operation: str):
                     if _was_logged(exc):
                         # Already wrapped and logged - just re-raise
                         raise
-                    # Not yet logged: log it
-                    logger.exception(
-                        "Exception in %s: %s",
-                        operation,
-                        type(exc).__name__,
-                        extra={"context": exc.context},
-                    )
+                    _log_passed_on(logger, operation, exc)
                     raise
                 except Exception as e:
                     call.clean(e)
@@ -533,13 +530,7 @@ def account_operation(operation: str):
                     if _was_logged(exc):
                         # Already wrapped and logged - just re-raise
                         raise
-                    # Not yet logged: log it
-                    logger.exception(
-                        "Exception in %s: %s",
-                        operation,
-                        type(exc).__name__,
-                        extra={"context": exc.context},
-                    )
+                    _log_passed_on(logger, operation, exc)
                     raise
                 except Exception as e:
                     call.clean(e)
