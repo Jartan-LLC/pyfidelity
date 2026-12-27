@@ -2,6 +2,7 @@
 
 import asyncio
 import csv
+import itertools
 import json
 import re
 import tempfile
@@ -77,8 +78,9 @@ POSITION_CSV_DISCLAIMERS = (
 )
 
 _DIGITS = r"(?:(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?|\.[0-9]+)"
-# A comma anywhere but between groups of three, or the other column's unit, leaves a cell
-# unread: "1,5" isn't 15, and "5%" isn't an amount.
+# A comma anywhere but between groups of three leaves a cell unread: "1,5" isn't 15. A cell in
+# the other column's unit, such as "5%" for an amount, never gets here: _is_shifted() refuses
+# its row.
 _AMOUNT = re.compile(rf"(?:[+-]\$?|\$[+-]?)?{_DIGITS}|\(\$?{_DIGITS}\)")
 _PERCENT = re.compile(rf"[+-]?{_DIGITS}%?|\({_DIGITS}%?\)")
 _NOT_DIGITS = str.maketrans("", "", "+-$%(),")
@@ -417,6 +419,35 @@ def _is_skipped_on_purpose(account_cell: str, symbol_cell: str | None) -> bool:
 
 # Characters of an amount, which no account type has.
 _SHIFTED_TYPE = re.compile(r"[\d$%]")
+# The two halves of a number an unquoted thousands comma split: "$1" then "234.56".
+_THOUSANDS_HEAD = re.compile(r"[+-]?\$?[0-9]{1,3}")
+_THOUSANDS_TAIL = re.compile(r"[0-9]{3}(?:\.|$)")
+
+
+def _is_shifted(row: dict[str, str], cells_in_order: list[str], overflow: list[str]) -> bool:
+    """Whether a row's values may sit one column right, as an unquoted comma in a number puts them.
+
+    Such a shift leaves text beyond the last column, an amount in the Type column, a number split
+    at its thousands comma, or a cell in its neighbour's unit: a `$` among the percents or a `%`
+    among the amounts. Any one can be missing, as when the cells it would show are blank, so each
+    is checked. Blank cells beyond the last column are accepted.
+
+    Args:
+        row: The cells the parser reads, by column.
+        cells_in_order: Every cell of the row, in the file's order.
+        overflow: The cells beyond the header's last column.
+    """
+    if any(cell.strip() for cell in overflow) or _SHIFTED_TYPE.search(row["Type"]):
+        return True
+    stripped = [cell.strip() for cell in cells_in_order]
+    if any(
+        _THOUSANDS_HEAD.fullmatch(head) and _THOUSANDS_TAIL.match(tail)
+        for head, tail in itertools.pairwise(stripped)
+    ):
+        return True
+    return any(
+        ("$" if form is _PERCENT else "%") in row[column] for column, form in _NUMBER_CELLS.values()
+    )
 
 
 def _damaged_row(line: int, problem: str) -> AccountError:
@@ -585,13 +616,14 @@ class AsyncAccountModule:
 
         A file whose rows are all skipped on purpose gives {}. One that is empty or has a header
         but no rows raises, as a failed download looks the same. So does a position's row that lacks
-        a cell or has text beyond the last column, since its values may be in the wrong fields.
+        a cell or whose values may have moved a column (_is_shifted).
         """
         if not csv_content.strip():
             raise AccountError("Fidelity's positions download is empty", operation=_PARSE_POSITIONS)
 
         csv_reader = csv.DictReader(csv_content.splitlines())
         column_names = self._map_position_columns(csv_reader.fieldnames)
+        fieldnames = csv_reader.fieldnames or []
 
         account_positions: dict[str, list[Position]] = {}
         position_count = 0
@@ -615,11 +647,11 @@ class AsyncAccountModule:
                     csv_reader.line_num,
                     "lacks cells: the file was cut off, or isn't the positions file",
                 )
-            # DictReader puts the cells of a long row under None. A row shifted by one comma
-            # whose Type cell was blank has nothing there, but an amount in its Type cell.
-            if any(cell.strip() for cell in csv_row.get(None, [])) or _SHIFTED_TYPE.search(
-                row["Type"]
-            ):
+            # DictReader puts the cells of a long row under None, a list its row type doesn't
+            # express, and gives None for an extra column a short row lacks.
+            overflow = cast(list[str], csv_row.get(None, []))
+            named = (csv_row[name] for name in fieldnames)
+            if _is_shifted(row, [cell for cell in named if cell is not None] + overflow, overflow):
                 raise _damaged_row(
                     csv_reader.line_num,
                     "has text beyond its last column: its values may be in the wrong columns",
@@ -689,7 +721,7 @@ class AsyncAccountModule:
             AccountPageChangedError: If the positions file lacks a column
                 pyfidelity reads.
             AccountError: If the download fails, is empty or holds no rows, or a
-                position's row lacks a cell or has text beyond the last column.
+                position's row lacks a cell or its values may have moved a column.
             BrowserTimeoutError: If a page, an element or the start of the download takes too
                 long.
             BrowserError: If browser operations fail in another way.

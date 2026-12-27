@@ -524,7 +524,7 @@ FidelityAsyncClient.get_accounts()
 │   │       ├── Raise AccountError [empty file]
 │   │       ├── Raise AccountPageChangedError [a required column is missing]
 │   │       ├── Skip disclaimer, managed-account and pending-activity rows
-│   │       ├── Raise AccountError [a position's row lacks a cell, or has text beyond the last column]
+│   │       ├── Raise AccountError [a position's row lacks a cell, or its values may have moved a column]
 │   │       ├── Parse the other rows into Position objects [a number that can't be read: None, its text in unparsed_fields]
 │   │       ├── Raise AccountError [a header and no rows]
 │   │       └── Return the positions, grouped by account number

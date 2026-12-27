@@ -224,8 +224,10 @@ Put a breaking change first under its heading, starting with "Breaking:".
   is empty or has a header but no rows. They returned `{}` and accounts without positions, as if
   nothing was held. `get_positions()` still returns `{}` when the download holds only rows that are
   skipped on purpose: managed accounts, pending activity and disclaimers.
-- Breaking: they also raise `AccountError` when a position's row has text beyond the last column.
-  Its values were read from the wrong columns.
+- Breaking: they also raise `AccountError` when a position's row shows the marks of an unquoted
+  comma in a number: text beyond the last column, an amount in the Type column, a number split at
+  its thousands comma, or a `$` in a percent column or a `%` in an amount column. Its values were
+  read from the wrong columns.
 - Breaking: `Account.positions` can be `None`, which means the positions weren't read, as in
   accounts from `get_simple_accounts()` and in managed accounts from `get_accounts()`. An empty list
   means the positions download lists none for the account.
@@ -235,7 +237,7 @@ Put a breaking change first under its heading, starting with "Breaking:".
 - Breaking: amounts and percents are read in the same form: a sign or parentheses, commas between
   groups of three digits, and `$` for an amount or `%` for a percent. Percents such as `+1,234.56%`
   and `(2.10%)` keep their value, where they were 0. Any other text can't be read, such as `1,5`,
-  which was 15.
+  which was 15; a cell in the other column's unit fails the whole read, as above.
 - Breaking: these fields have new names:
 
   | Model | Old name | New name |

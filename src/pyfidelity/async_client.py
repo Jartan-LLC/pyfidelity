@@ -746,7 +746,8 @@ class FidelityAsyncClient:
             AccountPageChangedError: If the positions file lacks a column
                 pyfidelity reads.
             AccountError: If the download fails, is empty or holds no rows, or a
-                position's row in it is cut off or has text beyond its last column.
+                position's row in it is cut off or its values may have moved a column,
+                as an unquoted comma in a number moves them.
             BrowserTimeoutError: If a browser operation times out during the download.
             BrowserError: If browser operations fail in another way during the download.
         """

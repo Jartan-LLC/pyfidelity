@@ -354,7 +354,7 @@ NOT_NUMBERS = [
 
 @pytest.mark.unit
 @pytest.mark.accounts
-@pytest.mark.parametrize("cell", [*NOT_NUMBERS, "5%", "$$5", "$5$", "$-$5", "$(5)", "$"])
+@pytest.mark.parametrize("cell", [*NOT_NUMBERS, "$$5", "$5$", "$-$5", "$(5)", "$"])
 def test_an_amount_in_any_other_form_is_unreadable(cell: str):
     position = read_cell("current_value", cell)
 
@@ -364,7 +364,7 @@ def test_an_amount_in_any_other_form_is_unreadable(cell: str):
 
 @pytest.mark.unit
 @pytest.mark.accounts
-@pytest.mark.parametrize("cell", [*NOT_NUMBERS, "$5", "5%%", "%5", "(5)%", "%"])
+@pytest.mark.parametrize("cell", [*NOT_NUMBERS, "5%%", "%5", "(5)%", "%"])
 def test_a_percent_in_any_other_form_is_unreadable(cell: str):
     position = read_cell("total_gain_percent", cell)
 
@@ -449,6 +449,32 @@ def test_header_case_is_ignored():
             "Line 3 .* beyond its last column",
             id="unquoted-comma-and-blank-type",
         ),
+        pytest.param(
+            "Z12345678,Individual,FCASH**,HELD IN MONEY MARKET,,,,$1,234.56,,,,,1.00%,,,",
+            "Line 3 .* beyond its last column",
+            id="core-row-unquoted-comma",
+        ),
+        pytest.param(
+            full_row(symbol="PLNTD", current_value="$1,500.00", average_cost_basis="", type=""),
+            "Line 3 .* beyond its last column",
+            id="unquoted-comma-and-blank-average-cost-and-type",
+        ),
+        # Each of the next three leaves only one mark of a shift.
+        pytest.param(
+            "Z12345678,Individual,FCASH**,HELD IN MONEY MARKET,,,,$1,234.56,,,,,,,,",
+            "Line 3 .* beyond its last column",
+            id="split-number-only",
+        ),
+        pytest.param(
+            full_row(symbol="PLNTD", current_value='"5%"'),
+            "Line 3 .* beyond its last column",
+            id="percent-in-an-amount-column",
+        ),
+        pytest.param(
+            full_row(symbol="PLNTD", total_gain_percent='"$5"'),
+            "Line 3 .* beyond its last column",
+            id="amount-in-a-percent-column",
+        ),
     ],
 )
 def test_a_damaged_position_row_raises_with_its_line_and_none_of_its_text(row: str, message: str):
@@ -460,7 +486,7 @@ def test_a_damaged_position_row_raises_with_its_line_and_none_of_its_text(row: s
     assert not isinstance(error, PageChangedError)
     assert error.context["line"] == 3
     assert error.__cause__ is None
-    for text in ("Z12345678", "Planted", "PLNTD", "500.00"):
+    for text in ("Z12345678", "Planted", "PLNTD", "FCASH", "500.00", "234.56", "5%", "$5"):
         assert text not in f"{error} {error.context}"
 
 
