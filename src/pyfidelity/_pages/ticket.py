@@ -1,7 +1,8 @@
 """The trade ticket up to its preview: its URLs, account list, quote and order fields.
 
-Fidelity serves one of two tickets. A name starting with OLD_ is for the one with
-dropdowns; the other has segmented controls. TIME_IN_FORCE_ names are for both.
+Fidelity serves one of two tickets. The names starting with OLD_ are for the one with
+dropdowns. The ACTION_, ORDER_TYPE_ and LIMIT_PRICE_ names and QUANTITY_CONTAINER are for the
+one with segmented controls. All others are for both.
 """
 
 import re
@@ -73,6 +74,9 @@ def account_number_in(text: str) -> str | None:
 
     >>> account_number_in("Savings 11112222 (Z00-000000)")
     'Z00000000'
+
+    Returns:
+        The number without dashes and spaces, or None if the text has no parentheses.
     """
     numbers = _IN_PARENTHESES.findall(text)
     return numbers[-1].replace("-", "").replace(" ", "").upper() if numbers else None
@@ -83,6 +87,9 @@ def selected_symbol_in(text: str) -> str | None:
 
     >>> selected_symbol_in("NOK is selected. Press arrow down")
     'NOK'
+
+    Returns:
+        The symbol in upper case, or None if the text says none is selected.
     """
     selected = _SELECTED_SYMBOL.match(text)
     return selected[1].upper() if selected else None
@@ -93,6 +100,9 @@ def decimals_in(text: str) -> int | None:
 
     >>> decimals_in("Enter a price with 2 decimal places or fewer")
     2
+
+    Returns:
+        The number, or None if the text names none.
     """
     allowed = _DECIMALS.search(text)
     return int(allowed[1]) if allowed else None

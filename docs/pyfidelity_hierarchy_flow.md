@@ -19,6 +19,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - **AsyncTradingModule** (`_core/trading.py`) - Order placement and price quotes
 - **SessionFile** (`_core/session.py`, private) - The session file: its format, reading, writing and deleting it
 - **Ticket entry** (`_core/_ticket_entry.py`) - Fills the trade ticket and confirms what it holds
+- **Preview check** (`_core/_preview_check.py`, private) - Opens Fidelity's order preview and stops the order, before the Place Order click, if Fidelity refuses it or the preview doesn't match what the ticket holds
 - **Confirmation number** (`_core/_confirmation.py`, private) - Reads Fidelity's confirmation number from the page after an order was submitted
 - **Page fetch** (`_core/_page_fetch.py`, private) - Calls to Fidelity's endpoints with `fetch()` inside the logged-in page, checks on what came back, and the check for an ended session
 
@@ -309,7 +310,7 @@ Other keys are ignored, so a file from 4.0.0-rc.1 restores.
 
 - `Order` dataclass - The request; `quantity`, `action`, `order_type` and `limit_price` take only a `Decimal` or their enum
 - `OrderAction`, `OrderType` enums - Buy or sell, market or limit
-- `OrderResult` dataclass - What `place_order()` returns, frozen: the request, the outcome, the order type and limit price entered on the ticket, and when the order was placed
+- `OrderResult` dataclass - What `place_order()` returns, frozen: the request, the outcome, the order type and limit price entered on the ticket, when the order was placed, and Fidelity's confirmation number (`confirmation_number`), `None` when there is none to report
 - `OrderOutcome` enum - PREVIEWED or PLACED
 
 ### Utility Layer
@@ -628,8 +629,9 @@ Nothing retries an operation: applications choose their own retry strategy, and 
 
 ### 5. Configuration Management
 
-- Centralized configuration with environment variable support
-- Separate concerns for browser and timeout settings
+- One immutable `ClientSettings` per client, built from the client's launch and timeout options
+- No process-wide configuration, and no environment variable read
+- URLs, selectors and page texts kept apart from the settings, in `_pages/`
 
 ### 6. Input Validation and Typed Models
 
@@ -661,6 +663,7 @@ async_client.py
 └── _utils.logging
 
 _core/auth.py
+├── _core._page_fetch
 ├── _core.browser.AsyncBrowserManager
 ├── _core.login_page [LoginPage, wait]
 ├── _core.session.SessionData
@@ -691,6 +694,7 @@ _core/accounts.py
 ├── models.account.*
 ├── models.position.*
 ├── _pages [accounts, session]
+├── _redaction.url_without_query
 ├── exceptions.*
 ├── _utils._json_values
 ├── _utils.exception_handlers
@@ -702,8 +706,12 @@ _core/_page_fetch.py
 └── exceptions.*
 
 models/account.py
+├── _redaction [mask_account, model_repr]
 ├── exceptions.AccountError
 └── models.position.Position
+
+models/position.py
+└── _redaction [mask_account, model_repr]
 
 models/order.py
 ├── _redaction [mask_account, model_repr]

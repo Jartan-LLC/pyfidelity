@@ -1,17 +1,4 @@
-"""Exception handling utilities for Pyfidelity.
-
-Provides decorators and utilities for consistent exception wrapping at module boundaries.
-
-A log record holds the exception's context under one "context" key. Passed as ``extra``
-itself, each of its keys would become a record attribute, and logging raises KeyError for
-one that already is ("module", "name", "msg", ...). A decorated method's parameter names
-become context keys, so any of them can clash.
-
-Every decorator cleans the exceptions from outside pyfidelity before it logs or chains them:
-Playwright writes its errors from the page, and Python's decode errors keep their input. They
-are cleaned in place, because Python keeps the original in ``__context__`` even after
-``raise ... from None``, so a clean copy would leave the other one reachable.
-"""
+"""Decorators that turn every failure of a method into an error of pyfidelity's, and log it."""
 
 import contextlib
 import functools
@@ -76,8 +63,12 @@ class _LibraryCall:
     def clean(self, error: BaseException) -> None:
         """Clean every exception from outside pyfidelity that `error` leads to, itself included.
 
-        They keep their class, traceback and links, and only the text that can't hold page
+        Playwright writes its errors from the page, and Python's decode errors keep their input.
+        A cleaned one keeps its class, traceback and links, and only the text that can't hold page
         or file content. It never raises.
+
+        They are cleaned in place, because Python keeps the original in `__context__` even after
+        `raise ... from None`, so a clean copy would leave the other one reachable.
         """
         callers = _linked(self.callers_error)
         for linked in _linked(error, leaving_out=callers).values():
@@ -176,28 +167,29 @@ def _attributes_outside_the_dictionary(
 
 
 def wrap_exceptions(exception_class: type[FidelityAPIError], operation: str):
-    """Decorator for PUBLIC API methods to wrap exceptions at module boundaries.
+    """Decorate a method so that it raises only pyfidelity's exceptions, each one logged.
 
-    Includes full logging with complete tracebacks for debugging integrity.
+    For the methods other modules call, not for their helpers. An error of pyfidelity's own
+    passes through, and any other exception becomes an `exception_class` with the original as its
+    `__cause__`. A cancellation passes through unlogged. Exceptions from outside pyfidelity are
+    cleaned of page and file content before they are logged or chained.
 
-    IMPORTANT: Only apply to public methods, not internal helpers.
-
-    Why this exists: Every public method needs to guarantee it only raises
-    Pyfidelity exceptions. This decorator enforces that boundary.
+    An error that a decorator made is logged once. One that a method raised itself is logged by
+    each decorated method it passes through.
 
     Example usage::
 
         @wrap_exceptions(BrowserError, "goto")
-        async def goto(self, url: str):  # PUBLIC API method
+        async def goto(self, url: str):
             await self.page.goto(url)
             await self._wait_for_loading()
 
     Args:
-        exception_class: The FidelityAPIError subclass to wrap exceptions with
-        operation: Name of the operation being performed
+        exception_class: Class of the error that replaces a foreign exception.
+        operation: Name of the operation, for the log record and the error.
 
     Returns:
-        Decorated function that wraps external exceptions
+        The decorator. What it decorates becomes async, if it isn't already.
     """
 
     def decorator[**P](func: Callable[P, Any]) -> Callable[P, Awaitable[Any]]:
@@ -250,28 +242,25 @@ def wrap_exceptions(exception_class: type[FidelityAPIError], operation: str):
 
 
 def browser_operation(operation: str, *, keeps_text: bool = False):
-    """Specialized decorator for browser operations that wraps Playwright exceptions.
+    """Decorate a browser operation as wrap_exceptions() does, with BrowserError.
 
-    Why this exists: Browser automation needs rich context for debugging.
-    NO automatic retry - applications should control their own retry strategy.
+    A Playwright timeout becomes a BrowserTimeoutError. Nothing is retried: that is for the
+    application to decide.
 
-    A Playwright timeout becomes a BrowserTimeoutError, any other exception from outside
-    pyfidelity a BrowserError. The error's context holds the
-    value passed for the decorated method's first parameter after self,
-    positionally or by keyword, if it is a string: under "target_url" when that
-    parameter is named url, otherwise under "selector".
+    The error's context holds the page's URL and the value passed for the decorated method's
+    first parameter after self, positionally or by keyword, if it is a string: under
+    "target_url" when that parameter is named url, otherwise under "selector".
     The error keeps a "target_url" value without its query and a "selector" value
     whole, so a method whose first parameter takes a URL names it url.
 
     Args:
-        operation: Name of the browser operation being performed
+        operation: Name of the operation, for the log record and the error.
         keeps_text: Whether what fails in the method, or in a decorated call it makes, keeps
             its whole text. Only for starting the browser: the user needs that text to fix
             an installation, and no page is loaded that it could quote.
 
     Returns:
-        Decorated function that wraps Playwright exceptions with BrowserError or
-        BrowserTimeoutError
+        The decorator, for async methods.
     """
 
     def decorator[S, **P, R](
@@ -354,15 +343,15 @@ _PLAIN_CONTEXT_TYPES = (str, int, float, bool)
 def _build_safe_context(
     func: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str, Any]
 ) -> dict[str, Any]:
-    """Build context using explicit sanitization methods when available.
+    """Return the arguments of a failed call that an error may show, by parameter name.
 
-    Args:
-        func: The function being wrapped
-        args: Positional arguments passed to the function, with ``self`` for a method
-        kwargs: Keyword arguments passed to the function
+    An argument with a to_safe_dict() is shown as that gives it, a plain value as it is unless its
+    name says that it is a credential, and nothing else is shown. A failure here leaves arguments
+    out instead of raising, as it would replace the error being reported.
 
-    Returns:
-        Dictionary of sanitized context data
+    Log the result under one "context" key. Passed as `extra` itself, each of its keys would
+    become a record attribute, and logging raises KeyError for one that already is ("module",
+    "name", "msg", ...). Any parameter name can clash.
     """
     context: dict[str, Any] = {}
 
@@ -399,15 +388,13 @@ def _build_safe_context(
 
 
 def auth_operation(operation: str):
-    """Specialized decorator for authentication operations.
-
-    Wraps exceptions with AuthenticationError and adds auth-specific context.
+    """Decorate a login or session method as wrap_exceptions() does, with AuthenticationError.
 
     Args:
-        operation: Name of the authentication operation being performed
+        operation: Name of the operation, for the log record and the error.
 
     Returns:
-        Decorated function that wraps exceptions with AuthenticationError
+        The decorator, for async methods.
     """
 
     def decorator[S, **P, R](
@@ -462,15 +449,13 @@ def auth_operation(operation: str):
 
 
 def trading_operation(operation: str):
-    """Specialized decorator for trading operations.
-
-    Wraps exceptions with TradingError and adds trading-specific context.
+    """Decorate an order or quote method as wrap_exceptions() does, with TradingError.
 
     Args:
-        operation: Name of the trading operation being performed
+        operation: Name of the operation, for the log record and the error.
 
     Returns:
-        Decorated function that wraps exceptions with TradingError
+        The decorator, for async methods.
     """
 
     def decorator[S, **P, R](
@@ -523,15 +508,13 @@ def trading_operation(operation: str):
 
 
 def account_operation(operation: str):
-    """Specialized decorator for account operations.
-
-    Wraps exceptions with AccountError and adds account-specific context.
+    """Decorate an account method as wrap_exceptions() does, with AccountError.
 
     Args:
-        operation: Name of the account operation being performed
+        operation: Name of the operation, for the log record and the error.
 
     Returns:
-        Decorated function that wraps exceptions with AccountError
+        The decorator, for async methods.
     """
 
     def decorator[S, **P, R](

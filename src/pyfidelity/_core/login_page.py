@@ -1,7 +1,6 @@
 """Which login page the browser shows, now or once it settles.
 
-Nothing here clicks, types, closes the browser or raises for a page: what to do about a
-page is its caller's decision.
+Nothing here acts on a page: what to do about it is its caller's decision.
 """
 
 import asyncio
@@ -70,7 +69,7 @@ def is_signed_in_address(url: str) -> bool:
 
 
 async def look(browser: AsyncBrowserManager) -> Reading:
-    """Say which page the browser shows now.
+    """Say which page the browser shows now, without waiting or acting on it.
 
     Raises:
         BrowserError: If the page can't be read, as when the browser closed.
@@ -137,6 +136,9 @@ async def wait(
             returned only once `timeout_ms` has passed since the wait began.
         timeout_ms: How long to wait past those readings; zero or less looks once. The
             client's page-load timeout if None.
+
+    Returns:
+        The last look: the answer, or the reading that was still none when the time was up.
 
     Raises:
         BrowserError: If the page can't be read, as when the browser closed.

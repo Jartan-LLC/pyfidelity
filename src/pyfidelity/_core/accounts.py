@@ -1,7 +1,4 @@
-"""Account management module for Fidelity API.
-
-Handles account listing, details, holdings, and balance information.
-"""
+"""Reading the accounts, their balances and their positions."""
 
 import asyncio
 import csv
@@ -145,22 +142,10 @@ class _TransferListing(NamedTuple):
 def _parse_transfer_accounts(
     data: object, *, url: str, status: int, operation: str
 ) -> _TransferListing:
-    """List the accounts in the transfer page's parsed account response.
+    """List the accounts in the transfer page's parsed account response, in its order.
 
-    Args:
-        data: The parsed response.
-        url: The URL the response came from, for the error.
-        status: The response's HTTP status, for the error.
-        operation: Name of the calling operation, for logs and errors.
-
-    Returns:
-        Every entry with an account number, in response order, with `url` and
-        `status`.
-
-    Raises:
-        AccountPageChangedError: If the response has no list of accounts, or no
-            entry in it has an account number.
-        AccountError: If the list is empty.
+    An entry without an account number is left out with a warning, but a response where no entry
+    has one raises, as Fidelity must have changed it. The other arguments are for the errors.
     """
     details = object_or_empty(data).get("brokerageAcctDetails")
     if not isinstance(details, list):
@@ -214,15 +199,11 @@ def _parse_transfer_accounts(
 
 
 def _require_balance_fields(listing: _TransferListing, *, operation: str) -> None:
-    """Raise unless some account in the response has a balance field.
+    """Raise unless some account in the response has a balance field, if only with a null value.
 
-    One account without balance fields reads as "--"; every account without
+    One account without balance fields has balances of None; every account without
     them means Fidelity renamed or moved the fields, which must not read as a
     list of accounts that show no amount.
-
-    Raises:
-        AccountPageChangedError: If no account's balanceDetail holds either
-            balance key, even with a null value.
     """
     if any(
         isinstance(account.balance_detail, dict) and key in account.balance_detail
@@ -259,23 +240,11 @@ def _unreadable_balance(
 def _read_balance_field(
     account: _TransferAccount, field: str, key: str, *, operation: str
 ) -> Decimal | AccountPageChangedError | None:
-    """Read one balance of an account from Fidelity's response.
+    """Read one balance of an account from Fidelity's response, or return the error for it.
 
-    Args:
-        account: The account, as the response lists it.
-        field: Name of the balance, for the error ("total_value" or
-            "cash_available_to_withdraw").
-        key: The balance's key in the account's balanceDetail.
-        operation: Name of the calling operation, for logs and errors.
-
-    Returns:
-        The balance as a finite Decimal with at least two decimal places;
-        None if Fidelity reports no amount for it (null, no such key, or no
-        balanceDetail), since 0 would be indistinguishable from an empty
-        account; or, if Fidelity reports
-        something that is not a finite amount (a string, a boolean, an
-        object or list, NaN or Infinity, or a balanceDetail that is not an
-        object), the AccountPageChangedError for it.
+    It is None if Fidelity reports no amount (null, no such key, or no balanceDetail), since 0
+    would be indistinguishable from an empty account. A value that is there but isn't a finite
+    amount gives the error, returned so that the caller decides whether to raise it.
     """
     if isinstance(account.balance_detail, _UnreadableDetail):
         return _unreadable_balance(
@@ -320,19 +289,8 @@ def _read_balances(
 ) -> tuple[_Balances, dict[str, AccountError]]:
     """Read every balance of an account from Fidelity's response.
 
-    Args:
-        account: The account, as the response lists it.
-        allow_unreadable: If True, an unreadable balance is None and its error
-            is returned instead of raised.
-        operation: Name of the calling operation, for logs and errors.
-
-    Returns:
-        The balances, and the error for each balance that could not be read,
-        by field name.
-
-    Raises:
-        AccountPageChangedError: If a balance is unreadable and allow_unreadable
-            is False, as _read_balance_field() returns it.
+    An unreadable balance raises its error. With `allow_unreadable` it is None instead, and
+    the error is returned by the balance's field name.
     """
     balances: dict[str, Decimal | None] = {}
     errors: dict[str, AccountError] = {}
@@ -415,15 +373,10 @@ def _position_type(
 
 
 def _position_from_row(row: dict[str, str], *, downloaded_at: datetime) -> Position:
-    """Build a Position from a positions CSV row.
+    """Build a Position from a positions CSV row, keyed by the names in POSITION_CSV_COLUMNS.
 
-    Args:
-        row: The row's cells, keyed by the names in POSITION_CSV_COLUMNS.
-        downloaded_at: When the file was received.
-
-    Returns:
-        The position. A number cell that is blank or can't be read is None; only the second
-        is in its unparsed_fields.
+    A number cell that is blank or can't be read is None; only the second is in the position's
+    unparsed_fields.
     """
     numbers: dict[str, Decimal | None] = {}
     unparsed_fields: dict[str, str] = {}
@@ -483,37 +436,32 @@ def _read_as_owner_only(path: Path) -> str:
 
 
 class AsyncAccountModule:
-    """Async account management module for Fidelity account operations.
-
-    Handles account listing, position retrieval, balance information, and
-    CSV data processing.
+    """Reads the accounts of the login on one browser.
 
     Args:
-        browser_manager: AsyncBrowserManager instance for browser operations.
+        browser_manager: Browser that is logged in to Fidelity.
 
     Attributes:
-        browser: Browser manager for page interactions and data retrieval
+        browser: The browser given to the constructor.
 
     Example:
-        accounts_module = AsyncAccountModule(browser_manager)
-        accounts = await accounts_module.get_accounts()
-        positions = await accounts_module.get_positions()
+        ::
+
+            accounts_module = AsyncAccountModule(browser_manager)
+            accounts = await accounts_module.get_accounts()
+            positions = await accounts_module.get_positions()
     """
 
     def __init__(self, browser_manager: AsyncBrowserManager):
-        """Initialize the account management module.
-
-        Args:
-            browser_manager: AsyncBrowserManager instance for browser operations.
-        """
+        """Take the browser the class docstring describes."""
         self.browser = browser_manager
 
     @account_operation("download_positions_csv")
     async def download_positions_csv(self) -> _PositionsDownload:
-        """Download the positions CSV from Fidelity.
+        """Download the positions CSV from Fidelity's positions page.
 
-        Navigates to the positions page, triggers the CSV download and reads it from
-        a private temporary directory, which is removed whether or not that succeeds.
+        The file is read from a private temporary directory, which is removed whether or not that
+        succeeds.
 
         Returns:
             The file's text, which may be empty, and when it was received.
@@ -521,8 +469,10 @@ class AsyncAccountModule:
         Raises:
             SessionExpiredError: If Fidelity sends the browser to its login page
                 before the file is saved.
-            AccountError: If download fails, CSV is inaccessible, or file operations fail.
-            BrowserError: If browser operations fail.
+            AccountError: If saving the file fails or takes too long, or it can't be read.
+            BrowserTimeoutError: If a page, an element or the start of the download takes too
+                long.
+            BrowserError: If browser operations fail in another way.
         """
         operation = "download_positions_csv"
         with _page_fetch.reports_expired_session(self.browser, operation=operation):
@@ -620,21 +570,11 @@ class AsyncAccountModule:
     def _parse_positions_csv(
         self, csv_content: str, *, downloaded_at: datetime
     ) -> dict[str, list[Position]]:
-        """Parse the positions CSV into positions, grouped by account number.
+        """Parse the positions CSV into positions, grouped by account number, in the file's order.
 
-        Args:
-            csv_content: The file's text, without a byte-order mark.
-            downloaded_at: When the file was received.
-
-        Returns:
-            The positions of each account that has one, in the file's order. {} if every
-            row is one skipped on purpose: a disclaimer, a managed account's or a
-            pending activity.
-
-        Raises:
-            AccountPageChangedError: If the header lacks a required column.
-            AccountError: If the file is empty or has no header or no rows, or a
-                position's row lacks a cell or has text beyond the last column.
+        A file whose rows are all skipped on purpose gives {}. One that is empty or has a header
+        but no rows raises, as a failed download looks the same. So does a position's row that lacks
+        a cell or has text beyond the last column, since its values may be in the wrong fields.
         """
         if not csv_content.strip():
             raise AccountError("Fidelity's positions download is empty", operation=_PARSE_POSITIONS)
@@ -690,19 +630,9 @@ class AsyncAccountModule:
         return account_positions
 
     def _map_position_columns(self, fieldnames: Sequence[str] | None) -> dict[str, str]:
-        """Map each of POSITION_CSV_COLUMNS to the header's name for it.
+        """Map each of POSITION_CSV_COLUMNS to the header's name for it, or raise if one is missing.
 
-        Args:
-            fieldnames: The positions CSV's header, as csv.DictReader reads it.
-
-        Returns:
-            Each column in POSITION_CSV_COLUMNS mapped to the header field that
-            matches it, exactly or else ignoring case (Fidelity has changed the
-            casing before).
-
-        Raises:
-            AccountPageChangedError: If the header lacks any column.
-            AccountError: If the CSV has no header.
+        A name matches exactly or else ignoring case, as Fidelity has changed the casing before.
         """
         if not fieldnames:
             logger.debug("_parse_positions_csv: CSV has no fieldnames at all")
@@ -737,7 +667,7 @@ class AsyncAccountModule:
             Each account's positions, by account number, in the download's order. An
             account that isn't there is managed or has no holdings listed;
             get_accounts() tells the two apart. {} if the download holds only rows
-            that are skipped on purpose, such as managed accounts and disclaimers.
+            that are skipped on purpose: managed accounts, pending activity and disclaimers.
 
         Raises:
             SessionExpiredError: If Fidelity sends the browser to its login page
@@ -745,9 +675,10 @@ class AsyncAccountModule:
             AccountPageChangedError: If the positions file lacks a column
                 pyfidelity reads.
             AccountError: If the download fails, is empty or holds no rows, or a
-                position's row is damaged.
-            BrowserError: If browser operations fail during download;
-                BrowserTimeoutError when one times out.
+                position's row lacks a cell or has text beyond the last column.
+            BrowserTimeoutError: If a page, an element or the start of the download takes too
+                long.
+            BrowserError: If browser operations fail in another way.
         """
         download = await self.download_positions_csv()
         return self._parse_positions_csv(download.text, downloaded_at=download.received_at)
@@ -755,27 +686,8 @@ class AsyncAccountModule:
     async def _fetch_transfer_accounts(self, operation: str) -> _TransferListing:
         """Fetch every account the transfer page lists, with its balances.
 
-        Gets the transfer page's CSRF token (see _transfer_page_token()), then
-        makes the page's own request for the accounts money can move from: one
-        response lists them all.
-
-        Args:
-            operation: Name of the calling operation, for logs and errors.
-
-        Returns:
-            The accounts in response order, with the response's URL and status.
-
-        Raises:
-            SessionExpiredError: If Fidelity sends the page or the request to
-                its login page.
-            AccountPageChangedError: If the page's CSRF token is gone, as
-                _transfer_page_token() tells it, or the response has no account
-                list or no account number in it.
-            AccountError: If the opened page has no CSRF token, Fidelity answers
-                with an HTTP error or a body that is not JSON, or the account
-                list is empty.
-            BrowserError: If the request fails in the browser;
-                BrowserTimeoutError when it times out.
+        It makes the page's own request for the accounts money can move from, since one response
+        lists them all.
         """
         token = await self._transfer_page_token(operation)
         response = await _page_fetch.fetch(
@@ -793,27 +705,13 @@ class AsyncAccountModule:
     async def _transfer_page_token(self, operation: str) -> str:
         """Get the CSRF token the transfer page's account request needs.
 
-        From a page on Fidelity's origin, fetches the transfer page's HTML and
-        reads the token from its <meta name="csrf-token">, without navigating:
-        opening the page costs seconds, the fetch a fraction of one. It opens
-        the page only when the browser is elsewhere, or the fetched HTML holds
-        no token.
+        From a page on Fidelity's origin, fetches the transfer page's HTML without navigating:
+        opening the page costs seconds, the fetch a fraction of one. It opens the page only when
+        the browser is elsewhere, or the fetched HTML holds no token.
 
-        Args:
-            operation: Name of the calling operation, for logs and errors.
-
-        Returns:
-            The token.
-
-        Raises:
-            SessionExpiredError: If Fidelity sends the page, fetched or opened,
-                to its login page.
-            AccountPageChangedError: If neither the page fetched with a 2xx
-                status nor the opened page has a CSRF token.
-            AccountError: If the opened page has no CSRF token and there was no
-                such fetch: opening a page does not tell its status, so it may
-                be an outage page.
-            BrowserError: If the fetch or the navigation fails.
+        A missing token means that the page changed only if a fetch with a 2xx status lacked it
+        too. Opening a page doesn't tell its status, so an opened page alone may be an outage page,
+        which is an AccountError.
         """
         fetched_without_token = False
         if _page_fetch.same_origin(self.browser.url, accounts_page.TRANSFER_URL):
@@ -856,8 +754,8 @@ class AsyncAccountModule:
                 longer has the shape pyfidelity reads.
             AccountError: If the account list cannot be retrieved in another
                 way, as on an HTTP error.
-            BrowserError: If browser operations fail; BrowserTimeoutError when
-                one times out.
+            BrowserTimeoutError: If a browser operation times out.
+            BrowserError: If browser operations fail in another way.
         """
         listing = await self._fetch_transfer_accounts(_GET_ACCOUNT_NUMBERS)
         return [account.number for account in listing.accounts]
@@ -866,12 +764,10 @@ class AsyncAccountModule:
     async def get_simple_accounts(
         self, *, allow_unreadable_balances: bool = False
     ) -> list[Account]:
-        """Get list of all accounts with basic information only.
+        """Get every account with its name and balances, without its positions.
 
-        Retrieves account list with account numbers, names, total values, and
-        cash available to withdraw, but without detailed position information. More
-        efficient than get_accounts() when position data is not needed. One
-        request to Fidelity returns every account and its balances.
+        Faster than get_accounts(), which also downloads the positions: one request to
+        Fidelity returns every account and its balances.
 
         Args:
             allow_unreadable_balances: If True, a balance Fidelity reports as
@@ -884,9 +780,8 @@ class AsyncAccountModule:
                 only when another account in the response has one.
 
         Returns:
-            List of Account objects with basic account information and balances,
-            in no guaranteed order. Their positions are None: they were not read.
-            A balance is None when Fidelity reports no amount for it; the
+            Every account, in no guaranteed order. Their positions are None: they were not
+            read. A balance is None when Fidelity reports no amount for it; the
             account is still listed and its balance_errors does not name the
             field.
 
@@ -900,8 +795,8 @@ class AsyncAccountModule:
                 finite amount.
             AccountError: If account data cannot be retrieved in another way,
                 as on an HTTP error.
-            BrowserError: If browser operations fail; BrowserTimeoutError when
-                one times out.
+            BrowserTimeoutError: If a browser operation times out.
+            BrowserError: If browser operations fail in another way.
         """
         listing = await self._fetch_transfer_accounts(_GET_SIMPLE_ACCOUNTS)
         _require_balance_fields(listing, operation=_GET_SIMPLE_ACCOUNTS)
@@ -930,6 +825,8 @@ class AsyncAccountModule:
     async def get_accounts(self, *, allow_unreadable_balances: bool = False) -> list[Account]:
         """Get every account with its balances and positions.
 
+        Positions of an account that Fidelity's account list lacks are left out.
+
         Args:
             allow_unreadable_balances: As get_simple_accounts() takes it.
 
@@ -940,15 +837,14 @@ class AsyncAccountModule:
 
         Raises:
             SessionExpiredError: If Fidelity sends the account request or the
-                positions download to its login page, as get_simple_accounts()
-                and get_positions() raise it.
-            AccountPageChangedError: If a page or response no longer has the
+                positions download to its login page.
+            AccountPageChangedError: If a page, response or file no longer has the
                 shape pyfidelity reads, as get_simple_accounts() and
                 get_positions() raise it.
             AccountError: If account or position data cannot be retrieved in
                 another way, as get_simple_accounts() and get_positions() raise it.
-            BrowserError: If browser operations fail, as get_simple_accounts()
-                and get_positions() raise it.
+            BrowserTimeoutError: If a browser operation times out.
+            BrowserError: If browser operations fail in another way.
         """
         accounts = await self.get_simple_accounts(
             allow_unreadable_balances=allow_unreadable_balances

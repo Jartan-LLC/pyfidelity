@@ -16,6 +16,12 @@ class FidelityAPIError(Exception):
 
     An exception from outside pyfidelity that caused this one is its `__cause__`.
 
+    Args:
+        message: What went wrong.
+        operation: The operation that failed.
+        context: Details for logs and bug reports; never a secret. The exception keeps a copy
+            that masks account numbers and drops URL queries.
+
     Attributes:
         message: What went wrong, without what `str()` adds. The wording can change in
             any release.
@@ -37,14 +43,7 @@ class FidelityAPIError(Exception):
         operation: str | None = None,
         context: dict[str, Any] | None = None,
     ):
-        """Create the exception.
-
-        Args:
-            message: What went wrong.
-            operation: The operation that failed.
-            context: Details for logs and bug reports; never a secret. The exception
-                keeps a copy that masks account numbers and drops URL queries.
-        """
+        """Create the exception; the class docstring describes the arguments."""
         super().__init__(message)
         self.message = message
         self.operation = operation
@@ -195,6 +194,13 @@ class OrderRejectedError(TradingError):
 
     Nothing was placed.
 
+    Args:
+        message: What went wrong.
+        reason: Why Fidelity refused the order.
+        fidelity_message: The dialog's text. The exception keeps it without its numbers.
+        operation: As FidelityAPIError takes it.
+        context: As FidelityAPIError takes it.
+
     Attributes:
         reason: Why, as far as pyfidelity recognises it.
         fidelity_message: What Fidelity's dialog said, with each word that holds a digit
@@ -211,15 +217,7 @@ class OrderRejectedError(TradingError):
         operation: str | None = None,
         context: dict[str, Any] | None = None,
     ):
-        """Create the exception; see FidelityAPIError.
-
-        Args:
-            message: What went wrong.
-            reason: Why Fidelity refused the order.
-            fidelity_message: The dialog's text. The exception keeps it without its numbers.
-            operation: The operation that failed.
-            context: Details for logs and bug reports.
-        """
+        """Create the exception; the class docstring describes the arguments."""
         super().__init__(message, operation=operation, context=context)
         self.reason = reason
         self.fidelity_message: str | None = (
@@ -239,6 +237,12 @@ class TicketMismatchError(TradingError):
 class SymbolNotFoundError(TradingError):
     """Fidelity doesn't know the symbol: don't retry. Nothing was placed.
 
+    Args:
+        message: What went wrong.
+        symbol: The symbol that was looked up.
+        operation: As FidelityAPIError takes it.
+        context: As FidelityAPIError takes it.
+
     Attributes:
         symbol: The symbol that was looked up, or None.
     """
@@ -251,14 +255,7 @@ class SymbolNotFoundError(TradingError):
         operation: str | None = None,
         context: dict[str, Any] | None = None,
     ):
-        """Create the exception; see FidelityAPIError.
-
-        Args:
-            message: What went wrong.
-            symbol: The symbol that was looked up.
-            operation: The operation that failed.
-            context: Details for logs and bug reports.
-        """
+        """Create the exception; the class docstring describes the arguments."""
         super().__init__(message, operation=operation, context=context)
         self.symbol = symbol
 
@@ -269,6 +266,14 @@ class OrderMayBePlacedError(FidelityAPIError):
     Don't retry automatically. Anything that fails in `place_order()` from the click on
     Place Order on raises this, with the failure as its `__cause__`. It isn't a
     `TradingError` or a `BrowserError`, so a handler that retries on those doesn't catch it.
+
+    Args:
+        message: What went wrong.
+        order_details: The order's `to_safe_dict()`. The exception keeps a copy, cleaned as
+            `context` is.
+        confirmation_number: Fidelity's confirmation number.
+        operation: As FidelityAPIError takes it.
+        context: As FidelityAPIError takes it.
 
     Attributes:
         order_details: The order as `Order.to_safe_dict()` gives it, or empty.
@@ -284,16 +289,7 @@ class OrderMayBePlacedError(FidelityAPIError):
         operation: str | None = None,
         context: dict[str, Any] | None = None,
     ):
-        """Create the exception; see FidelityAPIError.
-
-        Args:
-            message: What went wrong.
-            order_details: The order's `to_safe_dict()`. The exception keeps a copy,
-                cleaned as `context` is.
-            confirmation_number: Fidelity's confirmation number.
-            operation: The operation that failed.
-            context: Details for logs and bug reports.
-        """
+        """Create the exception; the class docstring describes the arguments."""
         super().__init__(message, operation=operation, context=context)
         self.order_details: dict[str, object] = _redaction.cleaned_context(order_details or {})
         self.confirmation_number = confirmation_number

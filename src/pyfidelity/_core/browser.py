@@ -1,7 +1,4 @@
-"""Browser management utilities for Fidelity API.
-
-Provides async browser automation functionality used across all modules.
-"""
+"""The Camoufox browser every other module drives Fidelity's site with."""
 
 import asyncio
 import contextlib
@@ -43,7 +40,7 @@ warnings.filterwarnings("ignore", message="Passing your own fingerprint", catego
 
 
 def host_os() -> str:
-    """Camoufox's name for this machine's OS.
+    """Return Camoufox's name for this machine's OS.
 
     The fingerprint claims the OS the browser really runs on, so its fonts and
     rendering stay consistent with what it reports.
@@ -54,7 +51,7 @@ def host_os() -> str:
 def unset_if_blank(
     executable_path: str | Path | None,
 ) -> str | Path | None:
-    """`executable_path`, or None when it is a blank string.
+    """Return `executable_path`, or None when it is a blank string.
 
     Camoufox would launch "" as the working directory. A Path is kept: Path("")
     is Path("."), which cannot be told apart from a path the caller meant.
@@ -65,7 +62,7 @@ def unset_if_blank(
 
 
 def require_fetched_browser(executable_path: str | Path | None) -> None:
-    """Raise BrowserError where launching would make Camoufox download a browser.
+    """Raise where launching would make Camoufox download a browser, about 1.3 GB, unasked.
 
     Without `executable_path`, Camoufox launches the build its own
     CAMOUFOX_EXECUTABLE_PATH variable names, else the one in its cache folder,
@@ -77,13 +74,19 @@ def require_fetched_browser(executable_path: str | Path | None) -> None:
     When that lookup fails, Camoufox is asked whether its variable names a
     build: launch_options() refuses `browser` together with the variable, in a
     ValueError naming it, and never downloads the build `browser` selects. Any
-    other answer refuses the start, because the alternative is an unasked
-    download of about 1.3 GB.
+    other answer refuses the start.
 
     camoufox.pkgman and camoufox.exceptions are not part of Camoufox's
     documented interface. The Camoufox imports are here, not at the top of the
     module, so that an upgrade renaming one fails only a start() that needs
     this check, not `import pyfidelity`.
+
+    Args:
+        executable_path: The build to launch. None or a blank string leaves the choice to
+            Camoufox.
+
+    Raises:
+        BrowserError: If Camoufox has no usable build to launch.
     """
     if unset_if_blank(executable_path) is not None:
         return
@@ -110,13 +113,15 @@ def require_fetched_browser(executable_path: str | Path | None) -> None:
 
 
 class AsyncBrowserManager:
-    """Async browser manager for Playwright automation of Camoufox.
+    """One Camoufox browser with one page, and the operations the other modules use on it.
 
     Camoufox is a Firefox build that hides automation inside the browser:
     Fidelity flags Playwright's own Firefox, and script-level stealth patches are
-    detectable. Manages browser lifecycle, page interactions, and element
-    operations. Typically used as a shared resource across multiple modules
-    rather than directly by end users.
+    detectable.
+
+    Every `timeout_ms` is in milliseconds; None or 0 means the wait in `settings`. A selector
+    is any that Playwright takes. Where several elements match, an operation uses the first, but
+    a locator() that has to be one element raises when it is used.
 
     Args:
         settings: How to launch the browser, and the default waits of every
@@ -124,13 +129,14 @@ class AsyncBrowserManager:
 
     Attributes:
         settings: The settings given to the constructor; the feature modules
-            read their waits from here too
-        fingerprint: Camoufox fingerprint of the running browser, kept in the
-            session file so later runs present the same device
-        playwright: Playwright instance
-        browser: Browser instance
-        context: Browser context instance
-        page: Current page instance
+            read their waits from here too.
+        fingerprint: Camoufox fingerprint of the browser last started, kept in the
+            session file so later runs present the same device. None before the first
+            start(); close() leaves it.
+        playwright: The Playwright instance, or None while no browser is open.
+        browser: The browser, or None while none is open.
+        context: The browser's context, or None while no browser is open.
+        page: The page every operation works on, or None while no browser is open.
 
     Example:
         ::
@@ -151,12 +157,7 @@ class AsyncBrowserManager:
     """
 
     def __init__(self, settings: ClientSettings):
-        """Initialize the async browser manager.
-
-        Args:
-            settings: How to launch the browser, and the default waits of every
-                method that takes `timeout_ms`.
-        """
+        """Take the settings the class docstring describes, without starting a browser."""
         self.settings = settings
         self.fingerprint: dict[str, Any] | None = None
 
@@ -190,20 +191,22 @@ class AsyncBrowserManager:
         browser_state: dict[str, Any] | None = None,
         fingerprint: dict[str, Any] | None = None,
     ) -> None:
-        """Start Camoufox and create a context with optional state restoration.
+        """Start Camoufox and open a page.
+
+        A start that fails or is cancelled closes what it opened, so start() can be called again.
 
         Args:
-            browser_state: Optional Playwright storage state (cookies, local
-                storage) to start from.
+            browser_state: Playwright storage state (cookies, local storage) to start from, or
+                None for an empty one.
             fingerprint: Camoufox fingerprint to present. Pass the one saved with
                 the session so Fidelity sees the same device; when None a new one
                 is generated, which Fidelity sees as a new device.
 
         Raises:
-            BrowserError: If browser is already started or startup fails, including
-                when Camoufox has no usable browser to launch and when Firefox
-                does not know the settings' time zone. A launch that fails or is
-                cancelled closes what it opened, so start() can be called again.
+            BrowserTimeoutError: If the launch times out.
+            BrowserError: If a browser is already open or the start fails in another way, as when
+                Camoufox has no usable browser to launch or Firefox does not know the settings'
+                time zone.
         """
         # If browser already started raise error
         if self.is_open:
@@ -252,15 +255,12 @@ class AsyncBrowserManager:
 
     @browser_operation("close")
     async def close(self) -> None:
-        """Close the browser and cleanup all resources.
+        """Close the browser. Safe to call when none is open.
 
-        Performs complete cleanup by closing page, context, browser, and Playwright
-        instances in proper order. Playwright is stopped and all instance
-        attributes reset to None even when an earlier step fails, so the manager
-        can be started again. Safe to call multiple times.
+        Even when a step fails, Playwright is stopped and the manager can be started again.
 
         Raises:
-            BrowserError: If cleanup operations fail.
+            BrowserError: If closing fails.
         """
         # A close that fails skips the ones after it; stopping Playwright below
         # still ends the browser process.
@@ -289,20 +289,17 @@ class AsyncBrowserManager:
         timeout_ms: int | None = None,
         wait_until: Literal["domcontentloaded", "load", "networkidle"] = "load",
     ) -> None:
-        """Navigate to a URL with loading state management.
-
-        Navigates to the specified URL and waits for page load completion,
-        including custom Fidelity loading indicators.
+        """Open a URL and wait as wait_for_loading() does, its pause included.
 
         Args:
-            url: Target URL to navigate to.
-            timeout_ms: Page load timeout in milliseconds. Uses the settings'
-                page load timeout if None.
-            wait_until: Page load state to wait for ('load', 'domcontentloaded',
-                'networkidle'); wait_for_loading() waits for it again.
+            url: URL to open.
+            timeout_ms: How long opening the URL may take, and then again reaching `wait_until`.
+                The settings' page load timeout by default.
+            wait_until: Page load state to wait for.
 
         Raises:
-            BrowserError: If browser is not initialized, navigation fails, or timeout occurs.
+            BrowserTimeoutError: If the page or a loading spinner takes too long.
+            BrowserError: If no browser is open or the navigation fails in another way.
         """
         if not self.page:
             raise BrowserError(
@@ -317,17 +314,9 @@ class AsyncBrowserManager:
         await self.wait_for_loading(state=wait_until, timeout_ms=timeout_ms)
 
     async def _wait_for_fidelity_loading(self, timeout_ms: int | None = None) -> None:
-        """Wait for common Fidelity loading indicators to disappear.
+        """Wait for each of Fidelity's loading spinners that shows now to disappear.
 
-        Checks for known Fidelity loading selectors and waits for them to become
-        hidden before proceeding.
-
-        Args:
-            timeout_ms: Wait timeout in milliseconds. Uses the settings'
-                element timeout if None.
-
-        Raises:
-            BrowserError: If browser is not initialized.
+        `timeout_ms` limits the wait for each one; the settings' element timeout by default.
         """
         if not self.page:
             raise BrowserError(
@@ -349,20 +338,20 @@ class AsyncBrowserManager:
         timeout_ms: int | None = None,
         spinner_timeout_ms: int | None = None,
     ) -> None:
-        """Wait for page load state and Fidelity-specific loading completion.
+        """Wait for the page to load and Fidelity's loading spinners to go, then pause.
 
-        Waits for the specified page load state, then waits for Fidelity loading
-        indicators to disappear, and adds a brief delay for stability.
+        The pause of a few seconds lets the page settle, and every call has it.
 
         Args:
-            state: Page load state to wait for ('load', 'domcontentloaded', 'networkidle').
-            timeout_ms: Timeout for the page load state in milliseconds. Uses the
-                settings' page load timeout if None.
-            spinner_timeout_ms: Timeout for each loading indicator in milliseconds.
-                Uses the settings' element timeout if None.
+            state: Page load state to wait for.
+            timeout_ms: How long reaching `state` may take. The settings' page load timeout by
+                default.
+            spinner_timeout_ms: How long each spinner may stay. The settings' element timeout by
+                default.
 
         Raises:
-            BrowserError: If browser is not initialized or wait times out.
+            BrowserTimeoutError: If the page or a spinner takes too long.
+            BrowserError: If no browser is open or the wait fails in another way.
         """
         if not self.page:
             raise BrowserError(
@@ -384,16 +373,16 @@ class AsyncBrowserManager:
         timeout_ms: int | None = None,
         state: Literal["attached", "detached", "hidden", "visible"] = "visible",
     ) -> None:
-        """Wait for an element to reach the specified state.
+        """Wait for an element to reach a state.
 
         Args:
-            selector: CSS selector or XPath for the target element.
-            timeout_ms: Wait timeout in milliseconds. Uses the settings'
-                element timeout if None.
-            state: Element state to wait for ('visible', 'hidden', 'attached', 'detached').
+            selector: Selector of the element.
+            timeout_ms: How long to wait. The settings' element timeout by default.
+            state: State to wait for. An element that isn't in the page counts as "hidden".
 
         Raises:
-            BrowserError: If browser is not initialized, element not found, or wait times out.
+            BrowserTimeoutError: If the element doesn't reach the state in time.
+            BrowserError: If no browser is open or the wait fails in another way.
         """
         if not self.page:
             raise BrowserError(
@@ -410,17 +399,17 @@ class AsyncBrowserManager:
     async def click(
         self, selector: str, timeout_ms: int | None = None, force: bool = False
     ) -> None:
-        """Click an element identified by selector.
+        """Wait until an element can be clicked, and click it.
 
         Args:
-            selector: CSS selector or XPath for the target element.
-            timeout_ms: Click timeout in milliseconds. Uses the settings'
-                element timeout if None.
+            selector: Selector of the element.
+            timeout_ms: How long to wait. The settings' element timeout by default.
             force: Click even if Playwright's actionability checks (visible, stable,
                 enabled, receiving events) don't pass.
 
         Raises:
-            BrowserError: If browser is not initialized, element not found, element not clickable, or timeout occurs.
+            BrowserTimeoutError: If the element isn't there or can't be clicked in time.
+            BrowserError: If no browser is open or the click fails in another way.
         """
         if not self.page:
             raise BrowserError(
@@ -435,18 +424,19 @@ class AsyncBrowserManager:
 
     @browser_operation("fill")
     async def fill(self, selector: str, value: str, timeout_ms: int | None = None) -> None:
-        """Fill an input field with the specified value.
+        """Replace what an input field holds, all at once.
 
-        Clears existing content and types the new value into the input field.
+        The page sees no key presses: use type_text() for a field that watches them.
 
         Args:
-            selector: CSS selector or XPath for the input element.
-            value: Text value to enter into the field.
-            timeout_ms: Fill timeout in milliseconds. Uses the settings'
-                element timeout if None.
+            selector: Selector of the field.
+            value: Text the field is to hold.
+            timeout_ms: How long to wait for the field. The settings' element timeout by default.
 
         Raises:
-            BrowserError: If browser is not initialized, element not found, element not fillable, or timeout occurs.
+            BrowserTimeoutError: If the field isn't there or can't be edited in time.
+            BrowserError: If no browser is open, the element is no input field or the operation
+                fails in another way.
         """
         if not self.page:
             raise BrowserError(
@@ -460,24 +450,31 @@ class AsyncBrowserManager:
         await self.page.fill(selector, value, timeout=timeout_ms)
 
     @browser_operation("type_text")
-    async def type_text(self, selector: str, text: str, timeout_ms: int | None = None) -> None:
-        """Type into an input field one key at a time, with human-like gaps.
+    async def type_text(
+        self,
+        selector: str,
+        text: str,
+        timeout_ms: int | None = None,
+        *,
+        click_selector: str | None = None,
+    ) -> None:
+        """Replace what an input field holds, one key at a time with human-like gaps.
 
-        Unlike fill(), which inserts the whole value at once, this sends a key
-        event per character. Bot detection on the login page records keystroke
-        timing, and a field that fills without key presses scores as automation.
-        Clears the field first, since the page may pre-fill it (a remembered
-        username).
+        Unlike fill(), this sends a key event per character. Bot detection on the login page
+        records keystroke timing, and a field that fills without key presses scores as
+        automation. The trade ticket limits a number's decimals only as they are typed.
 
         Args:
-            selector: CSS selector or XPath for the input element.
+            selector: Selector of the field.
             text: Text to type. Never logged.
-            timeout_ms: Wait timeout for the field in milliseconds. Uses the
-                settings' element timeout if None.
+            timeout_ms: How long the click may take, and then clearing the field. The settings'
+                element timeout by default.
+            click_selector: What to click first, for an input that its label may
+                cover. The input itself if None.
 
         Raises:
-            BrowserError: If browser is not initialized, element not found, or
-                timeout occurs.
+            BrowserTimeoutError: If the click or clearing the field takes too long.
+            BrowserError: If no browser is open or the operation fails in another way.
         """
         if not self.page:
             raise BrowserError(
@@ -488,7 +485,8 @@ class AsyncBrowserManager:
 
         timeout_ms = timeout_ms or self.settings.element_timeout_ms
 
-        await self.page.click(selector, timeout=timeout_ms)
+        await self.page.click(click_selector or selector, timeout=timeout_ms)
+        # Also focuses the input, whatever was clicked.
         await self.page.fill(selector, "", timeout=timeout_ms)
         for char in text:
             await self.page.keyboard.type(char)
@@ -496,18 +494,18 @@ class AsyncBrowserManager:
 
     @browser_operation("get_text")
     async def get_text(self, selector: str, timeout_ms: int | None = None) -> str:
-        """Get text content of an element.
+        """Wait for an element and return its text, hidden parts included.
 
         Args:
-            selector: CSS selector or XPath for the target element.
-            timeout_ms: Wait timeout in milliseconds. Uses the settings'
-                element timeout if None.
+            selector: Selector of the element.
+            timeout_ms: How long to wait. The settings' element timeout by default.
 
         Returns:
-            Text content of the element, or empty string if no content.
+            The text as the page's source has it, or "" if the element holds none.
 
         Raises:
-            BrowserError: If browser is not initialized, element not found, or timeout occurs.
+            BrowserTimeoutError: If the element isn't there in time.
+            BrowserError: If no browser is open or the read fails in another way.
         """
         if not self.page:
             raise BrowserError(
@@ -522,16 +520,17 @@ class AsyncBrowserManager:
 
     @browser_operation("select_option")
     async def select_option(self, selector: str, value: str, timeout_ms: int | None = None) -> None:
-        """Select an option from a dropdown element.
+        """Choose an option of a `<select>` element.
 
         Args:
-            selector: CSS selector or XPath for the select element.
-            value: Value of the option to select.
-            timeout_ms: Selection timeout in milliseconds. Uses the settings'
-                element timeout if None.
+            selector: Selector of the `<select>` element.
+            value: The option's value or label.
+            timeout_ms: How long to wait for the element and the option. The settings' element
+                timeout by default.
 
         Raises:
-            BrowserError: If browser is not initialized, element not found, option not found, or timeout occurs.
+            BrowserTimeoutError: If the element or the option isn't there in time.
+            BrowserError: If no browser is open or the choice fails in another way.
         """
         if not self.page:
             raise BrowserError(
@@ -546,16 +545,19 @@ class AsyncBrowserManager:
 
     @browser_operation("locator")
     async def locator(self, selector: str) -> Locator:
-        """Create a locator for an element.
+        """Return a Playwright locator, for what no other method here does.
+
+        Making one doesn't look at the page: only using it does, and what fails then is
+        Playwright's own error unless a decorated method converts it.
 
         Args:
-            selector: CSS selector or XPath for the target element.
+            selector: Selector of the element.
 
         Returns:
-            Playwright Locator object for the element.
+            The locator, whether or not an element matches.
 
         Raises:
-            BrowserError: If browser is not initialized or locator creation fails.
+            BrowserError: If no browser is open.
         """
         if not self.page:
             raise BrowserError(
@@ -568,16 +570,16 @@ class AsyncBrowserManager:
 
     @browser_operation("select")
     async def select(self, selector: str):
-        """Select and return the first matching element.
+        """Return the first element that matches, without waiting for one.
 
         Args:
-            selector: CSS selector or XPath for the target element.
+            selector: Selector of the element.
 
         Returns:
-            ElementHandle for the first matching element, or None if not found.
+            A handle to the element, or None if none matches.
 
         Raises:
-            BrowserError: If browser is not initialized or query fails.
+            BrowserError: If no browser is open or the lookup fails.
         """
         if not self.page:
             raise BrowserError(
@@ -590,16 +592,16 @@ class AsyncBrowserManager:
 
     @browser_operation("select_all")
     async def select_all(self, selector: str):
-        """Select and return all matching elements.
+        """Return every element that matches, without waiting for one.
 
         Args:
-            selector: CSS selector or XPath for the target elements.
+            selector: Selector of the elements.
 
         Returns:
-            List of ElementHandle objects for all matching elements.
+            Handles to the elements, or [] if none matches.
 
         Raises:
-            BrowserError: If browser is not initialized or query fails.
+            BrowserError: If no browser is open or the lookup fails.
         """
         if not self.page:
             raise BrowserError(
@@ -612,13 +614,13 @@ class AsyncBrowserManager:
 
     @browser_operation("press_key")
     async def press_key(self, key: str) -> None:
-        """Press a keyboard key.
+        """Press a key, which goes to the element that has the focus.
 
         Args:
-            key: Key name to press (e.g., 'Enter', 'Escape', 'ArrowDown').
+            key: Playwright's name for the key, such as "Enter", "Escape" or "ArrowDown".
 
         Raises:
-            BrowserError: If browser is not initialized or key press fails.
+            BrowserError: If no browser is open or the key press fails.
         """
         if not self.page:
             raise BrowserError(
@@ -644,16 +646,22 @@ class AsyncBrowserManager:
     async def expect_download(
         self, callback: Callable[[], Awaitable[object]] | None = None
     ) -> Download | contextlib.AbstractAsyncContextManager[Any]:
-        """Handle download operations with callback or async context manager.
+        """Return the download that `callback` starts.
+
+        Playwright's own limit of 30 seconds applies, whatever the settings say.
 
         Args:
-            callback: Optional async function to execute that triggers download.
+            callback: Starts the download, such as by a click. The limit includes its time. If
+                None, the caller starts the download inside the returned context manager.
 
         Returns:
-            Download object if callback provided, or download context manager.
+            The download once it has begun, or without `callback` Playwright's context manager
+            that waits for one. What fails in that isn't converted to a BrowserError.
 
         Raises:
-            BrowserError: If browser is not initialized or download handling fails.
+            BrowserTimeoutError: If no download begins in time.
+            BrowserError: If no browser is open or the download fails in another way. An error of
+                pyfidelity's own from `callback` passes through.
         """
         if not self.page:
             raise BrowserError(
@@ -672,16 +680,20 @@ class AsyncBrowserManager:
 
     @browser_operation("is_checked")
     async def is_checked(self, selector: str) -> bool:
-        """Check if a checkbox or radio button is checked.
+        """Wait for a checkbox or radio button and return whether it is checked.
+
+        Playwright's own limit of 30 seconds applies, whatever the settings say.
 
         Args:
-            selector: CSS selector or XPath for the checkbox/radio element.
+            selector: Selector of the checkbox or radio button, or of its label.
 
         Returns:
-            True if the element is checked, False otherwise.
+            True if it is checked, False if it isn't.
 
         Raises:
-            BrowserError: If browser is not initialized or element not found.
+            BrowserTimeoutError: If the element isn't there in time.
+            BrowserError: If no browser is open, the element is no checkbox or radio button, or
+                the read fails in another way.
         """
         if not self.page:
             raise BrowserError(
@@ -694,16 +706,17 @@ class AsyncBrowserManager:
 
     @browser_operation("is_visible")
     async def is_visible(self, selector: str) -> bool:
-        """Check if an element is visible on the page.
+        """Return whether an element shows now, without waiting for it.
 
         Args:
-            selector: CSS selector or XPath for the target element.
+            selector: Selector of the element. Only the first match counts, which may be a hidden
+                copy: end the selector in ":visible" to look for any that shows.
 
         Returns:
-            True if the element is visible, False otherwise.
+            True if the first match is visible, False if it is hidden or nothing matches.
 
         Raises:
-            BrowserError: If browser is not initialized or visibility check fails.
+            BrowserError: If no browser is open or the look fails.
         """
         if not self.page:
             raise BrowserError(
@@ -716,10 +729,13 @@ class AsyncBrowserManager:
 
     @browser_operation("reload_page")
     async def reload_page(self) -> None:
-        """Reload the current page and wait for loading completion.
+        """Reload the page and wait as wait_for_loading() does, its pause included.
+
+        Playwright's own limit of 30 seconds applies to the reload, whatever the settings say.
 
         Raises:
-            BrowserError: If browser is not initialized or reload fails.
+            BrowserTimeoutError: If the reload or the wait after it takes too long.
+            BrowserError: If no browser is open or the reload fails in another way.
         """
         if not self.page:
             raise BrowserError(
@@ -733,13 +749,13 @@ class AsyncBrowserManager:
 
     @browser_operation("get_page_content")
     async def get_page_content(self) -> str:
-        """Get the full HTML content of the current page.
+        """Return the page's whole HTML, which can hold account numbers and balances.
 
         Returns:
-            Complete HTML source of the current page.
+            The HTML as the page is now, scripts' changes included.
 
         Raises:
-            BrowserError: If browser is not initialized or content retrieval fails.
+            BrowserError: If no browser is open or the read fails.
         """
         if not self.page:
             raise BrowserError(
@@ -751,17 +767,18 @@ class AsyncBrowserManager:
         return await self.page.content()
 
     def get_by_label(self, text: str, exact: bool | None = None) -> Locator:
-        """Create a locator for an element by its associated label text.
+        """Return a Playwright locator for an input by the text of its label.
 
         Args:
-            text: Label text to search for.
-            exact: Whether to match text exactly. If None, uses default matching.
+            text: The label's text.
+            exact: Whether the label must be `text` as a whole, in the same case. None and False
+                also match a part of it, in any case.
 
         Returns:
-            Playwright Locator object for the labeled element.
+            The locator, whether or not an element matches.
 
         Raises:
-            BrowserError: If browser is not initialized.
+            BrowserError: If no browser is open.
         """
         if not self.page:
             raise BrowserError(
@@ -773,17 +790,18 @@ class AsyncBrowserManager:
         return self.page.get_by_label(text, exact=exact)
 
     def get_by_text(self, text: str, exact: bool | None = None) -> Locator:
-        """Create a locator for an element containing the specified text.
+        """Return a Playwright locator for an element by its text.
 
         Args:
-            text: Text content to search for.
-            exact: Whether to match text exactly. If None, uses default matching.
+            text: The element's text.
+            exact: Whether the element must hold `text` as a whole, in the same case. None and
+                False also match a part of it, in any case.
 
         Returns:
-            Playwright Locator object for the element containing the text.
+            The locator, whether or not an element matches.
 
         Raises:
-            BrowserError: If browser is not initialized.
+            BrowserError: If no browser is open.
         """
         if not self.page:
             raise BrowserError(
@@ -796,13 +814,13 @@ class AsyncBrowserManager:
 
     @browser_operation("get_cookies")
     async def get_cookies(self) -> list[Cookie]:
-        """Get all cookies from the current browser context.
+        """Return every cookie the browser holds, the live login's among them.
 
         Returns:
-            List of cookie dictionaries with keys like 'name', 'value', 'domain', 'expires', etc.
+            Playwright's cookies, of every site the browser visited, or [] if it holds none.
 
         Raises:
-            BrowserError: If browser context is not initialized or cookie retrieval fails.
+            BrowserError: If no browser is open or the read fails.
         """
         if not self.context:
             raise BrowserError(
@@ -815,16 +833,14 @@ class AsyncBrowserManager:
 
     @browser_operation("get_state")
     async def get_state(self) -> dict[str, Any]:
-        """Extract current browser state for session saving.
-
-        Captures browser context state including cookies, local storage,
-        and session storage for later restoration.
+        """Return the browser's state, for start() to restore. It holds the live login.
 
         Returns:
-            Dictionary containing browser state data.
+            Playwright's storage state: the cookies, and each origin's local storage. Session
+            storage isn't in it.
 
         Raises:
-            BrowserError: If browser context is not initialized or state extraction fails.
+            BrowserError: If no browser is open or the read fails.
         """
         if not self.context:
             raise BrowserError(
@@ -838,13 +854,10 @@ class AsyncBrowserManager:
 
     @property
     def url(self) -> str:
-        """Get current page URL.
-
-        Returns:
-            Current page URL as string.
+        """The page's current URL, its query included.
 
         Raises:
-            BrowserError: If browser page is not initialized.
+            BrowserError: If no browser is open.
         """
         if not self.page:
             raise BrowserError(

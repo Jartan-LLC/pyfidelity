@@ -1210,6 +1210,13 @@ def order_cases() -> Iterator[Case]:
         looked_at=("ticket", "quote", "token"),
     )
     yield dry.but(
+        "the quote service's answer has no quote data",
+        raises=TradingPageChangedError,
+        arrange=ticket_with(suggested=["NOKX"]),
+        change=site_with(quote=planted.quote_response(QUOTE_DATA=None)),
+        looked_at=("ticket", "quote", "token"),
+    )
+    yield dry.but(
         "signed out at the ticket",
         raises=SessionExpiredError,
         change=signed_out_at(lambda: ticket.TRADE_URL),

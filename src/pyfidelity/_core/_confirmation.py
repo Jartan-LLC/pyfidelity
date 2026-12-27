@@ -1,9 +1,4 @@
-"""The look for Fidelity's confirmation number once an order was submitted.
-
-The order can't be taken back by then, so nothing that goes wrong here is raised: a missing
-number is None, and so is one that can't be told for certain, since a wrong number is worse
-than none.
-"""
+"""The look for Fidelity's confirmation number once an order was submitted."""
 
 import asyncio
 import re
@@ -28,6 +23,9 @@ async def read_confirmation_number(
     browser: AsyncBrowserManager, account_number: str, *, timeout_ms: int
 ) -> str | None:
     """Return the confirmation number the page shows now, without waiting for one.
+
+    It raises nothing but a cancellation, since the order can't be taken back by then. A
+    number that can't be told for certain is None, as a wrong one is worse than none.
 
     Args:
         browser: Browser whose page followed the Place Order click.

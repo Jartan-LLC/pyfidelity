@@ -6,6 +6,9 @@
 <body>
 <style>
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+  /* The label covers the input, so only a click on the label reaches the field. */
+  #price { position: relative; width: fit-content; }
+  #price label { position: absolute; inset: 0; }
   input[type="radio"] { position: absolute; left: -999px; }
 </style>
 <button id="account">
@@ -123,13 +126,25 @@ if (CONFIG.timesInForce) {
 }
 const quantity = $('#eqt-shared-quantity');
 const price = $('#eqt-mts-limit-price') || $('#eqt-ordsel-limit-price-field');
+// Drops decimals as they are typed by key. A value set at once, as by Playwright's fill(),
+// keeps them all.
+const dropDecimalsTyped = (field, kept) => {
+  let keyIsDown = false;
+  field.onkeydown = () => { keyIsDown = true; };
+  field.onkeyup = () => { keyIsDown = false; };
+  field.oninput = () => {
+    const [whole, decimals = ''] = field.value.split('.');
+    if (keyIsDown && decimals.length > kept) field.value = `${whole}.${decimals.slice(0, kept)}`;
+  };
+};
 if (quantity) {
-  // Decimals past the limit are dropped as typed, without an error.
-  quantity.oninput = () => { quantity.value = quantity.value.match(new RegExp(`^[^.]*(\\.\\d{0,${CONFIG.quantityDecimals}})?`))[0]; };
+  // Decimals past the limit are dropped without an error.
+  dropDecimalsTyped(quantity, CONFIG.quantityDecimals);
   quantity.onblur = () => new Function('field', CONFIG.onQuantity)(quantity);
 }
 if (price) {
-  // Every decimal typed stays, and the field is marked.
+  // More decimals stay than the ticket takes, and the field is marked.
+  dropDecimalsTyped(price, CONFIG.priceDecimalsKept);
   price.onblur = () => {
     const invalid = (price.value.split('.')[1] || '').length > CONFIG.priceDecimals;
     price.setAttribute('aria-invalid', invalid);

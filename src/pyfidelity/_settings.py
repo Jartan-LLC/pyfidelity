@@ -11,8 +11,8 @@ DEFAULT_ELEMENT_TIMEOUT_MS = 10000
 class ClientSettings:
     """What FidelityAsyncClient's options set, except the session file's path.
 
-    FidelityAsyncClient.__init__ says what each means, and refuses bad timeouts;
-    this class checks nothing.
+    FidelityAsyncClient's class docstring says what each means. The client refuses bad
+    timeouts; this class checks nothing.
     """
 
     headless: bool = True

@@ -245,7 +245,7 @@ async def test_the_result_holds_the_price_on_the_ticket_apart_from_the_one_asked
     result = await client_on(browser).place_order(limit_buy(asked, dry=dry))
 
     price_input = ticket.OLD_LIMIT_PRICE_INPUT if old else ticket.LIMIT_PRICE_INPUT
-    assert browser.fill.await_args_list[-1] == call(price_input, typed)
+    assert browser.type_text.await_args_list[-1].args == (price_input, typed)
     assert result.entered_order_type is OrderType.LIMIT
     # As text, since Decimal("150.25") equals Decimal("150.2500").
     assert str(result.entered_limit_price) == typed
@@ -329,6 +329,7 @@ async def test_market_order_under_a_dollar_is_refused_before_the_ticket_is_fille
     assert "extended_hours" not in message
     assert order == before
     assert browser.fill.await_args_list == [call(ticket.SYMBOL_INPUT, "AAPL")]
+    browser.type_text.assert_not_awaited()
     # Which ticket Fidelity serves is checked just before the first field is set.
     assert call(ticket.ACTION_BUY) not in browser.is_visible.await_args_list
 
@@ -357,7 +358,7 @@ async def test_limit_order_under_a_dollar_is_entered_at_the_callers_price():
     assert result.entered_order_type is OrderType.LIMIT
     assert result.entered_limit_price == Decimal("0.49")
     browser.click.assert_any_await(ticket.ORDER_TYPE_LIMIT)
-    browser.fill.assert_awaited_with(ticket.LIMIT_PRICE_INPUT, "0.49")
+    assert browser.type_text.await_args_list[-1].args == (ticket.LIMIT_PRICE_INPUT, "0.49")
 
 
 async def test_market_order_at_exactly_a_dollar_is_entered_as_a_market_order():

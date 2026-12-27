@@ -74,17 +74,17 @@ class SessionFile:
     Every failure to read, decode, write or delete it is a SessionStateError whose
     `__cause__` is the original error. None of them holds any of the file's content.
 
+    Args:
+        path: Where the file is or will be. Nothing looks at it until read(), write() or
+            delete().
+
     Attributes:
         path: Where the file is, a leading "~" or "~user" expanded. As given when that
             home folder can't be found; read(), write() and delete() then raise.
     """
 
     def __init__(self, path: str | Path):
-        """Take the path, without looking at the file.
-
-        Args:
-            path: Where the file is or will be.
-        """
+        """Take the path the class docstring describes, without looking at the file."""
         self.path = Path(path)
         self._unknown_home: Exception | None = None
         # Asked of what was given: Path("./~/x") is Path("~/x"), and "./~/x" is no home folder.
@@ -193,9 +193,7 @@ def _encoded(session: SessionData) -> dict[str, object]:
 def _decoded(text: str) -> SessionData:
     """Read the file's text. Keys it doesn't know are ignored, as 4.0.0-rc.1 wrote some.
 
-    Raises:
-        ValueError: If the text isn't JSON, a field is missing or the version is another.
-        TypeError: If a field has the wrong type.
+    Text that is no session file raises ValueError or TypeError, for _failures_converted().
     """
     saved = _object(json.loads(text), "the session file")
 

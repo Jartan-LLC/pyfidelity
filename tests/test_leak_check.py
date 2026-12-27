@@ -125,10 +125,9 @@ def classes_named(doc: str) -> frozenset[type[BaseException]]:
 
 
 def doc_of(call: str) -> str:
-    if call == "Order.__init__":  # a dataclass checks its values after its own __init__
-        call = "Order.__post_init__"
+    """The docstring that holds a call's Raises section: for a constructor, its class's."""
     found: Any = pyfidelity
-    for name in call.removeprefix("pyfidelity.").split("."):
+    for name in call.removeprefix("pyfidelity.").removesuffix(".__init__").split("."):
         found = getattr(found, name)
     return inspect.getdoc(found) or ""
 
@@ -212,6 +211,9 @@ def test_a_removed_case_is_named():
         f"{PLACE}: cancelled during the Place Order click",
         f"{PLACE}: cancelled while it waits for the confirmation",
     ) == [f"{PLACE} has no case that raises CancelledError"]
+    assert without("FidelityAsyncClient.__init__: refuses a timeout") == [
+        "FidelityAsyncClient.__init__ has no case that raises ValidationError"
+    ]
 
 
 def test_an_empty_list_fails():

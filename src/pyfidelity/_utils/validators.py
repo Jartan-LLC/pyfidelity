@@ -1,8 +1,4 @@
-"""Validation utilities for Fidelity API.
-
-Provides input validation functions for common data types used throughout
-the API.
-"""
+"""Checks of the values callers pass, which return each in the form the library uses."""
 
 # The validators check their input's type at runtime for callers without a type
 # checker, so checks their annotations already promise are deliberate here.
@@ -42,7 +38,8 @@ def read_number(text: str, *, dollar_sign: bool = False) -> Decimal:
         dollar_sign: Whether one "$" may stand in front.
 
     Returns:
-        The number, with every digit given.
+        The number, with every digit given. "NaN" and "Infinity" are read as such, so check
+        `is_finite()`.
 
     Raises:
         InvalidOperation: If the string isn't one number.
@@ -59,16 +56,17 @@ def read_number(text: str, *, dollar_sign: bool = False) -> Decimal:
 
 
 def validate_symbol(symbol: str) -> str:
-    """Validate and normalize a stock symbol.
+    """Check a stock symbol and put it in the form Fidelity uses.
 
     Args:
-        symbol: Stock symbol to validate
+        symbol: The symbol, in any case. Surrounding spaces are ignored.
 
     Returns:
-        Normalized symbol (uppercase, stripped)
+        The symbol in upper case, without surrounding spaces.
 
     Raises:
-        ValidationError: If symbol is invalid
+        ValidationError: If `symbol` isn't a string of 1 to 10 letters, digits, dots and
+            hyphens.
     """
     if not symbol or not isinstance(symbol, str):
         raise ValidationError("Symbol must be a non-empty string")
@@ -88,16 +86,17 @@ def validate_symbol(symbol: str) -> str:
 
 
 def validate_account_number(account_number: str) -> str:
-    """Validate and normalize a Fidelity account number.
+    """Check a Fidelity account number and put it in the form pyfidelity compares.
 
     Args:
-        account_number: Account number to validate
+        account_number: The number, in any case. Spaces and dashes are ignored.
 
     Returns:
-        Normalized account number (uppercase, stripped)
+        The number in upper case, without spaces and dashes.
 
     Raises:
-        ValidationError: If account number is invalid
+        ValidationError: If `account_number` isn't a string of 6 to 9 digits, with or without
+            one letter in front.
     """
     if not account_number or not isinstance(account_number, str):
         raise ValidationError("Account number must be a non-empty string")
@@ -117,21 +116,21 @@ def validate_account_number(account_number: str) -> str:
 
 
 def validate_quantity(quantity: int | float | str | Decimal) -> Decimal:
-    """Validate and normalize a quantity value.
+    """Check a number of shares and return it as a Decimal.
 
     How many decimals an order may have is for Fidelity's trade ticket to say, so any
     number of them passes.
 
     Args:
-        quantity: Quantity to validate. In a string, a comma may only separate
-            thousands: "1,000.5" is accepted, "1,5" and "0,500" are not.
+        quantity: The number of shares, above 0 and at most 1,000,000. In a string, a comma
+            may only separate thousands: "1,000.5" is accepted, "1,5" and "0,500" are not.
 
     Returns:
-        The quantity as a Decimal, never rounded
+        The quantity, never rounded.
 
     Raises:
-        ValidationError: If quantity isn't a number, isn't positive or is
-            above 1,000,000
+        ValidationError: If `quantity` isn't a finite number, isn't positive or is
+            above 1,000,000.
     """
     if quantity is None:
         raise ValidationError("Quantity cannot be None")
@@ -158,21 +157,22 @@ def validate_quantity(quantity: int | float | str | Decimal) -> Decimal:
 
 
 def validate_price(price: int | float | str | Decimal) -> Decimal:
-    """Validate and normalize a price value.
+    """Check a price in dollars and return it as a Decimal.
 
     How many decimals an order may have is for Fidelity's trade ticket to say, so any
     number of them passes.
 
     Args:
-        price: Price to validate. A string may have one "$" in front, and a comma may
-            only separate thousands: "$1,000.50" is accepted, "1,5" and "0,500" are not.
+        price: The price, above 0 and at most 100,000. A string may have one "$" in front,
+            and a comma may only separate thousands: "$1,000.50" is accepted, "1,5" and
+            "0,500" are not.
 
     Returns:
-        The price as a Decimal, never rounded
+        The price, never rounded.
 
     Raises:
-        ValidationError: If price isn't a number, isn't positive or is above
-            100,000
+        ValidationError: If `price` isn't a finite number, isn't positive or is above
+            100,000.
     """
     if price is None:
         raise ValidationError("Price cannot be None")
@@ -199,17 +199,17 @@ def validate_price(price: int | float | str | Decimal) -> Decimal:
 
 
 def validate_non_empty_string(value: str, field_name: str = "Field") -> str:
-    """Validate that a string is non-empty.
+    """Check that a string holds more than white space.
 
     Args:
-        value: String to validate
-        field_name: Name of the field for error messages
+        value: The string to check.
+        field_name: What the error calls the value.
 
     Returns:
-        Stripped string
+        The string without surrounding white space.
 
     Raises:
-        ValidationError: If string is empty or None
+        ValidationError: If `value` isn't a string, is empty or holds only white space.
     """
     if not value or not isinstance(value, str):
         raise ValidationError(f"{field_name} must be a non-empty string")

@@ -1,7 +1,4 @@
-"""Account data models for Fidelity API.
-
-Defines data structures for representing Fidelity accounts and related information.
-"""
+"""The account model: an account's number, name, balances and positions."""
 
 from dataclasses import dataclass, field
 from datetime import datetime

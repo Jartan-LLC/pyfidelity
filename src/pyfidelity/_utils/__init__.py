@@ -1,5 +1,1 @@
-"""Utility modules for Fidelity API.
-
-Provides logging, input validation and exception wrapping shared across the
-API.
-"""
+"""What several modules need: input checks, error wrapping, loggers and JSON values."""
