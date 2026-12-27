@@ -349,7 +349,7 @@ Put a breaking change first under its heading, starting with "Breaking:".
 - pyfidelity reads no environment variable. It no longer reads `CAMOUFOX_EXECUTABLE_PATH`: to
   launch a Camoufox build of your own, pass its path as `executable_path`. Camoufox itself may
   still honour the variable.
-- After a `login()` that fails with anything but a 2FA request or a refused username or password
+- After a `login()` that fails with anything but a 2FA request or an empty username or password
   (`ValidationError`), or a `load_session()` that fails after reading its file, the client has no
   browser and `is_authenticated` is false.
 - A login that replaces an open browser presents the same device to Fidelity: that browser's

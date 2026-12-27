@@ -101,7 +101,7 @@ class FidelityAsyncClient:
                             await client.confirm_2fa()
                         except TwoFactorRequiredError:  # not approved: ask for a text instead
                             await finish_by_sms(client)
-                    except SMSCodeRequiredError:
+                    except (SMSCodeRequiredError, AppNotificationFailedError):
                         await finish_by_sms(client)
                     except TOTPCodeRequiredError:
                         await client.submit_2fa(input("Authenticator code: "))
@@ -125,7 +125,7 @@ class FidelityAsyncClient:
                             await client.confirm_2fa()
                         except TwoFactorRequiredError:  # not approved: ask for a text instead
                             await finish_by_sms(client)
-                    except SMSCodeRequiredError:
+                    except (SMSCodeRequiredError, AppNotificationFailedError):
                         await finish_by_sms(client)
                     except TOTPCodeRequiredError:
                         await client.submit_2fa(input("Authenticator code: "))
@@ -804,8 +804,9 @@ class FidelityAsyncClient:
                 appears on the page. Nothing was placed.
             BrowserError: If browser operations fail in another way. Nothing was placed.
             OrderMayBePlacedError: If anything fails from the click on Place Order on,
-                with `dry=False`. The order may have been placed: check the account's
-                orders before placing it again, and don't retry automatically.
+                with `dry=False`, including a click that failed before it was sent. The
+                order may have been placed: check the account's orders before placing it
+                again, and don't retry automatically.
             asyncio.CancelledError: If the call is cancelled, as by a timeout of the
                 caller's own. From the click on Place Order on, that may leave a placed
                 order, and a WARNING is logged: check the account's orders before

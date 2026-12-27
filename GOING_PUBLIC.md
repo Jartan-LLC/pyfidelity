@@ -261,8 +261,9 @@ git remote set-url origin git@github.com:Jartan-LLC/pyfidelity.git
 ```
 
 Follow [Cut a release](RELEASING.md#cut-a-release) for version 4.0.0, up to and including the wider
-CI legs. Stop before the tag. `CHANGELOG.md` already has a 4.0.0 section, so instead of moving
-entries, put the date in its heading, then set the links as that section says.
+CI legs. Stop before the tag. Its step 2 applies as written: move the entries under
+`## [Unreleased]` to a new `## [4.0.0] - YYYY-MM-DD` section, replace the `[Unreleased]` link and
+add the `[4.0.0]` link.
 
 The pull request's merge commit is the one to rehearse and tag. Keep the pull request's number: it
 is `<PR number>` below.

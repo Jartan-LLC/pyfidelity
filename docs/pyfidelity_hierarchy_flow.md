@@ -347,9 +347,8 @@ The [Exception Handling Development Guide](development/exception_handling.md) co
 
 **Primary Responsibilities**:
 
-- Input validation for symbols, account numbers, quantities
-- Data format normalization and cleaning
-- Range and format checking
+- Input validation for symbols, account numbers, quantities, prices and required strings
+- Return each value in the form the library uses, such as a symbol in upper case or a quantity as a `Decimal`
 
 ### Configuration Layer
 

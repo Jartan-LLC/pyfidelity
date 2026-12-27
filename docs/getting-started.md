@@ -17,6 +17,7 @@ import asyncio
 from pathlib import Path
 
 from pyfidelity import (
+    AppNotificationFailedError,
     AppNotificationRequiredError,
     FidelityAsyncClient,
     SMSCodeRequiredError,
@@ -43,7 +44,7 @@ async def main():
                     await client.confirm_2fa()
                 except TwoFactorRequiredError:  # not approved: ask for a text instead
                     await finish_by_sms(client)
-            except SMSCodeRequiredError:
+            except (SMSCodeRequiredError, AppNotificationFailedError):
                 await finish_by_sms(client)
             except TOTPCodeRequiredError:
                 await client.submit_2fa(input("Authenticator code: "))
@@ -64,4 +65,4 @@ Fidelity ends the session. Store it like a password, and keep it out of version 
 CI caches and shared folders. `clear_session()` deletes it from disk but doesn't end the
 session at Fidelity.
 
-The README's Usage section also shows how to place an order.
+[Placing an order](exceptions.md#placing-an-order) shows how to place an order.

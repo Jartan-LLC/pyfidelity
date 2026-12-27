@@ -241,11 +241,12 @@ def test_an_example_asks_for_a_text_after_a_push_without_an_approval(
 
 
 @each_example
+@pytest.mark.parametrize("asked", [SMSCodeRequiredError(), AppNotificationFailedError()])
 @pytest.mark.parametrize("text_sent", [True, False], ids=["text-sent", "already-logged-in"])
 def test_an_example_asks_for_the_text_when_sms_is_the_way_in(
-    example: str, text_sent: bool, run_example: RunExample
+    example: str, asked: Exception, text_sent: bool, run_example: RunExample
 ):
-    run = run_example(example, raises={"login": [SMSCodeRequiredError()]}, text_sent=text_sent)
+    run = run_example(example, raises={"login": [asked]}, text_sent=text_sent)
 
     assert run.error is None
     finish = ["input", "submit_2fa"] if text_sent else ["confirm_2fa"]
