@@ -1,7 +1,8 @@
-"""Unit tests for how login() and validate_session() tell Fidelity's login page.
+"""Unit tests for how login() and validate_session() read the page Fidelity shows.
 
-They decide as session.is_login_url() does, by the URL's path, so a query that
-names login does not make a page a login page. The browser is mocked.
+They tell a login page as session.is_login_url() does, by the URL's path, so a query
+that names login does not make a page a login page. login() tells a refused password
+from a refused device by the page's error. The browser is mocked.
 """
 
 from unittest.mock import AsyncMock, Mock
@@ -10,7 +11,14 @@ import pytest
 
 from pyfidelity._pages import login, session
 from pyfidelity.core.auth import AsyncAuthModule
-from pyfidelity.exceptions import AuthenticationError, TwoFactorRequiredError
+from pyfidelity.exceptions import (
+    AuthenticationError,
+    InvalidCredentialsError,
+    RateLimitedError,
+    SessionExpiredError,
+    TwoFactorRequiredError,
+    url_without_query,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.auth]
 
@@ -38,13 +46,12 @@ def signed_in_auth(url: str) -> AsyncAuthModule:
 async def test_validate_session_raises_on_a_login_page(url: str):
     auth = signed_in_auth(url)
 
-    with pytest.raises(AuthenticationError) as excinfo:
+    with pytest.raises(SessionExpiredError) as excinfo:
         await auth.validate_session()
 
     assert excinfo.value.context == {
-        "session_validation_error": True,
         "reason": "redirected_to_login",
-        "url": url,
+        "url": url_without_query(url),
     }
     assert not auth.is_authenticated
 
@@ -83,3 +90,33 @@ async def test_handle_2fa_looks_for_2fa_on_a_login_page_naming_the_summary(url: 
     with pytest.raises(TwoFactorRequiredError):
         await AsyncAuthModule(browser)._handle_2fa(save_device=False)
     browser.wait_for_selector.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("shown", "error_class", "text"),
+    [
+        (login.INVALID_CREDENTIALS, InvalidCredentialsError, "Invalid username or password"),
+        (
+            login.RATE_LIMIT_ERROR,
+            RateLimitedError,
+            "Login rate limit exceeded. Please try again later.",
+        ),
+    ],
+    ids=["wrong-password", "rate-limit"],
+)
+@pytest.mark.asyncio
+async def test_login_raises_what_fidelity_answered(
+    shown: str, error_class: type[AuthenticationError], text: str
+):
+    async def select(selector: str) -> object | None:
+        return object() if selector == shown else None
+
+    browser = AsyncMock(url=login.LOGIN_URL)
+    browser.select.side_effect = select
+
+    with pytest.raises(error_class) as excinfo:
+        await AsyncAuthModule(browser).login("user", "password")
+
+    # The reason is said once.
+    assert str(excinfo.value) == text
+    browser.close.assert_awaited_once()

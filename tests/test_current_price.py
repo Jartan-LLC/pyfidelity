@@ -15,7 +15,14 @@ from pyfidelity._pages import session, ticket
 from pyfidelity._settings import ClientSettings
 from pyfidelity.async_client import FidelityAsyncClient
 from pyfidelity.core.trading import AsyncTradingModule
-from pyfidelity.exceptions import AuthenticationError, TradingError, ValidationError
+from pyfidelity.exceptions import (
+    PageChangedError,
+    SessionExpiredError,
+    SessionStateError,
+    TradingError,
+    TradingPageChangedError,
+    ValidationError,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.trading, pytest.mark.asyncio]
 
@@ -145,17 +152,20 @@ async def test_an_error_code_raises_trading_error():
     with pytest.raises(TradingError, match="not found") as excinfo:
         await module.get_current_price("ZZZZZ")
 
+    assert not isinstance(excinfo.value, PageChangedError)
     assert excinfo.value.context["symbol"] == "ZZZZZ"
     assert excinfo.value.context["error_code"] == "1"
     assert excinfo.value.context["error_text"] == "not found"
 
 
-@pytest.mark.parametrize("response", [{}, {"STATUS": None}, {"STATUS": {}}, []])
+@pytest.mark.parametrize(
+    "response", [{}, {"STATUS": None}, {"STATUS": {}}, {"STATUS": {"ERROR_CODE": None}}, []]
+)
 async def test_a_response_without_an_error_code_raises_as_a_shape_change(response: object):
     """A response with no ERROR_CODE is not reported as Fidelity refusing the symbol."""
     module, _ = trading_page(json.dumps(response))
 
-    with pytest.raises(TradingError, match=r"no STATUS\.ERROR_CODE") as excinfo:
+    with pytest.raises(TradingPageChangedError, match=r"no STATUS\.ERROR_CODE") as excinfo:
         await module.get_current_price("NOK")
 
     assert "no quote" not in str(excinfo.value)
@@ -180,17 +190,60 @@ async def test_a_quote_for_another_symbol_raises():
     with pytest.raises(TradingError) as excinfo:
         await module.get_current_price("NOK")
 
+    assert not isinstance(excinfo.value, PageChangedError)
     assert excinfo.value.context["quoted_symbol"] == "NOKIA"
 
 
-@pytest.mark.parametrize("last_price", [None, "", "N/A", "NaN", "Infinity", 8.07, ["8.07"]])
+def quote_with(**fields: object) -> dict[str, Any]:
+    return quote() | fields
+
+
+def quote_without(field: str) -> dict[str, Any]:
+    response = quote()
+    del response[field]
+    return response
+
+
+@pytest.mark.parametrize(
+    ("response", "message"),
+    [
+        (quote_without("SYMBOL"), "no SYMBOL"),
+        (quote_with(SYMBOL=None), "no SYMBOL"),
+        (quote_without("QUOTE_DATA"), "no QUOTE_DATA"),
+        (quote_with(QUOTE_DATA=None), "no QUOTE_DATA"),
+        (quote_with(QUOTE_DATA=["8.07"]), "no QUOTE_DATA"),
+        (quote_with(QUOTE_DATA={"BID_PRICE": "8.06"}), "no LAST_PRICE"),
+        (quote_with(QUOTE_DATA={}), "no LAST_PRICE"),
+    ],
+    ids=[
+        "no-symbol",
+        "null-symbol",
+        "no-data",
+        "null-data",
+        "data-not-an-object",
+        "no-last-price",
+        "empty-data",
+    ],
+)
+async def test_a_quote_without_an_expected_field_raises_as_a_page_change(
+    response: dict[str, Any], message: str
+):
+    module, _ = trading_page(json.dumps(response))
+
+    with pytest.raises(TradingPageChangedError, match=message):
+        await module.get_current_price("NOK")
+
+
+@pytest.mark.parametrize("last_price", [None, "", "--", "N/A", "NaN", "Infinity", 8.07, ["8.07"]])
 async def test_a_quote_without_a_finite_last_price_raises(last_price: object):
-    """A missing, non-numeric or non-finite LAST_PRICE raises instead of guessing."""
+    """A LAST_PRICE that is there but isn't a price raises instead of guessing. Fidelity
+    may have no price for the symbol, so it isn't reported as a page change."""
     module, _ = trading_page(json.dumps(quote(last_price=last_price)))
 
     with pytest.raises(TradingError) as excinfo:
         await module.get_current_price("NOK")
 
+    assert not isinstance(excinfo.value, PageChangedError)
     assert excinfo.value.context["symbol"] == "NOK"
     assert "last_price" in excinfo.value.context
 
@@ -208,10 +261,10 @@ async def test_a_container_without_a_token_raises_before_quoting():
     """Without the container's CSURF_TOKEN no quote is requested."""
     module, browser = trading_page(json.dumps(quote()), container="<html></html>")
 
-    with pytest.raises(TradingError) as excinfo:
+    with pytest.raises(TradingPageChangedError) as excinfo:
         await module.get_current_price("NOK")
 
-    assert excinfo.value.context["csurf_token_missing"] is True
+    assert excinfo.value.context["csrf_token_missing"] is True
     assert len(browser.requests) == 1
 
 
@@ -226,6 +279,7 @@ async def test_an_http_error_raises_trading_error(status: int, container_status:
     with pytest.raises(TradingError) as excinfo:
         await module.get_current_price("NOK")
 
+    assert not isinstance(excinfo.value, PageChangedError)
     assert excinfo.value.context["status_code"] in (status, container_status)
     assert excinfo.value.context["status_code"] != 200
     assert excinfo.value.context["url"] == url
@@ -238,24 +292,24 @@ async def test_a_quote_that_is_not_json_raises_trading_error():
     with pytest.raises(TradingError) as excinfo:
         await module.get_current_price("NOK")
 
+    assert not isinstance(excinfo.value, PageChangedError)
     assert excinfo.value.context["status_code"] == 200
 
 
-async def test_a_redirect_to_login_raises_authentication_error():
+async def test_a_redirect_to_login_raises_session_expired():
     """A request Fidelity sends to its login page means the session is signed out."""
     module, browser = trading_page(json.dumps(quote()), response_url=LOGIN_URL)
 
-    with pytest.raises(AuthenticationError) as excinfo:
+    with pytest.raises(SessionExpiredError):
         await module.get_current_price("NOK")
 
-    assert excinfo.value.context["session_validation_error"] is True
     assert len(browser.requests) == 1
 
 
 @pytest.mark.parametrize("login_url", [LOGIN_URL, "https://login.fidelity.example.test/signin"])
 async def test_a_summary_page_opened_on_login_raises_before_any_request(login_url: str):
     """A summary page that ends on a login page, on Fidelity's host or another,
-    raises AuthenticationError and requests neither token nor quote."""
+    raises SessionExpiredError and requests neither token nor quote."""
     module, browser = trading_page(json.dumps(quote()))
     browser.url = "about:blank"
 
@@ -264,10 +318,9 @@ async def test_a_summary_page_opened_on_login_raises_before_any_request(login_ur
 
     browser.goto.side_effect = goto
 
-    with pytest.raises(AuthenticationError) as excinfo:
+    with pytest.raises(SessionExpiredError):
         await module.get_current_price("NOK")
 
-    assert excinfo.value.context["session_validation_error"] is True
     assert browser.requests == []
 
 
@@ -301,7 +354,7 @@ async def test_the_client_requires_authentication():
     client.auth = Mock(is_authenticated=False)
     client.trading = Mock(get_current_price=AsyncMock())
 
-    with pytest.raises(AuthenticationError):
+    with pytest.raises(SessionStateError):
         await client.get_current_price("AAPL")
 
     client.trading.get_current_price.assert_not_awaited()

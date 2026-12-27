@@ -1,14 +1,16 @@
-"""Unit tests for keeping sensitive values out of exception text and log records.
+"""Unit tests for keeping sensitive values out of exceptions and log records.
 
-Apps keep pyfidelity's WARNING and ERROR records, and a record carries an exception's
-text in its message and traceback and its context in `extra`. So a record names an
-account by its last four characters, a URL without its query and a session file by
-its base name. The raised exception's `context` keeps the full values for the caller.
+Apps keep pyfidelity's WARNING and ERROR records and the exceptions it raises, and a
+record carries an exception's text in its message and traceback and its context in
+`extra`. So both name an account by its last four characters, a URL without its query
+and a session file by its base name.
 """
 
+import copy
 import importlib
 import inspect
 import logging
+import pickle
 import pkgutil
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from decimal import Decimal
@@ -21,6 +23,7 @@ import pytest
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 import pyfidelity
+import pyfidelity.exceptions
 from pyfidelity._pages import preview
 from pyfidelity._settings import ClientSettings
 from pyfidelity.async_client import FidelityAsyncClient
@@ -30,7 +33,7 @@ from pyfidelity.core.trading import AsyncTradingModule
 from pyfidelity.exceptions import (
     AuthenticationError,
     BrowserError,
-    NetworkError,
+    FidelityAPIError,
     TradingError,
     TwoFactorRequiredError,
     ValidationError,
@@ -40,7 +43,6 @@ from pyfidelity.models.order import Order, OrderAction, OrderType
 from pyfidelity.utils.exception_handlers import (
     _PLAIN_CONTEXT_TYPES,
     _build_safe_context,
-    _loggable,
     account_operation,
     auth_operation,
     browser_operation,
@@ -56,13 +58,57 @@ URL = "https://digital.fidelity.com/ftgw/digital/portfolio"
 URL_WITH_QUERY = f"{URL}?account={ACCOUNT}&token=abc"
 
 
-@pytest.mark.parametrize("error_class", [BrowserError, NetworkError])
-def test_error_text_shows_the_url_without_its_query(error_class: type[BrowserError | NetworkError]):
-    error = error_class("Page failed", context={"url": URL_WITH_QUERY})
+def test_error_text_shows_the_url_without_its_query():
+    error = BrowserError("Page failed", context={"url": URL_WITH_QUERY})
 
     assert f"(URL: {URL})" in str(error)
     assert "?" not in str(error)
-    assert error.context["url"] == URL_WITH_QUERY
+
+
+ERROR_CLASSES = [
+    value
+    for value in vars(pyfidelity.exceptions).values()
+    if inspect.isclass(value) and issubclass(value, FidelityAPIError)
+]
+
+
+def planted_context() -> dict[str, Any]:
+    return {
+        "account_number": ACCOUNT,
+        "url": URL_WITH_QUERY,
+        "target_url": URL_WITH_QUERY,
+        "order": {"source_account_number": ACCOUNT, "redirect_url": URL_WITH_QUERY},
+    }
+
+
+def error_state(error: FidelityAPIError) -> str:
+    """Everything the error holds, as text: its message, arguments and attributes."""
+    return f"{error} {error.args} {vars(error)}"
+
+
+@pytest.mark.parametrize("error_class", ERROR_CLASSES)
+def test_every_exception_cleans_its_context_when_built(error_class: type[FidelityAPIError]):
+    context = planted_context()
+
+    error = error_class("It failed", context=context)
+
+    assert ACCOUNT not in error_state(error)
+    assert "token=abc" not in error_state(error)
+    assert error.context["account_number"] == "***5678"
+    assert error.context["url"] == error.context["target_url"] == URL
+    assert error.context["order"] == {"source_account_number": "***5678", "redirect_url": URL}
+    assert context == planted_context()
+
+
+@pytest.mark.parametrize("error_class", ERROR_CLASSES)
+def test_a_copied_exception_keeps_what_it_holds(error_class: type[FidelityAPIError]):
+    error = error_class("It failed", operation="place_order", context=planted_context())
+
+    assert error_class("It failed", context=error.context).context == error.context
+    for copied in (copy.copy(error), pickle.loads(pickle.dumps(error))):  # noqa: S301 - own data
+        assert type(copied) is error_class
+        assert copied.message == "It failed"
+        assert vars(copied) == vars(error)
 
 
 def test_unparsable_url_still_loses_its_query():
@@ -95,7 +141,7 @@ async def test_preview_error_text_masks_the_account():
 
     assert ACCOUNT not in str(excinfo.value)
     assert "***5678" in str(excinfo.value)
-    assert excinfo.value.context["account_number"] == ACCOUNT
+    assert excinfo.value.context["account_number"] == "***5678"
 
 
 @pytest.mark.trading
@@ -142,7 +188,7 @@ async def test_unknown_2fa_screen_text_shows_the_url_without_its_query():
 
     assert URL in str(excinfo.value)
     assert "?" not in str(excinfo.value)
-    assert excinfo.value.context["url"] == URL_WITH_QUERY
+    assert excinfo.value.context["url"] == URL
 
 
 def test_rejected_account_number_is_masked():
@@ -172,6 +218,9 @@ class AccountReader:
 
 
 class BrowserDriver:
+    # browser_operation puts the page's URL in the error's context.
+    page = Mock(url=URL_WITH_QUERY)
+
     @browser_operation("place_order")
     async def fails_with(self, error: Exception, account_number: str) -> None:
         raise error
@@ -208,24 +257,32 @@ async def test_logged_pyfidelity_error_names_its_class_not_its_text(
     (record,) = caplog.records
     assert record.getMessage() == "Exception in place_order: TradingError"
     assert record.__dict__["context"] == {"account_number": "***5678", "url": URL}
-    assert error.context == {"account_number": ACCOUNT, "url": URL_WITH_QUERY}
+    assert error.context == record.__dict__["context"]
 
 
-@wrap_exceptions(TradingError, "place_order")
-async def fail_for(account_number: str) -> None:
-    raise ValueError("boom")
-
-
-@pytest.mark.trading
 @pytest.mark.asyncio
-async def test_logged_external_error_context_is_cleaned(caplog: pytest.LogCaptureFixture):
-    with caplog.at_level(logging.ERROR), pytest.raises(TradingError) as excinfo:
-        await fail_for(ACCOUNT)
+@pytest.mark.parametrize(
+    ("owner", "expected"),
+    [
+        (Trader, {"account_number": "***5678", "operation": "place_order"}),
+        (Authenticator, {"account_number": "***5678", "operation": "place_order"}),
+        (AccountReader, {"account_number": "***5678", "operation": "place_order"}),
+        (BrowserDriver, {"url": URL, "operation": "place_order"}),
+        (WrappedTrader, {"account_number": "***5678"}),
+    ],
+)
+async def test_wrapped_external_error_and_its_record_hold_the_same_cleaned_context(
+    owner: type[Trader | Authenticator | AccountReader | BrowserDriver | WrappedTrader],
+    expected: dict[str, str],
+    caplog: pytest.LogCaptureFixture,
+):
+    with caplog.at_level(logging.ERROR), pytest.raises(FidelityAPIError) as excinfo:
+        await owner().fails_with(ValueError("boom"), ACCOUNT)
 
     # wrap_exceptions logs under the wrapped function's module, here this one.
     (record,) = caplog.records
-    assert record.__dict__["context"] == {"account_number": "***5678"}
-    assert excinfo.value.context["account_number"] == ACCOUNT
+    assert record.__dict__["context"] == expected
+    assert excinfo.value.context == expected
 
 
 def record_text(record: logging.LogRecord) -> str:
@@ -238,7 +295,7 @@ def record_text(record: logging.LogRecord) -> str:
 async def test_failed_order_records_and_text_name_the_account_by_its_suffix(
     caplog: pytest.LogCaptureFixture,
 ):
-    browser = Mock(goto=AsyncMock(side_effect=RuntimeError("page crashed")))
+    browser = Mock(url=URL, goto=AsyncMock(side_effect=RuntimeError("page crashed")))
     order = Order(
         account_number=ACCOUNT,
         symbol="NOK",
@@ -254,7 +311,7 @@ async def test_failed_order_records_and_text_name_the_account_by_its_suffix(
     (error_record,) = [r for r in records if r.levelno == logging.ERROR]
     assert error_record.__dict__["context"]["order"] == order.to_safe_dict()
     assert [r for r in records if ACCOUNT in record_text(r)] == []
-    assert ACCOUNT not in str(excinfo.value)
+    assert ACCOUNT not in error_state(excinfo.value)
 
 
 @pytest.mark.trading
@@ -453,7 +510,7 @@ def test_context_guard_probes_decorated_classmethods_and_staticmethods():
     }
 
 
-def test_loggable_cleans_nested_and_suffixed_keys():
+def test_context_cleaning_covers_nested_and_suffixed_keys():
     context = {
         "Account_Number": ACCOUNT,
         "redirect_url": URL_WITH_QUERY,
@@ -464,7 +521,7 @@ def test_loggable_cleans_nested_and_suffixed_keys():
         "order": {"source_account_number": ACCOUNT, "url": URL_WITH_QUERY},
     }
 
-    assert _loggable(context) == {
+    assert FidelityAPIError("It failed", context=context).context == {
         "Account_Number": "***5678",
         "redirect_url": URL,
         "Redirect_URL": URL,
@@ -489,7 +546,7 @@ async def test_logged_browser_error_context_shows_the_url_without_its_query(
 
     (record,) = pyfidelity_records(caplog)
     assert record.__dict__["context"]["url"] == URL
-    assert excinfo.value.context["url"] == URL_WITH_QUERY
+    assert excinfo.value.context["url"] == URL
 
 
 @pytest.mark.asyncio
@@ -515,7 +572,7 @@ async def test_failed_goto_shows_its_target_url_without_its_query(
     }
     assert f"(Target URL: {URL})" in str(excinfo.value)
     assert "?" not in str(excinfo.value)
-    assert excinfo.value.context["target_url"] == URL_WITH_QUERY
+    assert excinfo.value.context["target_url"] == URL
 
 
 def test_unreadable_session_warning_names_the_file_and_error_class(

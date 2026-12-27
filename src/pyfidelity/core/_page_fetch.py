@@ -6,9 +6,10 @@ as the web app's own calls do. It needs the page on the origin it calls, and fai
 BrowserError otherwise or if the page navigates away while the call runs. meta_content()
 reads a <meta> tag's content from the page itself, with no call.
 
-A page or a call that ends on Fidelity's login page raises AuthenticationError; a
+A page or a call that ends on Fidelity's login page raises SessionExpiredError; a
 response that is an HTTP error, or is not JSON where JSON is read, raises the caller's
-error.
+error. reports_expired_session() does the same for a step that fails because the page is
+the login page.
 
 Response bodies hold every account number and balance, and the linked bank accounts'
 account and routing numbers: no whole body goes into a log record or an exception, only
@@ -16,6 +17,8 @@ the single values a caller's error names.
 """
 
 import json
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from decimal import Decimal
 from http import HTTPStatus
@@ -26,7 +29,12 @@ from playwright.async_api import Error as PlaywrightError
 
 from pyfidelity._pages import session
 from pyfidelity.core.browser import AsyncBrowserManager
-from pyfidelity.exceptions import AuthenticationError, BrowserError, FidelityAPIError
+from pyfidelity.exceptions import (
+    BrowserError,
+    BrowserTimeoutError,
+    FidelityAPIError,
+    SessionExpiredError,
+)
 
 # AbortSignal.timeout() also covers reading the body. A timeout is returned rather
 # than thrown so that Python can tell it apart from every other failure.
@@ -116,12 +124,10 @@ async def fetch(
         The response, whatever its status.
 
     Raises:
-        BrowserError: If the browser is not started (context: not_initialized),
-            the page is on another origin (context: url, page_origin,
-            off_origin), the call times out (context: url, timeout,
-            timeout_ms), or the page fails it, for example because it
-            navigated away or the request did not reach Fidelity (context:
-            url, playwright_error).
+        BrowserTimeoutError: If the call times out.
+        BrowserError: If the browser is not started, the page is on another
+            origin, or the page fails the call, for example because it
+            navigated away or the request did not reach Fidelity.
     """
     # From another origin the call is cross-origin, which the browser fails unless
     # Fidelity's CORS headers allow it, with an error that does not say why.
@@ -147,10 +153,10 @@ async def fetch(
         url=url,
     )
     if result["timedOut"]:
-        raise BrowserError(
+        raise BrowserTimeoutError(
             f"Browser operation 'fetch' timed out after {timeout_ms} ms",
             operation="fetch",
-            context={"url": url, "timeout": True, "timeout_ms": timeout_ms},
+            context={"url": url, "timeout_ms": timeout_ms},
         )
     return FetchResponse(
         status=result["status"],
@@ -187,24 +193,51 @@ def same_origin(url: str, other: str) -> bool:
 
 
 def check_signed_in(url: str, *, operation: str, status_code: int | None = None) -> None:
-    """Raise AuthenticationError if Fidelity sent a page or a call to its login page.
+    """Raise if Fidelity sent a page or a call to its login page.
 
     Raises:
-        AuthenticationError: If `url` is a login page (context:
-            session_validation_error, reason, url, and status_code if given).
+        SessionExpiredError: If `url` is a login page.
     """
     if not session.is_login_url(url):
         return
-    context: dict[str, Any] = {
-        "session_validation_error": True,
-        "reason": "redirected_to_login",
-        "url": url,
-    }
+    context: dict[str, Any] = {"reason": "redirected_to_login", "url": url}
     if status_code is not None:
         context["status_code"] = status_code
-    raise AuthenticationError(
+    raise SessionExpiredError(
         "Session is not valid: redirected to login", operation=operation, context=context
     )
+
+
+@contextmanager
+def reports_expired_session(browser: AsyncBrowserManager, *, operation: str) -> Generator[None]:
+    """Report a step that fails on Fidelity's login page as an expired session.
+
+    Any other failure passes through unchanged, as does one after which the page's
+    address can't be read. An order's block must end before the Place Order click: "log
+    in again" would invite a second order for one that may have been placed.
+
+    Args:
+        browser: Browser the steps run on.
+        operation: Name of the calling operation, for the error.
+
+    Raises:
+        SessionExpiredError: If a step fails with the browser on a login page; the
+            failure is its __cause__.
+    """
+    try:
+        yield
+    except SessionExpiredError:
+        raise
+    except Exception as failure:
+        try:
+            url = browser.url
+        except Exception:
+            url = ""
+        try:
+            check_signed_in(url, operation=operation)
+        except SessionExpiredError as expired:
+            raise expired from failure
+        raise
 
 
 def check_ok(
@@ -218,9 +251,8 @@ def check_ok(
         operation: Name of the calling operation, for the error.
 
     Raises:
-        AuthenticationError: If Fidelity sent the call to its login page.
-        FidelityAPIError: An `error_class` if the status is not 2xx (context:
-            status_code, url).
+        SessionExpiredError: If Fidelity sent the call to its login page.
+        FidelityAPIError: An `error_class` if the status is not 2xx.
     """
     check_signed_in(response.url, operation=operation, status_code=response.status)
     if not response.ok:
@@ -248,9 +280,9 @@ def read_json(
         The parsed body.
 
     Raises:
-        AuthenticationError: If Fidelity sent the call to its login page.
+        SessionExpiredError: If Fidelity sent the call to its login page.
         FidelityAPIError: An `error_class` if the status is not 2xx, or the
-            body is not JSON (context: status_code, url, content_type).
+            body is not JSON.
     """
     check_ok(response, error_class=error_class, operation=operation)
     try:
@@ -258,8 +290,7 @@ def read_json(
     except ValueError:
         pass
     # Raised outside the except block: a JSONDecodeError keeps the whole body in its
-    # .doc, and even `raise ... from None` leaves it on __context__, which
-    # original_exception and get_exception_chain() return.
+    # .doc, and even `raise ... from None` leaves it on __context__.
     raise error_class(
         "Fidelity's response is not JSON",
         operation=operation,

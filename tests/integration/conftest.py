@@ -44,8 +44,9 @@ async def _create_authenticated_client(headless: bool = True) -> FidelityAsyncCl
         FidelityAsyncClient: Fully authenticated client
 
     Raises:
-        AuthenticationError: If session restoration fails
-        SessionValidationError: If restored session is invalid
+        SessionStateError: If there is no saved session
+        SessionExpiredError: If Fidelity ended the saved session
+        AuthenticationError: If session restoration fails in another way
     """
 
     client = await FidelityAsyncClient.open(headless=headless, session_file_path=SESSION_PATH)

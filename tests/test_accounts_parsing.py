@@ -1,5 +1,5 @@
-"""Unit tests for how the positions CSV parser reads rows and types core (cash)
-positions, and for the fields the account and position models no longer have.
+"""Unit tests for how the positions CSV is downloaded, how its parser reads rows and
+types core (cash) positions, and for the fields the account and position models no longer have.
 
 These tests run offline - no real browser, no credentials.
 """
@@ -8,15 +8,22 @@ from datetime import UTC
 from decimal import Decimal
 from types import ModuleType
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 
 import pyfidelity
 import pyfidelity.models
 import pyfidelity.models.account
+from pyfidelity._pages import accounts as accounts_page
 from pyfidelity.core.accounts import AsyncAccountModule
-from pyfidelity.exceptions import AccountError
+from pyfidelity.exceptions import (
+    AccountError,
+    AccountPageChangedError,
+    BrowserError,
+    BrowserTimeoutError,
+    PageChangedError,
+)
 from pyfidelity.models.account import Account
 from pyfidelity.models.position import Position, PositionType
 
@@ -240,9 +247,12 @@ def test_empty_csv_has_no_positions(csv_content: str):
 @pytest.mark.unit
 @pytest.mark.accounts
 def test_csv_without_header_raises():
-    """A CSV whose first line is blank has no column names to read."""
-    with pytest.raises(AccountError, match="CSV has no fieldnames"):
+    """A CSV whose first line is blank has no column names to read. A failed download
+    looks the same, so it isn't reported as a page change."""
+    with pytest.raises(AccountError, match="CSV has no fieldnames") as excinfo:
         AsyncAccountModule(Mock())._parse_positions_csv("\n" + full_row())
+
+    assert not isinstance(excinfo.value, PageChangedError)
 
 
 @pytest.mark.unit
@@ -251,10 +261,59 @@ def test_missing_columns_raise_with_their_names():
     """Every required column absent from the header is named in the error."""
     header = POSITIONS_HEADER.replace("Symbol,", "").replace(",Type", "")
 
-    with pytest.raises(AccountError, match="CSV missing required fields: Symbol, Type") as excinfo:
+    with pytest.raises(
+        AccountPageChangedError, match="CSV missing required fields: Symbol, Type"
+    ) as excinfo:
         AsyncAccountModule(Mock())._parse_positions_csv(header + "\n")
 
     assert excinfo.value.context["missing_fields"] == ["Symbol", "Type"]
+
+
+def browser_whose_actions_click_fails_with(error: BrowserError) -> Mock:
+    """A browser on the positions page. A plain click on Available Actions raises `error`,
+    a forced one passes, and the download after it stops the test."""
+
+    async def click(selector: str, *, force: bool = False) -> None:
+        if selector == accounts_page.AVAILABLE_ACTIONS_BUTTON and not force:
+            raise error
+
+    return Mock(
+        url=accounts_page.POSITIONS_URL,
+        goto=AsyncMock(),
+        wait_for_loading=AsyncMock(),
+        wait_for_selector=AsyncMock(),
+        is_visible=AsyncMock(return_value=True),
+        click=AsyncMock(side_effect=click),
+        expect_download=AsyncMock(side_effect=BrowserError("the download was reached")),
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+async def test_a_positions_click_that_times_out_is_forced():
+    browser = browser_whose_actions_click_fails_with(BrowserTimeoutError("click timed out"))
+
+    with pytest.raises(BrowserError, match="the download was reached"):
+        await AsyncAccountModule(browser).download_positions_csv()
+
+    button = accounts_page.AVAILABLE_ACTIONS_BUTTON
+    assert browser.click.await_args_list == [call(button), call(button, force=True)]
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+async def test_a_positions_click_that_fails_otherwise_is_not_forced():
+    error = BrowserError("page crashed")
+    browser = browser_whose_actions_click_fails_with(error)
+
+    with pytest.raises(BrowserError) as excinfo:
+        await AsyncAccountModule(browser).download_positions_csv()
+
+    assert excinfo.value is error
+    browser.click.assert_awaited_once_with(accounts_page.AVAILABLE_ACTIONS_BUTTON)
+    browser.expect_download.assert_not_awaited()
 
 
 @pytest.mark.unit

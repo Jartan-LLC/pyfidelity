@@ -24,7 +24,14 @@ from pyfidelity._settings import ClientSettings
 from pyfidelity.core import _page_fetch
 from pyfidelity.core._page_fetch import FetchResponse
 from pyfidelity.core.browser import AsyncBrowserManager
-from pyfidelity.exceptions import AccountError, AuthenticationError, BrowserError, TradingError
+from pyfidelity.exceptions import (
+    AccountError,
+    BrowserError,
+    BrowserTimeoutError,
+    SessionExpiredError,
+    TradingError,
+    url_without_query,
+)
 from pyfidelity.utils._json_values import object_or_empty
 from tests import skip_if_camoufox_not_fetched
 
@@ -92,14 +99,14 @@ async def test_fetch_without_a_body_is_a_get_with_the_element_wait():
 
 
 @pytest.mark.asyncio
-async def test_a_call_that_times_out_raises_browser_error():
-    """A timeout in the page raises BrowserError marked as a timeout."""
+async def test_a_call_that_times_out_raises_browser_timeout_error():
+    """A timeout in the page raises BrowserTimeoutError."""
     browser = browser_answering({"timedOut": True})
 
-    with pytest.raises(BrowserError) as excinfo:
+    with pytest.raises(BrowserTimeoutError) as excinfo:
         await _page_fetch.fetch(browser, URL, timeout_ms=50)
 
-    assert excinfo.value.context == {"url": URL, "timeout": True, "timeout_ms": 50}
+    assert excinfo.value.context == {"url": URL, "timeout_ms": 50}
 
 
 @pytest.mark.asyncio
@@ -111,6 +118,7 @@ async def test_a_call_the_page_fails_raises_browser_error():
     with pytest.raises(BrowserError) as excinfo:
         await _page_fetch.fetch(browser, URL)
 
+    assert type(excinfo.value) is BrowserError
     assert excinfo.value.context == {"url": URL, "playwright_error": "Error"}
     assert excinfo.value.__cause__ is failure
 
@@ -208,7 +216,6 @@ def test_a_body_that_is_not_json_raises_without_the_body():
 
     assert excinfo.value.__cause__ is None
     assert excinfo.value.__context__ is None
-    assert excinfo.value.get_exception_chain() == [excinfo.value]
     assert "Z12345678" not in str(excinfo.value)
     assert "Z12345678" not in repr(excinfo.value.context)
 
@@ -220,15 +227,14 @@ def test_a_body_that_is_not_json_raises_without_the_body():
         "https://digital.fidelity.com/prgw/digital/signin/retail",
     ],
 )
-def test_a_redirect_to_login_raises_authentication_error(url: str):
+def test_a_redirect_to_login_raises_session_expired(url: str):
     """A call that ends on a login page means the session is signed out, whatever the status."""
-    with pytest.raises(AuthenticationError) as excinfo:
+    with pytest.raises(SessionExpiredError) as excinfo:
         _page_fetch.check_ok(response(url=url), error_class=AccountError, operation="op")
 
     assert excinfo.value.context == {
-        "session_validation_error": True,
         "reason": "redirected_to_login",
-        "url": url,
+        "url": url_without_query(url),
         "status_code": 200,
     }
 
@@ -328,13 +334,13 @@ async def test_in_page_fetch_sends_the_request_with_the_pages_cookies():
 
 
 @pytest.mark.asyncio
-async def test_in_page_fetch_that_times_out_raises_browser_error():
+async def test_in_page_fetch_that_times_out_raises_browser_timeout_error():
     """The real script reports its own timeout, which fetch() raises as a timeout."""
     async with page_on_fake_origin() as browser:
-        with pytest.raises(BrowserError) as excinfo:
+        with pytest.raises(BrowserTimeoutError) as excinfo:
             await _page_fetch.fetch(browser, f"{ORIGIN}/slow", timeout_ms=200)
 
-    assert excinfo.value.context == {"url": f"{ORIGIN}/slow", "timeout": True, "timeout_ms": 200}
+    assert excinfo.value.context == {"url": f"{ORIGIN}/slow", "timeout_ms": 200}
 
 
 @pytest.mark.asyncio
@@ -344,4 +350,5 @@ async def test_in_page_fetch_that_fails_raises_browser_error():
         with pytest.raises(BrowserError) as excinfo:
             await _page_fetch.fetch(browser, f"{ORIGIN}/refused")
 
+    assert type(excinfo.value) is BrowserError
     assert excinfo.value.context == {"url": f"{ORIGIN}/refused", "playwright_error": "Error"}

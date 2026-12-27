@@ -14,7 +14,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from pyfidelity._pages import ticket
 from pyfidelity._settings import ClientSettings
 from pyfidelity.core.trading import AsyncTradingModule
-from pyfidelity.exceptions import TradingError
+from pyfidelity.exceptions import TicketMismatchError
 from pyfidelity.models.order import Order, OrderAction, OrderType
 
 pytestmark = [pytest.mark.unit, pytest.mark.trading, pytest.mark.asyncio]
@@ -42,6 +42,7 @@ def browser_with_option(*, showing: bool, appears_after_reload: bool = True) -> 
     options = Mock()
     options.filter.return_value.first = option
     browser = Mock(
+        url=ticket.TRADE_URL,
         settings=SETTINGS,
         goto=AsyncMock(),
         click=AsyncMock(),
@@ -96,13 +97,13 @@ def dry_order(trading: AsyncTradingModule) -> Awaitable[Any]:
     )
 
 
-async def test_raises_trading_error_when_the_option_does_not_appear_after_the_reload():
+async def test_raises_ticket_mismatch_when_the_option_does_not_appear_after_the_reload():
     browser, option = browser_with_option(showing=False, appears_after_reload=False)
 
-    with pytest.raises(TradingError) as excinfo:
+    with pytest.raises(TicketMismatchError) as excinfo:
         await dry_order(AsyncTradingModule(browser))
 
     assert str(excinfo.value) == "Account ***5678 is not in the trade ticket's account list"
-    assert excinfo.value.context == {"account_number": ACCOUNT, "account_not_found": True}
+    assert excinfo.value.context == {"account_number": "***5678", "account_not_found": True}
     browser.reload_page.assert_awaited_once()
     option.click.assert_not_awaited()

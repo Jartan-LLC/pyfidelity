@@ -15,16 +15,24 @@ import json
 import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
-from pyfidelity import FidelityAsyncClient
+from pyfidelity import FidelityAsyncClient, Order, OrderAction, OrderType
+from pyfidelity._pages import session
 from pyfidelity.core.auth import FINGERPRINT_METADATA_KEY, AsyncAuthModule
 from pyfidelity.core.browser import AsyncBrowserManager
-from pyfidelity.exceptions import AuthenticationError
+from pyfidelity.exceptions import (
+    AuthenticationError,
+    BrowserError,
+    FidelityAPIError,
+    SessionExpiredError,
+    SessionStateError,
+)
 from pyfidelity.models.session import SessionData
 
 NOW = time.time()
@@ -113,8 +121,103 @@ async def test_empty_str_session_path_means_no_session_file(
     """An empty session_file_path, as from an unset variable, is no file at all."""
     client = await make_client("")
 
-    with pytest.raises(AuthenticationError, match="session_file_path not configured"):
-        await client.save_session()
+    for use_session_file in (client.save_session, client.load_session, client.clear_session):
+        with pytest.raises(SessionStateError, match="session_file_path not configured"):
+            await use_session_file()
+
+
+@pytest.mark.unit
+@pytest.mark.auth
+@pytest.mark.asyncio
+async def test_loading_a_missing_session_file_raises_session_state(tmp_path: Path):
+    client = FidelityAsyncClient(session_file_path=tmp_path / "missing.json")
+
+    with pytest.raises(SessionStateError, match=r"not found: missing\.json"):
+        await client.load_session()
+
+
+ORDER = Order(
+    account_number="Z12345678",
+    symbol="NOK",
+    quantity=Decimal(1),
+    action=OrderAction.BUY,
+    order_type=OrderType.MARKET,
+)
+
+
+@pytest.mark.unit
+@pytest.mark.auth
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method", "args"),
+    [
+        ("save_session", ()),
+        ("get_accounts", ()),
+        ("get_simple_accounts", ()),
+        ("get_account_numbers", ()),
+        ("get_positions", ()),
+        ("place_order", (ORDER,)),
+        ("get_current_price", ("NOK",)),
+    ],
+)
+async def test_a_client_method_without_a_login_raises_session_state(
+    method: str, args: tuple[object, ...], tmp_path: Path
+):
+    client = FidelityAsyncClient(session_file_path=tmp_path / "session.json")
+
+    with pytest.raises(SessionStateError, match="not authenticated"):
+        await getattr(client, method)(*args)
+
+
+@pytest.mark.unit
+@pytest.mark.auth
+@pytest.mark.asyncio
+async def test_there_is_no_session_data_to_capture_without_a_login():
+    with pytest.raises(SessionStateError, match="not authenticated"):
+        await AsyncAuthModule(Mock()).get_current_session_data()
+
+
+@pytest.mark.unit
+@pytest.mark.auth
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cookies", [[], [{"name": "FC", "value": ""}]], ids=["missing", "empty"])
+async def test_a_session_without_its_cookie_has_expired(cookies: list[dict[str, str]]):
+    """Fidelity's session cookie is gone, so the login is forgotten."""
+    browser = Mock(
+        url=session.SUMMARY_URL, goto=AsyncMock(), get_cookies=AsyncMock(return_value=cookies)
+    )
+    auth = AsyncAuthModule(browser)
+    auth._session_data = session_data({"cookies": [], "origins": []})
+
+    with pytest.raises(SessionExpiredError):
+        await auth.validate_session()
+
+    assert not auth.is_authenticated
+
+
+@pytest.mark.unit
+@pytest.mark.auth
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failure", "raised"),
+    [
+        (BrowserError("page crashed"), BrowserError),
+        (AuthenticationError("refused"), AuthenticationError),
+        (RuntimeError("boom"), AuthenticationError),
+    ],
+)
+async def test_an_unrelated_failure_keeps_the_login(
+    failure: Exception, raised: type[FidelityAPIError]
+):
+    """Only an expired session makes validate_session() forget the login."""
+    auth = AsyncAuthModule(Mock(goto=AsyncMock(side_effect=failure)))
+    auth._session_data = session_data({"cookies": [], "origins": []})
+
+    with pytest.raises(raised) as excinfo:
+        await auth.validate_session()
+
+    assert not isinstance(excinfo.value, SessionExpiredError)
+    assert auth.is_authenticated
 
 
 @pytest.mark.unit

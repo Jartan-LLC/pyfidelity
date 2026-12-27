@@ -18,7 +18,7 @@ from pyfidelity._pages import accounts as accounts_page
 from pyfidelity._pages import session
 from pyfidelity.core import _page_fetch
 from pyfidelity.core.browser import AsyncBrowserManager
-from pyfidelity.exceptions import AccountError, BrowserError
+from pyfidelity.exceptions import AccountError, AccountPageChangedError, BrowserTimeoutError
 from pyfidelity.models.account import Account
 from pyfidelity.models.position import Position, PositionType
 from pyfidelity.utils._json_values import at_least_two_places, object_or_empty
@@ -132,15 +132,24 @@ def _parse_transfer_accounts(
         `status`.
 
     Raises:
-        AccountError: If no entry has an account number (context: url,
-            status_code, entry_count).
+        AccountPageChangedError: If the response has no list of accounts, or no
+            entry in it has an account number.
+        AccountError: If the list is empty.
     """
     details = object_or_empty(data).get("brokerageAcctDetails")
-    entries = (
-        [object_or_empty(entry) for entry in cast("list[object]", details)]
-        if isinstance(details, list)
-        else []
-    )
+    if not isinstance(details, list):
+        raise AccountPageChangedError(
+            "Fidelity's account response has no account list",
+            operation=operation,
+            context={"url": url, "status_code": status},
+        )
+    entries = [object_or_empty(entry) for entry in cast("list[object]", details)]
+    if not entries:
+        raise AccountError(
+            "Fidelity's account response lists no account",
+            operation=operation,
+            context={"url": url, "status_code": status},
+        )
 
     listed: list[_TransferAccount] = []
     for entry in entries:
@@ -159,10 +168,8 @@ def _parse_transfer_accounts(
             _TransferAccount(number, name.strip() if isinstance(name, str) else "", balance_detail)
         )
 
-    # An empty list means the response changed shape: fail loudly instead of
-    # returning [].
     if not listed:
-        raise AccountError(
+        raise AccountPageChangedError(
             f"Fidelity's account list has no account number in its {len(entries)} entries",
             operation=operation,
             context={"url": url, "status_code": status, "entry_count": len(entries)},
@@ -188,9 +195,8 @@ def _require_balance_fields(listing: _TransferListing, *, operation: str) -> Non
     list of accounts that show no amount.
 
     Raises:
-        AccountError: If no account's balanceDetail holds either balance key,
-            even with a null value (context: url, status_code, account_count,
-            balance_fields_missing).
+        AccountPageChangedError: If no account's balanceDetail holds either
+            balance key, even with a null value.
     """
     if any(
         isinstance(account.balance_detail, dict) and key in account.balance_detail
@@ -198,7 +204,7 @@ def _require_balance_fields(listing: _TransferListing, *, operation: str) -> Non
         for _, key in _BALANCE_KEYS
     ):
         return
-    raise AccountError(
+    raise AccountPageChangedError(
         f"None of the {len(listing.accounts)} accounts in Fidelity's response has a balance field",
         operation=operation,
         context={
@@ -212,20 +218,21 @@ def _require_balance_fields(listing: _TransferListing, *, operation: str) -> Non
 
 def _unreadable_balance(
     account: _TransferAccount, field: str, value: object, *, operation: str
-) -> AccountError:
+) -> AccountPageChangedError:
     """The error for a balance Fidelity reports as something other than an amount."""
-    # A container's repr could carry other account data into the message.
-    text = repr(value) if isinstance(value, (str, int, Decimal)) else type(value).__name__
-    return AccountError(
-        f"Could not read {field} from Fidelity's balance response: {text}",
+    # Only the type: the value could be the balance itself, as text.
+    value_type = type(value).__name__
+    return AccountPageChangedError(
+        f"Could not read {field} from Fidelity's balance response: "
+        f"found a value of type {value_type}",
         operation=operation,
-        context={"account_number": account.number, "field": field, "text": text},
+        context={"account_number": account.number, "field": field, "value_type": value_type},
     )
 
 
 def _read_balance_field(
     account: _TransferAccount, field: str, key: str, *, operation: str
-) -> Decimal | AccountError | None:
+) -> Decimal | AccountPageChangedError | None:
     """Read one balance of an account from Fidelity's response.
 
     Args:
@@ -242,8 +249,7 @@ def _read_balance_field(
         account; or, if Fidelity reports
         something that is not a finite amount (a string, a boolean, an
         object or list, NaN or Infinity, or a balanceDetail that is not an
-        object), the AccountError for it (context: account_number, field,
-        text).
+        object), the AccountPageChangedError for it.
     """
     if isinstance(account.balance_detail, _UnreadableDetail):
         return _unreadable_balance(
@@ -281,17 +287,17 @@ def _read_balances(
         by field name.
 
     Raises:
-        AccountError: If a balance is unreadable and allow_unreadable is False,
-            as _read_balance_field() returns it.
+        AccountPageChangedError: If a balance is unreadable and allow_unreadable
+            is False, as _read_balance_field() returns it.
     """
     balances: dict[str, Decimal | None] = {}
     errors: dict[str, AccountError] = {}
     for field, key in _BALANCE_KEYS:
         balance = _read_balance_field(account, field, key, operation=operation)
-        if isinstance(balance, AccountError):
+        if isinstance(balance, AccountPageChangedError):
             if not allow_unreadable:
                 raise balance
-            # The message names the field and the value, never the account.
+            # The message names the field and the value's type, never the account.
             logger.warning("%s: %s; reporting it as None", operation, balance.message)
             errors[field] = balance
             balance = None
@@ -432,90 +438,90 @@ class AsyncAccountModule:
             CSV content as string containing all position data.
 
         Raises:
+            SessionExpiredError: If Fidelity sends the browser to its login page
+                before the file is saved.
             AccountError: If download fails, CSV is inaccessible, or file operations fail.
             BrowserError: If browser operations fail.
         """
-        # Navigate to summary page
-        logger.debug("download_positions_csv: Navigating to summary page")
-        await self.browser.goto(session.SUMMARY_URL)
-        await self.browser.wait_for_loading()
+        operation = "download_positions_csv"
+        with _page_fetch.reports_expired_session(self.browser, operation=operation):
+            # Navigate to summary page
+            logger.debug("download_positions_csv: Navigating to summary page")
+            await self.browser.goto(session.SUMMARY_URL)
+            await self.browser.wait_for_loading()
+            _page_fetch.check_signed_in(self.browser.url, operation=operation)
 
-        # Navigate to positions page
-        logger.debug("download_positions_csv: Navigating to positions page")
-        await self.browser.goto(accounts_page.POSITIONS_URL)
-        await self.browser.wait_for_loading()
-        logger.debug("download_positions_csv: Current URL after navigation: %s", self.browser.url)
-
-        # Check which UI elements are present (wrapped in try/except for safety)
-        try:
-            has_available_actions = await self.browser.is_visible(
-                accounts_page.AVAILABLE_ACTIONS_BUTTON
-            )
-            has_kebab_download = await self.browser.is_visible(accounts_page.KEBAB_DOWNLOAD)
-            has_kebab_trigger = await self.browser.is_visible(accounts_page.KEBAB_TRIGGER)
+            # Navigate to positions page
+            logger.debug("download_positions_csv: Navigating to positions page")
+            await self.browser.goto(accounts_page.POSITIONS_URL)
+            await self.browser.wait_for_loading()
+            _page_fetch.check_signed_in(self.browser.url, operation=operation)
             logger.debug(
-                "download_positions_csv: UI detection - available_actions_button=%s, kebab_download=%s, kebab_trigger=%s",
-                has_available_actions,
-                has_kebab_download,
-                has_kebab_trigger,
+                "download_positions_csv: Current URL after navigation: %s", self.browser.url
             )
-        except Exception as e:
-            logger.debug("download_positions_csv: UI detection check failed (non-fatal): %s", e)
 
-        await self.browser.wait_for_selector(accounts_page.AVAILABLE_ACTIONS_BUTTON)
-        logger.debug("download_positions_csv: available_actions_button selector found")
+            # Check which UI elements are present (wrapped in try/except for safety)
+            try:
+                has_available_actions = await self.browser.is_visible(
+                    accounts_page.AVAILABLE_ACTIONS_BUTTON
+                )
+                has_kebab_download = await self.browser.is_visible(accounts_page.KEBAB_DOWNLOAD)
+                has_kebab_trigger = await self.browser.is_visible(accounts_page.KEBAB_TRIGGER)
+                logger.debug(
+                    "download_positions_csv: UI detection - available_actions_button=%s, kebab_download=%s, kebab_trigger=%s",
+                    has_available_actions,
+                    has_kebab_download,
+                    has_kebab_trigger,
+                )
+            except Exception as e:
+                logger.debug("download_positions_csv: UI detection check failed (non-fatal): %s", e)
 
-        # Try normal click, fallback to force click on timeout
-        try:
-            await self.browser.click(accounts_page.AVAILABLE_ACTIONS_BUTTON)
-            logger.debug(
-                "download_positions_csv: Normal click on available_actions_button succeeded"
-            )
-        except BrowserError as e:
-            logger.debug(
-                "download_positions_csv: Normal click failed - playwright_error=%s, selector=%s",
-                e.context.get("playwright_error"),
-                e.context.get("selector"),
-            )
-            # Only retry with force click for timeout errors
-            if e.context.get("playwright_error") == "TimeoutError":
+            await self.browser.wait_for_selector(accounts_page.AVAILABLE_ACTIONS_BUTTON)
+            logger.debug("download_positions_csv: available_actions_button selector found")
+
+            # Try normal click, fallback to force click on timeout
+            try:
+                await self.browser.click(accounts_page.AVAILABLE_ACTIONS_BUTTON)
+                logger.debug(
+                    "download_positions_csv: Normal click on available_actions_button succeeded"
+                )
+            except BrowserTimeoutError:
+                logger.debug("download_positions_csv: Normal click timed out")
                 # Force click bypasses actionability checks
                 await self.browser.click(accounts_page.AVAILABLE_ACTIONS_BUTTON, force=True)
                 logger.debug(
                     "download_positions_csv: Force click on available_actions_button succeeded"
                 )
-            else:
-                # Re-raise non-timeout browser errors
-                raise
 
-        # Check download_menuitem visibility after clicking actions button
-        download_visible = await self.browser.is_visible(accounts_page.DOWNLOAD_MENUITEM)
-        logger.debug(
-            "download_positions_csv: download_menuitem visible after click = %s", download_visible
-        )
-
-        async def download_callback():
+            # Check download_menuitem visibility after clicking actions button
+            download_visible = await self.browser.is_visible(accounts_page.DOWNLOAD_MENUITEM)
             logger.debug(
-                "download_positions_csv: download_callback - waiting for download_menuitem selector"
+                "download_positions_csv: download_menuitem visible after click = %s",
+                download_visible,
             )
-            await self.browser.wait_for_selector(accounts_page.DOWNLOAD_MENUITEM)
+
+            async def download_callback():
+                logger.debug(
+                    "download_positions_csv: download_callback - waiting for download_menuitem selector"
+                )
+                await self.browser.wait_for_selector(accounts_page.DOWNLOAD_MENUITEM)
+                logger.debug(
+                    "download_positions_csv: download_callback - download_menuitem found, clicking"
+                )
+                await self.browser.click(accounts_page.DOWNLOAD_MENUITEM)
+                logger.debug("download_positions_csv: download_callback - click completed")
+
+            download = await self.browser.expect_download(download_callback)
             logger.debug(
-                "download_positions_csv: download_callback - download_menuitem found, clicking"
+                "download_positions_csv: Download received - suggested_filename=%s, url=%s",
+                download.suggested_filename,
+                download.url,
             )
-            await self.browser.click(accounts_page.DOWNLOAD_MENUITEM)
-            logger.debug("download_positions_csv: download_callback - click completed")
 
-        download = await self.browser.expect_download(download_callback)
-        logger.debug(
-            "download_positions_csv: Download received - suggested_filename=%s, url=%s",
-            download.suggested_filename,
-            download.url,
-        )
-
-        # Save to temp file (use tempfile.gettempdir() for cross-platform compatibility)
-        positions_csv = Path(tempfile.gettempdir()) / download.suggested_filename
-        await download.save_as(positions_csv)
-        logger.debug("download_positions_csv: File saved to %s", positions_csv)
+            # Save to temp file (use tempfile.gettempdir() for cross-platform compatibility)
+            positions_csv = Path(tempfile.gettempdir()) / download.suggested_filename
+            await download.save_as(positions_csv)
+            logger.debug("download_positions_csv: File saved to %s", positions_csv)
 
         try:
             # Read CSV file content off the event loop
@@ -554,7 +560,8 @@ class AsyncAccountModule:
             Dictionary mapping account numbers to lists of Position objects.
 
         Raises:
-            AccountError: If CSV format is invalid, required fields are missing, or parsing fails.
+            AccountPageChangedError: If the header lacks a required column.
+            AccountError: If the CSV has no header.
         """
         account_positions: dict[str, list[Position]] = {}
 
@@ -586,8 +593,8 @@ class AsyncAccountModule:
             casing before).
 
         Raises:
-            AccountError: If the CSV has no header, or the header lacks any column
-                (context: missing_fields).
+            AccountPageChangedError: If the header lacks any column.
+            AccountError: If the CSV has no header.
         """
         if not fieldnames:
             logger.debug("_parse_positions_csv: CSV has no fieldnames at all")
@@ -613,7 +620,7 @@ class AsyncAccountModule:
 
         if missing_fields:
             logger.debug("_parse_positions_csv: Missing fields = %s", missing_fields)
-            raise AccountError(
+            raise AccountPageChangedError(
                 f"CSV missing required fields: {', '.join(missing_fields)}",
                 operation="parse_positions_csv",
                 context={"missing_fields": missing_fields},
@@ -695,8 +702,13 @@ class AsyncAccountModule:
             containing complete position data for each account.
 
         Raises:
+            SessionExpiredError: If Fidelity sends the browser to its login page
+                during the download.
+            AccountPageChangedError: If the positions file lacks a column
+                pyfidelity reads.
             AccountError: If position data cannot be retrieved, downloaded, or parsed.
-            BrowserError: If browser operations fail during download.
+            BrowserError: If browser operations fail during download;
+                BrowserTimeoutError when one times out.
         """
         # Download positions CSV
         positions_data = await self.download_positions_csv()
@@ -718,13 +730,16 @@ class AsyncAccountModule:
             The accounts in response order, with the response's URL and status.
 
         Raises:
-            AuthenticationError: If Fidelity sends the page or the request to
-                its login page (context: session_validation_error).
-            AccountError: If the page has no CSRF token (context:
-                csrf_token_missing), Fidelity answers with an HTTP error or a
-                body that is not JSON (context: status_code, url), or the
-                response lists no account.
-            BrowserError: If the request fails or times out in the browser.
+            SessionExpiredError: If Fidelity sends the page or the request to
+                its login page.
+            AccountPageChangedError: If the page's CSRF token is gone, as
+                _transfer_page_token() tells it, or the response has no account
+                list or no account number in it.
+            AccountError: If the opened page has no CSRF token, Fidelity answers
+                with an HTTP error or a body that is not JSON, or the account
+                list is empty.
+            BrowserError: If the request fails in the browser;
+                BrowserTimeoutError when it times out.
         """
         token = await self._transfer_page_token(operation)
         response = await _page_fetch.fetch(
@@ -755,12 +770,16 @@ class AsyncAccountModule:
             The token.
 
         Raises:
-            AuthenticationError: If Fidelity sends the page, fetched or opened,
-                to its login page (context: session_validation_error).
-            AccountError: If the opened page has no CSRF token either
-                (context: csrf_token_missing).
+            SessionExpiredError: If Fidelity sends the page, fetched or opened,
+                to its login page.
+            AccountPageChangedError: If neither the page fetched with a 2xx
+                status nor the opened page has a CSRF token.
+            AccountError: If the opened page has no CSRF token and there was no
+                such fetch: opening a page does not tell its status, so it may
+                be an outage page.
             BrowserError: If the fetch or the navigation fails.
         """
+        fetched_without_token = False
         if _page_fetch.same_origin(self.browser.url, accounts_page.TRANSFER_URL):
             page = await _page_fetch.fetch(
                 self.browser, accounts_page.TRANSFER_URL, headers={"accept": "text/html"}
@@ -769,6 +788,7 @@ class AsyncAccountModule:
             token = _csrf_token_in(page.text)
             if token and page.ok:
                 return token
+            fetched_without_token = page.ok
             logger.debug(
                 "%s: no CSRF token in the fetched transfer page (HTTP %s); opening it",
                 operation,
@@ -779,13 +799,13 @@ class AsyncAccountModule:
         await self.browser.wait_for_loading()
         _page_fetch.check_signed_in(self.browser.url, operation=operation)
         token = await _page_fetch.meta_content(self.browser, accounts_page.CSRF_META)
-        if not token:
-            raise AccountError(
-                "The transfer page has no CSRF token",
-                operation=operation,
-                context={"url": self.browser.url, "csrf_token_missing": True},
-            )
-        return token
+        if token:
+            return token
+        message = "The transfer page has no CSRF token"
+        context = {"url": self.browser.url, "csrf_token_missing": True}
+        if fetched_without_token:
+            raise AccountPageChangedError(message, operation=operation, context=context)
+        raise AccountError(message, operation=operation, context=context)
 
     @account_operation(_GET_ACCOUNT_NUMBERS)
     async def get_account_numbers(self) -> list[str]:
@@ -795,11 +815,13 @@ class AsyncAccountModule:
             The number of every account Fidelity lists, in no guaranteed order.
 
         Raises:
-            AuthenticationError: If Fidelity sends the request to its login page
-                (context: session_validation_error).
-            AccountError: If the account list cannot be retrieved or parsed
-                (context: status_code, url for an HTTP error).
-            BrowserError: If browser operations fail.
+            SessionExpiredError: If Fidelity sends the request to its login page.
+            AccountPageChangedError: If the page or its account response no
+                longer has the shape pyfidelity reads.
+            AccountError: If the account list cannot be retrieved in another
+                way, as on an HTTP error.
+            BrowserError: If browser operations fail; BrowserTimeoutError when
+                one times out.
         """
         listing = await self._fetch_transfer_accounts(_GET_ACCOUNT_NUMBERS)
         return [account.number for account in listing.accounts]
@@ -819,7 +841,7 @@ class AsyncAccountModule:
             allow_unreadable_balances: If True, a balance Fidelity reports as
                 something other than an amount does not raise: it is None, and
                 the account's balance_errors maps its field name to the
-                AccountError that would have been raised. It does not cover a
+                AccountPageChangedError that would have been raised. It does not cover a
                 failed request, or a response in which no account has a
                 balance field, which raise either way. A balanceDetail that is
                 not an object has no balance field, so the option covers it
@@ -833,17 +855,16 @@ class AsyncAccountModule:
             field.
 
         Raises:
-            AuthenticationError: If Fidelity sends the request to its login page
-                (context: session_validation_error).
-            AccountError: If account data cannot be retrieved or parsed
-                (context: status_code, url for an HTTP error), if no account
-                in the response has a balance field (context:
-                balance_fields_missing), or, unless allow_unreadable_balances
-                is True, when Fidelity reports any account's total value or
-                available cash as something other than a finite amount
-                (context: account_number, field, text).
-            BrowserError: If browser operations fail, including when the request
-                times out.
+            SessionExpiredError: If Fidelity sends the request to its login page.
+            AccountPageChangedError: If the page or its account response no
+                longer has the shape pyfidelity reads: among others, when no
+                account has a balance field, or, unless
+                allow_unreadable_balances is True, when any account's total
+                value or available cash is something other than a finite amount.
+            AccountError: If account data cannot be retrieved in another way,
+                as on an HTTP error.
+            BrowserError: If browser operations fail; BrowserTimeoutError when
+                one times out.
         """
         listing = await self._fetch_transfer_accounts(_GET_SIMPLE_ACCOUNTS)
         _require_balance_fields(listing, operation=_GET_SIMPLE_ACCOUNTS)
@@ -885,10 +906,14 @@ class AsyncAccountModule:
             Balances are as get_simple_accounts() reports them.
 
         Raises:
-            AuthenticationError: If Fidelity sends the account request to its
-                login page, as get_simple_accounts() raises it.
-            AccountError: If account or position data cannot be retrieved or
-                parsed, as get_simple_accounts() and get_positions() raise it.
+            SessionExpiredError: If Fidelity sends the account request or the
+                positions download to its login page, as get_simple_accounts()
+                and get_positions() raise it.
+            AccountPageChangedError: If a page or response no longer has the
+                shape pyfidelity reads, as get_simple_accounts() and
+                get_positions() raise it.
+            AccountError: If account or position data cannot be retrieved in
+                another way, as get_simple_accounts() and get_positions() raise it.
             BrowserError: If browser operations fail, as get_simple_accounts()
                 and get_positions() raise it.
         """

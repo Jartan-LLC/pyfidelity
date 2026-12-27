@@ -1,26 +1,39 @@
 """Exception handling utilities for Pyfidelity.
 
 Provides decorators and utilities for consistent exception wrapping at module boundaries.
+
+A log record holds the exception's context under one "context" key. Passed as ``extra``
+itself, each of its keys would become a record attribute, and logging raises KeyError for
+one that already is ("module", "name", "msg", ...). A decorated method's parameter names
+become context keys, so any of them can clash.
 """
 
 import contextlib
 import functools
 import inspect
 from collections.abc import Awaitable, Callable
-from typing import Any, Concatenate, cast
+from typing import Any, Concatenate
 
 from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from pyfidelity.exceptions import (
     AccountError,
     AuthenticationError,
     BrowserError,
+    BrowserTimeoutError,
     FidelityAPIError,
     TradingError,
-    mask_account,
-    url_without_query,
 )
 from pyfidelity.utils.logging import get_logger
+
+
+def _mark_logged(error: FidelityAPIError) -> None:
+    error._decorator_wrapped = True  # pyright: ignore[reportPrivateUsage] -- the decorators' own marker
+
+
+def _was_logged(error: FidelityAPIError) -> bool:
+    return error._decorator_wrapped  # pyright: ignore[reportPrivateUsage] -- the decorators' own marker
 
 
 def wrap_exceptions(exception_class: type[FidelityAPIError], operation: str):
@@ -59,7 +72,7 @@ def wrap_exceptions(exception_class: type[FidelityAPIError], operation: str):
                 return func(*args, **kwargs)
             except (FidelityAPIError, exception_class) as exc:
                 # Check if this was wrapped by a decorator
-                if exc.decorator_wrapped:
+                if _was_logged(exc):
                     # Already wrapped and logged - just re-raise
                     raise
                 # Not yet logged: log it
@@ -67,15 +80,12 @@ def wrap_exceptions(exception_class: type[FidelityAPIError], operation: str):
                     "Exception in %s: %s",
                     operation,
                     type(exc).__name__,
-                    extra=_log_extra(getattr(exc, "context", {})),
+                    extra={"context": exc.context},
                 )
                 raise
             except Exception as e:
                 # Build context with sanitized data
                 context = _build_safe_context(func, args, kwargs)
-
-                # Log external exception with full traceback at boundary
-                logger.exception("External exception in %s", operation, extra=_log_extra(context))
 
                 # Create wrapped exception with consistent message format
                 wrapped = exception_class(
@@ -84,7 +94,11 @@ def wrap_exceptions(exception_class: type[FidelityAPIError], operation: str):
                     context=context,
                 )
                 # Mark as decorator-wrapped to prevent re-logging
-                wrapped.decorator_wrapped = True
+                _mark_logged(wrapped)
+                # Log external exception with full traceback at boundary
+                logger.exception(
+                    "External exception in %s", operation, extra={"context": wrapped.context}
+                )
                 # Use 'raise from' for proper exception chaining
                 raise wrapped from e
 
@@ -99,19 +113,20 @@ def browser_operation(operation: str):
     Why this exists: Browser automation needs rich context for debugging.
     NO automatic retry - applications should control their own retry strategy.
 
-    When it wraps an exception in BrowserError, the error's context holds the
+    A Playwright timeout becomes a BrowserTimeoutError, any other exception from outside
+    pyfidelity a BrowserError. The error's context holds the
     value passed for the decorated method's first parameter after self,
     positionally or by keyword, if it is a string: under "target_url" when that
     parameter is named url, otherwise under "selector".
-    Error records and BrowserError messages show a "target_url" value without its
-    query and a "selector" value whole, so a method whose first parameter takes a
-    URL names it url.
+    The error keeps a "target_url" value without its query and a "selector" value
+    whole, so a method whose first parameter takes a URL names it url.
 
     Args:
         operation: Name of the browser operation being performed
 
     Returns:
-        Decorated function that wraps Playwright exceptions with BrowserError
+        Decorated function that wraps Playwright exceptions with BrowserError or
+        BrowserTimeoutError
     """
 
     def decorator[S, **P, R](
@@ -130,7 +145,7 @@ def browser_operation(operation: str):
                 return await func(self, *args, **kwargs)
             except (FidelityAPIError, BrowserError) as exc:
                 # Check if this was wrapped by a decorator
-                if exc.decorator_wrapped:
+                if _was_logged(exc):
                     # Already wrapped and logged - just re-raise
                     raise
                 # Not yet logged: log it
@@ -138,7 +153,7 @@ def browser_operation(operation: str):
                     "Exception in %s: %s",
                     operation,
                     type(exc).__name__,
-                    extra=_log_extra(getattr(exc, "context", {})),
+                    extra={"context": exc.context},
                 )
                 raise
             except Exception as e:
@@ -162,59 +177,25 @@ def browser_operation(operation: str):
                 if isinstance(e, PlaywrightError):
                     context["playwright_error"] = type(e).__name__
 
-                # Log with full traceback
-                logger.exception("Playwright error in %s", operation, extra=_log_extra(context))
-
-                # Create exception with context
-                browser_error = BrowserError(
-                    f"Browser operation '{operation}' failed",
-                    operation=operation,
-                    context=context,
-                )
+                message = f"Browser operation '{operation}' failed"
+                if isinstance(e, PlaywrightTimeoutError):
+                    browser_error = BrowserTimeoutError(
+                        message, operation=operation, context=context
+                    )
+                else:
+                    browser_error = BrowserError(message, operation=operation, context=context)
                 # Mark as decorator-wrapped to prevent re-logging
-                browser_error.decorator_wrapped = True
+                _mark_logged(browser_error)
+                # Log with full traceback
+                logger.exception(
+                    "Playwright error in %s", operation, extra={"context": browser_error.context}
+                )
                 # Proper chaining with 'from'
                 raise browser_error from e
 
         return wrapper
 
     return decorator
-
-
-def _loggable(context: dict[str, Any]) -> dict[str, Any]:
-    """Return a copy of an error context that log records may carry.
-
-    A "url" or "*_url" value loses its query and an "*account_number" value shows only
-    its last four characters, in nested dicts too (an argument's to_safe_dict()) but
-    not in lists. The raised exception keeps the full context for the caller.
-
-    Exception messages are cleaned apart from this: the __str__ methods in
-    pyfidelity.exceptions pass the "account_number", "url" and "target_url" values
-    they print through the same helpers, so a context key a message starts to print
-    needs cleaning there.
-    """
-    loggable: dict[str, Any] = {}
-    for key, value in context.items():
-        name = key.lower()
-        if isinstance(value, dict):
-            loggable[key] = _loggable(cast(dict[str, Any], value))
-        elif isinstance(value, str) and (name == "url" or name.endswith("_url")):
-            loggable[key] = url_without_query(value)
-        elif isinstance(value, str) and name.endswith("account_number"):
-            loggable[key] = mask_account(value)
-        else:
-            loggable[key] = value
-    return loggable
-
-
-def _log_extra(context: dict[str, Any]) -> dict[str, Any]:
-    """Return the ``extra`` for a logger call: the cleaned context under one "context" key.
-
-    Passing the context itself as ``extra`` sets each key as a record attribute, and
-    logging raises KeyError for a key that already is one ("module", "name", "msg", ...).
-    A decorated method's parameter names become context keys, so any of them can clash.
-    """
-    return {"context": _loggable(context)}
 
 
 _PLAIN_CONTEXT_TYPES = (str, int, float, bool)
@@ -290,7 +271,7 @@ def auth_operation(operation: str):
                 return await func(self, *args, **kwargs)
             except (FidelityAPIError, AuthenticationError) as exc:
                 # Check if this was wrapped by a decorator
-                if exc.decorator_wrapped:
+                if _was_logged(exc):
                     # Already wrapped and logged - just re-raise
                     raise
                 # Not yet logged: log it
@@ -298,16 +279,13 @@ def auth_operation(operation: str):
                     "Exception in %s: %s",
                     operation,
                     type(exc).__name__,
-                    extra=_log_extra(getattr(exc, "context", {})),
+                    extra={"context": exc.context},
                 )
                 raise
             except Exception as e:
                 # Build context
                 context = _build_safe_context(func, (self, *args), kwargs)
                 context["operation"] = operation
-
-                # Log with full traceback
-                logger.exception("Authentication error in %s", operation, extra=_log_extra(context))
 
                 # Create wrapped exception
                 auth_error = AuthenticationError(
@@ -316,7 +294,11 @@ def auth_operation(operation: str):
                     context=context,
                 )
                 # Mark as decorator-wrapped to prevent re-logging
-                auth_error.decorator_wrapped = True
+                _mark_logged(auth_error)
+                # Log with full traceback
+                logger.exception(
+                    "Authentication error in %s", operation, extra={"context": auth_error.context}
+                )
                 raise auth_error from e
 
         return wrapper
@@ -347,7 +329,7 @@ def trading_operation(operation: str):
                 return await func(self, *args, **kwargs)
             except (FidelityAPIError, TradingError) as exc:
                 # Check if this was wrapped by a decorator
-                if exc.decorator_wrapped:
+                if _was_logged(exc):
                     # Already wrapped and logged - just re-raise
                     raise
                 # Not yet logged: log it
@@ -355,16 +337,13 @@ def trading_operation(operation: str):
                     "Exception in %s: %s",
                     operation,
                     type(exc).__name__,
-                    extra=_log_extra(getattr(exc, "context", {})),
+                    extra={"context": exc.context},
                 )
                 raise
             except Exception as e:
                 # Build context with sanitized order data
                 context = _build_safe_context(func, (self, *args), kwargs)
                 context["operation"] = operation
-
-                # Log with full traceback
-                logger.exception("Trading error in %s", operation, extra=_log_extra(context))
 
                 # Create wrapped exception
                 trading_error = TradingError(
@@ -373,7 +352,11 @@ def trading_operation(operation: str):
                     context=context,
                 )
                 # Mark as decorator-wrapped to prevent re-logging
-                trading_error.decorator_wrapped = True
+                _mark_logged(trading_error)
+                # Log with full traceback
+                logger.exception(
+                    "Trading error in %s", operation, extra={"context": trading_error.context}
+                )
                 raise trading_error from e
 
         return wrapper
@@ -404,7 +387,7 @@ def account_operation(operation: str):
                 return await func(self, *args, **kwargs)
             except (FidelityAPIError, AccountError) as exc:
                 # Check if this was wrapped by a decorator
-                if exc.decorator_wrapped:
+                if _was_logged(exc):
                     # Already wrapped and logged - just re-raise
                     raise
                 # Not yet logged: log it
@@ -412,16 +395,13 @@ def account_operation(operation: str):
                     "Exception in %s: %s",
                     operation,
                     type(exc).__name__,
-                    extra=_log_extra(getattr(exc, "context", {})),
+                    extra={"context": exc.context},
                 )
                 raise
             except Exception as e:
                 # Build context
                 context = _build_safe_context(func, (self, *args), kwargs)
                 context["operation"] = operation
-
-                # Log with full traceback
-                logger.exception("Account error in %s", operation, extra=_log_extra(context))
 
                 # Create wrapped exception
                 account_error = AccountError(
@@ -430,7 +410,11 @@ def account_operation(operation: str):
                     context=context,
                 )
                 # Mark as decorator-wrapped to prevent re-logging
-                account_error.decorator_wrapped = True
+                _mark_logged(account_error)
+                # Log with full traceback
+                logger.exception(
+                    "Account error in %s", operation, extra={"context": account_error.context}
+                )
                 raise account_error from e
 
         return wrapper

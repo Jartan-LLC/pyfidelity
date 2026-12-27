@@ -5,7 +5,10 @@ Verifies that exceptions are properly wrapped, context is preserved,
 and traceback chains are maintained.
 """
 
+import copy
+import inspect
 import logging
+import pickle
 from decimal import Decimal
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -13,19 +16,38 @@ import pytest
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+import pyfidelity
+import pyfidelity.exceptions
+from pyfidelity._pages import session
 from pyfidelity._settings import ClientSettings
 from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.core.trading import AsyncTradingModule
 from pyfidelity.exceptions import (
     AccountError,
+    AccountPageChangedError,
     AppNotificationRequiredError,
     AuthenticationError,
     BrowserError,
+    BrowserTimeoutError,
     FidelityAPIError,
+    InvalidCredentialsError,
+    LoginPageChangedError,
+    OrderMayBePlacedError,
+    OrderRejectedError,
+    OrderRejection,
+    PageChangedError,
+    RateLimitedError,
+    SessionExpiredError,
+    SessionStateError,
     SMSCodeRequiredError,
+    SymbolNotFoundError,
+    TicketMismatchError,
     TOTPCodeRequiredError,
     TradingError,
+    TradingPageChangedError,
+    TwoFactorCodeRejectedError,
     TwoFactorRequiredError,
+    ValidationError,
 )
 from pyfidelity.models.order import Order, OrderAction, OrderType
 from pyfidelity.utils.exception_handlers import (
@@ -35,9 +57,49 @@ from pyfidelity.utils.exception_handlers import (
     wrap_exceptions,
 )
 
+# Every exception class's parents, as the error contract (#152) gives them.
+PARENTS: dict[type[Exception], set[type[Exception]]] = {
+    FidelityAPIError: {Exception},
+    AuthenticationError: {FidelityAPIError},
+    SessionExpiredError: {AuthenticationError},
+    SessionStateError: {AuthenticationError},
+    InvalidCredentialsError: {AuthenticationError},
+    RateLimitedError: {AuthenticationError},
+    TwoFactorRequiredError: {AuthenticationError},
+    SMSCodeRequiredError: {TwoFactorRequiredError},
+    TOTPCodeRequiredError: {TwoFactorRequiredError},
+    AppNotificationRequiredError: {TwoFactorRequiredError},
+    TwoFactorCodeRejectedError: {TwoFactorRequiredError},
+    AccountError: {FidelityAPIError},
+    TradingError: {FidelityAPIError},
+    OrderRejectedError: {TradingError},
+    TicketMismatchError: {TradingError},
+    SymbolNotFoundError: {TradingError},
+    OrderMayBePlacedError: {FidelityAPIError},
+    PageChangedError: {FidelityAPIError},
+    LoginPageChangedError: {PageChangedError, AuthenticationError},
+    AccountPageChangedError: {PageChangedError, AccountError},
+    TradingPageChangedError: {PageChangedError, TradingError},
+    ValidationError: {FidelityAPIError},
+    BrowserError: {FidelityAPIError},
+    BrowserTimeoutError: {BrowserError},
+}
 
-class TestExceptionHierarchy:
-    """Test the exception class hierarchy and properties."""
+ACCOUNT = "Z12345678"
+
+
+class TestExceptionClasses:
+    """Test the exception classes: their parents, attributes and text."""
+
+    def test_every_class_has_the_contracts_parents(self):
+        defined = {
+            value
+            for value in vars(pyfidelity.exceptions).values()
+            if inspect.isclass(value) and issubclass(value, FidelityAPIError)
+        }
+
+        assert {cls: set(cls.__bases__) for cls in defined} == PARENTS
+        assert not issubclass(ValidationError, ValueError)
 
     def test_base_exception_context(self):
         """Test that base exception properly stores context."""
@@ -49,158 +111,115 @@ class TestExceptionHierarchy:
         assert exc.context == context
         assert exc.timestamp is not None
 
-    def test_exception_chaining(self):
-        """Test that exception chaining works properly."""
-        original = ValueError("Original error")
+    @pytest.mark.parametrize("error_class", PARENTS, ids=lambda cls: cls.__name__)
+    def test_a_message_alone_builds_the_exception(self, error_class: type[FidelityAPIError]):
+        """The typed attributes have their defaults, and every other class adds none."""
+        typed: dict[type[Exception], dict[str, object]] = {
+            OrderRejectedError: {"reason": OrderRejection.OTHER, "fidelity_message": None},
+            SymbolNotFoundError: {"symbol": None},
+            OrderMayBePlacedError: {"order_details": {}, "confirmation_number": None},
+        }
 
-        def wrap_original():
-            try:
-                raise original
-            except ValueError as e:
-                raise BrowserError(
-                    "Browser failed", operation="click", context={"selector": "#button"}
-                ) from e
+        attributes = vars(error_class("It failed"))
 
-        with pytest.raises(BrowserError) as excinfo:
-            wrap_original()
+        assert str(error_class("It failed")) == "It failed"
+        assert attributes.pop("timestamp") is not None
+        assert attributes == {
+            "message": "It failed",
+            "operation": None,
+            "context": {},
+            **typed.get(error_class, {}),
+        }
 
-        browser_err = excinfo.value
-        assert browser_err.original_exception == original
-        assert browser_err.__cause__ == original
-        chain = browser_err.get_exception_chain()
-        assert len(chain) == 2
-        assert chain[0] == browser_err
-        assert chain[1] == original
+    @pytest.mark.parametrize(
+        "error",
+        [
+            OrderRejectedError(
+                "It failed",
+                reason=OrderRejection.CONFLICTING_ORDER,
+                fidelity_message="(011999) A conflicting order exists",
+            ),
+            SymbolNotFoundError("It failed", symbol="ZZZZZ"),
+            OrderMayBePlacedError(
+                "It failed", order_details={"symbol": "NOK"}, confirmation_number="C1"
+            ),
+        ],
+        ids=lambda error: type(error).__name__,
+    )
+    def test_typed_attributes_survive_copying_and_pickling(self, error: FidelityAPIError):
+        for copied in (copy.copy(error), pickle.loads(pickle.dumps(error))):  # noqa: S301 - own data
+            assert type(copied) is type(error)
+            assert vars(copied) == vars(error)
 
-    def test_add_context(self):
-        """Test adding context after exception creation."""
-        exc = FidelityAPIError("Test error")
-        exc.add_context("key1", "value1")
-        exc.add_context("key2", 42)
+    def test_order_errors_clean_their_attributes(self):
+        rejected = OrderRejectedError("Refused", fidelity_message=f"(011999) {ACCOUNT} has $5.00")
+        ambiguous = OrderMayBePlacedError(
+            "Unconfirmed", order_details={"account_number": ACCOUNT, "symbol": "NOK"}
+        )
 
-        assert exc.context["key1"] == "value1"
-        assert exc.context["key2"] == 42
+        assert rejected.fidelity_message == "(011999) # has #"
+        assert ambiguous.order_details == {"account_number": "***5678", "symbol": "NOK"}
+
+    def test_ambiguous_order_errors_share_no_dictionary(self):
+        details: dict[str, object] = {"symbol": "NOK"}
+        first = OrderMayBePlacedError("Unconfirmed")
+        first.order_details["symbol"] = "AAPL"
+        given = OrderMayBePlacedError("Unconfirmed", order_details=details)
+        given.order_details["symbol"] = "AAPL"
+
+        assert OrderMayBePlacedError("Unconfirmed").order_details == {}
+        assert details == {"symbol": "NOK"}
+
+    @pytest.mark.parametrize("name", ["NetworkError", "ConfigurationError"])
+    def test_classes_nothing_raised_are_gone(self, name: str):
+        assert not hasattr(pyfidelity, name)
+        assert not hasattr(pyfidelity.exceptions, name)
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "requires_2fa",
+            "twofa_type",
+            "original_exception",
+            "get_exception_chain",
+            "add_context",
+            "decorator_wrapped",
+        ],
+    )
+    def test_internal_and_redundant_attributes_are_gone(self, name: str):
+        assert not hasattr(SMSCodeRequiredError(), name)
 
     def test_browser_error_formatting(self):
         """Test BrowserError __str__ formatting."""
-        exc = BrowserError(
+        exc = BrowserTimeoutError(
             "Click failed",
             operation="click",
             context={
                 "url": "https://example.com",
+                "target_url": "https://example.com/next",
                 "selector": "#submit",
                 "playwright_error": "TimeoutError",
             },
         )
 
-        result = str(exc)
-        assert "Click failed" in result
-        assert "https://example.com" in result
-        assert "#submit" in result
-        assert "TimeoutError" in result
-
-    def test_authentication_error_formatting(self):
-        """Test AuthenticationError __str__ formatting."""
-        exc = AuthenticationError(
-            "Login failed",
-            operation="login",
-            context={"rate_limited": True, "invalid_credentials": True},
+        assert str(exc) == (
+            "Click failed (URL: https://example.com) (Target URL: https://example.com/next)"
+            " (Selector: #submit) (Playwright: TimeoutError)"
         )
 
-        result = str(exc)
-        assert "Login failed" in result
-        assert "Rate limited" in result
-        assert "Invalid username or password" in result
-
-    def test_trading_error_formatting(self):
-        """Test TradingError __str__ formatting."""
-        exc = TradingError(
-            "Order failed",
-            operation="place_order",
-            context={
-                "symbol": "AAPL",
-                "insufficient_funds": True,
-                "position_not_owned": True,
-            },
-        )
-
-        result = str(exc)
-        assert "Order failed" in result
-        assert "AAPL" in result
-        assert "Insufficient funds" in result
-        assert "Position not owned" in result
-
-    def test_account_error_formatting(self):
-        """Test AccountError __str__ formatting."""
-        exc = AccountError(
-            "Account operation failed",
-            operation="get_account",
-            context={"account_number": "123456789", "not_found": True},
-        )
-
-        result = str(exc)
-        assert "Account operation failed" in result
-        assert "***6789" in result  # Should mask account number
-        assert "Account not found" in result
-
-
-class TestTwoFactorExceptions:
-    """Test the 2FA exception hierarchy."""
-
-    def test_two_factor_base_class(self):
-        """Test TwoFactorRequiredError base class."""
-        exc = TwoFactorRequiredError("2FA required", operation="login")
-
-        assert exc.requires_2fa is True
-        assert exc.context["2fa_required"] is True
-        assert isinstance(exc, AuthenticationError)
-
-    def test_sms_code_required(self):
-        """Test SMSCodeRequiredError exception."""
-        exc = SMSCodeRequiredError(operation="login")
-
-        assert exc.requires_2fa is True
-        assert exc.context["2fa_type"] == "sms"
-        assert isinstance(exc, TwoFactorRequiredError)
-        assert isinstance(exc, AuthenticationError)
-
-    def test_totp_code_required(self):
-        """Test TOTPCodeRequiredError exception."""
-        exc = TOTPCodeRequiredError(operation="login")
-
-        assert exc.requires_2fa is True
-        assert exc.context["2fa_type"] == "totp"
-        assert isinstance(exc, TwoFactorRequiredError)
-        assert isinstance(exc, AuthenticationError)
-
-    def test_app_notification_required(self):
-        """Test AppNotificationRequiredError exception."""
-        exc = AppNotificationRequiredError(operation="login")
-
-        assert exc.requires_2fa is True
-        assert exc.context["2fa_type"] == "app_notification"
-        assert isinstance(exc, TwoFactorRequiredError)
-        assert isinstance(exc, AuthenticationError)
-
-    def test_2fa_exception_catching(self):
-        """Test that 2FA exceptions can be caught at different levels."""
-        exc = SMSCodeRequiredError(operation="login")
-
-        # Should be catchable as SMSCodeRequiredError
-        with pytest.raises(SMSCodeRequiredError):
-            raise exc
-
-        # Should be catchable as TwoFactorRequiredError
-        with pytest.raises(TwoFactorRequiredError):
-            raise exc
-
-        # Should be catchable as AuthenticationError
-        with pytest.raises(AuthenticationError):
-            raise exc
-
-        # Should be catchable as FidelityAPIError
-        with pytest.raises(FidelityAPIError):
-            raise exc
+    @pytest.mark.parametrize(
+        ("error_class", "context", "text"),
+        [
+            (AccountError, {"account_number": ACCOUNT}, "It failed (Account: ***5678)"),
+            (AccountPageChangedError, {"account_number": ACCOUNT}, "It failed (Account: ***5678)"),
+            (TradingError, {"symbol": "AAPL"}, "It failed (Symbol: AAPL)"),
+            (TradingPageChangedError, {"symbol": "AAPL"}, "It failed (Symbol: AAPL)"),
+        ],
+    )
+    def test_account_and_trading_errors_name_their_subject(
+        self, error_class: type[FidelityAPIError], context: dict[str, str], text: str
+    ):
+        assert str(error_class("It failed", context=context)) == text
 
 
 class TestOrderSanitization:
@@ -224,7 +243,7 @@ class TestOrderSanitization:
             "quantity": "10.5",
             "action": "buy",
             "order_type": "limit",
-            "account_suffix": "9012",
+            "account_suffix": "***9012",
             "dry": False,
             "limit_price": "150.25",
             "executed": True,
@@ -344,7 +363,9 @@ class TestExceptionWrapping:
     @pytest.mark.trading
     @pytest.mark.asyncio
     async def test_failed_order_context_holds_the_orders_safe_dict(self):
-        browser = Mock(goto=AsyncMock(side_effect=RuntimeError("page crashed")))
+        browser = Mock(
+            url=session.SUMMARY_URL, goto=AsyncMock(side_effect=RuntimeError("page crashed"))
+        )
         order = Order(
             account_number="Z12345678",
             symbol="AAPL",
@@ -363,7 +384,7 @@ class TestExceptionWrapping:
 
     @pytest.mark.asyncio
     async def test_playwright_timeout_wrapped(self):
-        """Test that Playwright TimeoutError is wrapped in BrowserError."""
+        """A Playwright timeout is a BrowserTimeoutError."""
         browser = AsyncBrowserManager(ClientSettings())
 
         # Mock the page to raise Playwright TimeoutError
@@ -371,7 +392,7 @@ class TestExceptionWrapping:
             mock_page.goto = AsyncMock(side_effect=PlaywrightTimeoutError("Timeout"))
             mock_page.url = "https://example.com"
 
-            with pytest.raises(BrowserError) as exc_info:
+            with pytest.raises(BrowserTimeoutError) as exc_info:
                 await browser.goto("https://example.com")
 
             # Check that the exception was properly wrapped
@@ -381,7 +402,7 @@ class TestExceptionWrapping:
 
     @pytest.mark.asyncio
     async def test_playwright_error_wrapped(self):
-        """Test that generic Playwright Error is wrapped in BrowserError."""
+        """Any other Playwright error is a plain BrowserError."""
         browser = AsyncBrowserManager(ClientSettings())
 
         # Mock the page to raise Playwright Error
@@ -393,6 +414,7 @@ class TestExceptionWrapping:
                 await browser.click("#button")
 
             # Check that the exception was properly wrapped
+            assert type(exc_info.value) is BrowserError
             assert exc_info.value.operation == "click"
             assert exc_info.value.context["selector"] == "#button"
             assert exc_info.value.context["url"] == "https://example.com"

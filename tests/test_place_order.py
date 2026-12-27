@@ -1,5 +1,5 @@
 """Unit tests for placing an order: the client's copy of the caller's Order, the
-refusal of a market order under $1.00 and the confirmation wait.
+refusal of bad order input and the confirmation wait.
 
 These tests run offline - mocked browser and trading module, no credentials.
 """
@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, Mock, call, patch
 
 import pytest
 
-from pyfidelity import FidelityAsyncClient, Order, OrderAction, OrderType, TradingError
+from pyfidelity import FidelityAsyncClient, Order, OrderAction, OrderType, ValidationError
 from pyfidelity._pages import preview, ticket
 from pyfidelity._settings import ClientSettings
 from pyfidelity.core.trading import AsyncTradingModule
@@ -89,6 +89,7 @@ def ticket_quoting(last_price: str) -> Mock:
     account_option = Mock(is_visible=AsyncMock(return_value=True), click=AsyncMock())
     account_options = Mock(filter=Mock(return_value=Mock(first=account_option)))
     return Mock(
+        url=ticket.TRADE_URL,
         settings=ClientSettings(),
         goto=AsyncMock(),
         click=AsyncMock(),
@@ -115,7 +116,7 @@ async def test_market_order_under_a_dollar_is_refused_before_the_ticket_is_fille
     order = dataclasses.replace(market_buy(), action=action)
     before = dataclasses.replace(order)
 
-    with pytest.raises(TradingError) as excinfo:
+    with pytest.raises(ValidationError) as excinfo:
         await place_past_the_preview_check(browser, order)
 
     assert excinfo.value.operation == "place_order"
@@ -128,6 +129,31 @@ async def test_market_order_under_a_dollar_is_refused_before_the_ticket_is_fille
     assert browser.fill.await_args_list == [call(ticket.SYMBOL_INPUT, "AAPL")]
     # Which ticket Fidelity serves is checked just before the first field is set.
     browser.is_visible.assert_not_awaited()
+
+
+@pytest.mark.parametrize("limit_price", [None, Decimal(0)])
+async def test_limit_order_without_a_price_is_refused_before_the_browser_is_used(
+    limit_price: Decimal | None,
+):
+    browser = ticket_quoting("$150.00")
+    order = dataclasses.replace(market_buy(), order_type=OrderType.LIMIT, limit_price=limit_price)
+
+    with pytest.raises(ValidationError, match="limit_price must be set"):
+        await place_past_the_preview_check(browser, order)
+
+    browser.goto.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "enter", ["_set_order_type_and_price", "_old_set_order_type_and_price"], ids=["new", "old"]
+)
+async def test_an_unknown_order_type_is_refused_on_either_ticket(enter: str):
+    browser = ticket_quoting("$150.00")
+
+    with pytest.raises(ValidationError, match="Unknown order type: stop"):
+        await getattr(AsyncTradingModule(browser), enter)("stop", None)
+
+    browser.click.assert_not_awaited()
 
 
 async def test_limit_order_under_a_dollar_is_entered_at_the_callers_price():
