@@ -248,7 +248,7 @@ async def test_a_quote_without_a_finite_last_price_raises(last_price: object):
     assert "last_price" in excinfo.value.context
 
 
-@pytest.mark.parametrize("last_price", ["0.00", "0", "$0.00", "-1.50", "-0.01"])
+@pytest.mark.parametrize("last_price", ["0.00", "0", "-0", "$0.00", "-1.50", "-0.01"])
 async def test_a_last_price_of_zero_or_below_raises(last_price: str):
     """No trade happens at a price of 0 or below, so such a quote has no usable price."""
     module, _ = trading_page(json.dumps(quote(last_price=last_price)))
