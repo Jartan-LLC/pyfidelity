@@ -92,9 +92,8 @@ def _quote_data(quote: dict[str, object], symbol: str) -> dict[str, object]:
 def _last_price(quote_data: dict[str, object], symbol: str) -> Decimal:
     """Read the last price from the QUOTE_DATA _quote_data() returns.
 
-    A value that isn't a finite price above 0 raises TradingError: no trade happens at 0 or
-    below. Fidelity may have no price for a symbol, so only a quote without the field is a page
-    change.
+    A quote without the field is a page change. Fidelity may have no price for a symbol, so a
+    value that isn't a finite price above 0 raises TradingError; no trade happens at 0 or below.
     """
     if "LAST_PRICE" not in quote_data:
         raise TradingPageChangedError(
