@@ -38,8 +38,8 @@ def model_repr(
 
     Args:
         model: The model to print.
-        account_number: The model's account number, which must be a string for any value to
-            show: mask_account() returns a short list whole, full number included.
+        account_number: The model's account number. Unless it is a string the repr shows no
+            value, as mask_account() would return a short list whole, full number included.
         shown: Returns the values by name, the account number masked.
 
     Returns:

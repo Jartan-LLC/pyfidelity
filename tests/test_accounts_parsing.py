@@ -533,7 +533,7 @@ def test_a_column_the_parser_does_not_read_may_be_missing_from_a_row():
 def test_csv_without_header_raises():
     """A CSV whose first line is blank has no column names to read. A failed download
     looks the same, so it isn't reported as a page change."""
-    with pytest.raises(AccountError, match="CSV has no fieldnames") as excinfo:
+    with pytest.raises(AccountError, match="positions download has no header row") as excinfo:
         parse_file("", full_row())
 
     assert not isinstance(excinfo.value, PageChangedError)
@@ -546,7 +546,7 @@ def test_missing_columns_raise_with_their_names():
     header = POSITIONS_HEADER.replace("Symbol,", "").replace(",Type", "")
 
     with pytest.raises(
-        AccountPageChangedError, match="CSV missing required fields: Symbol, Type"
+        AccountPageChangedError, match="positions download lacks the columns: Symbol, Type"
     ) as excinfo:
         parse_file(header, "")
 

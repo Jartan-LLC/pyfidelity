@@ -369,7 +369,7 @@ async def test_no_record_holds_the_files_text_or_the_addresss_query(
 
     messages = [r.getMessage() for r in records]
     assert [m for m in messages if m.endswith("url scheme=https, host=digital.fidelity.com")]
-    assert [m for m in messages if m.endswith(f"length={len(text)}, lines={len(lines)}")]
+    assert [m for m in messages if m.endswith(f"Read {len(text)} characters in {len(lines)} lines")]
 
 
 async def test_no_record_holds_a_file_carried_in_the_download_address(

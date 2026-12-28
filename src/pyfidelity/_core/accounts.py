@@ -507,13 +507,11 @@ class AsyncAccountModule:
         """
         operation = "download_positions_csv"
         with _page_fetch.reports_expired_session(self.browser, operation=operation):
-            # Navigate to summary page
             logger.debug("download_positions_csv: Navigating to summary page")
             await self.browser.goto(session.SUMMARY_URL)
             await self.browser.wait_for_loading()
             _page_fetch.check_signed_in(self.browser.url, operation=operation)
 
-            # Navigate to positions page
             logger.debug("download_positions_csv: Navigating to positions page")
             await self.browser.goto(accounts_page.POSITIONS_URL)
             await self.browser.wait_for_loading()
@@ -523,7 +521,7 @@ class AsyncAccountModule:
                 url_without_query(self.browser.url),
             )
 
-            # Check which UI elements are present (wrapped in try/except for safety)
+            # For the debug log only: a failure here must not stop the download.
             try:
                 has_available_actions = await self.browser.is_visible(
                     accounts_page.AVAILABLE_ACTIONS_BUTTON
@@ -531,57 +529,50 @@ class AsyncAccountModule:
                 has_kebab_download = await self.browser.is_visible(accounts_page.KEBAB_DOWNLOAD)
                 has_kebab_trigger = await self.browser.is_visible(accounts_page.KEBAB_TRIGGER)
                 logger.debug(
-                    "download_positions_csv: UI detection - available_actions_button=%s, kebab_download=%s, kebab_trigger=%s",
+                    "download_positions_csv: Visible: Available Actions=%s, kebab download=%s, "
+                    "kebab trigger=%s",
                     has_available_actions,
                     has_kebab_download,
                     has_kebab_trigger,
                 )
             except Exception as e:
                 logger.debug(
-                    "download_positions_csv: UI detection check failed (non-fatal): %s",
+                    "download_positions_csv: Visibility check failed, continuing: %s",
                     type(e).__name__,
                 )
 
             await self.browser.wait_for_selector(accounts_page.AVAILABLE_ACTIONS_BUTTON)
-            logger.debug("download_positions_csv: available_actions_button selector found")
+            logger.debug("download_positions_csv: Available Actions button found")
 
-            # Try normal click, fallback to force click on timeout
             try:
                 await self.browser.click(accounts_page.AVAILABLE_ACTIONS_BUTTON)
-                logger.debug(
-                    "download_positions_csv: Normal click on available_actions_button succeeded"
-                )
+                logger.debug("download_positions_csv: Clicked Available Actions")
             except BrowserTimeoutError:
-                logger.debug("download_positions_csv: Normal click timed out")
+                logger.debug(
+                    "download_positions_csv: Click on Available Actions timed out; forcing it"
+                )
                 # Force click bypasses actionability checks
                 await self.browser.click(accounts_page.AVAILABLE_ACTIONS_BUTTON, force=True)
-                logger.debug(
-                    "download_positions_csv: Force click on available_actions_button succeeded"
-                )
+                logger.debug("download_positions_csv: Force-clicked Available Actions")
 
-            # Check download_menuitem visibility after clicking actions button
             download_visible = await self.browser.is_visible(accounts_page.DOWNLOAD_MENUITEM)
             logger.debug(
-                "download_positions_csv: download_menuitem visible after click = %s",
+                "download_positions_csv: Download menu item visible: %s",
                 download_visible,
             )
 
             async def download_callback():
-                logger.debug(
-                    "download_positions_csv: download_callback - waiting for download_menuitem selector"
-                )
+                logger.debug("download_positions_csv: Waiting for the Download menu item")
                 await self.browser.wait_for_selector(accounts_page.DOWNLOAD_MENUITEM)
-                logger.debug(
-                    "download_positions_csv: download_callback - download_menuitem found, clicking"
-                )
+                logger.debug("download_positions_csv: Clicking Download")
                 await self.browser.click(accounts_page.DOWNLOAD_MENUITEM)
-                logger.debug("download_positions_csv: download_callback - click completed")
+                logger.debug("download_positions_csv: Clicked Download")
 
             download = await self.browser.expect_download(download_callback)
             # The rest of the URL can hold the file itself, as a data: URL does.
             address = urlsplit(download.url)
             logger.debug(
-                "download_positions_csv: Download received - suggested_filename=%s, "
+                "download_positions_csv: Download received: suggested filename=%s, "
                 "url scheme=%s, host=%s",
                 download.suggested_filename,
                 address.scheme,
@@ -598,7 +589,7 @@ class AsyncAccountModule:
             csv_content = await asyncio.to_thread(_read_as_owner_only, positions_csv)
 
         logger.debug(
-            "download_positions_csv: CSV content - length=%s, lines=%s",
+            "download_positions_csv: Read %s characters in %s lines",
             len(csv_content),
             len(csv_content.splitlines()),
         )
@@ -673,11 +664,13 @@ class AsyncAccountModule:
     def _map_position_columns(self, fieldnames: Sequence[str] | None) -> dict[str, str]:
         """Map each of POSITION_CSV_COLUMNS to the header's name for it, or raise if one is missing.
 
-        A name matches exactly or else ignoring case, as Fidelity has changed the casing before.
+        A name matches exactly, or else ignoring case: the header's casing may differ.
         """
         if not fieldnames:
-            logger.debug("_parse_positions_csv: CSV has no fieldnames at all")
-            raise AccountError("CSV has no fieldnames", operation=_PARSE_POSITIONS)
+            logger.debug("_parse_positions_csv: No header row")
+            raise AccountError(
+                "Fidelity's positions download has no header row", operation=_PARSE_POSITIONS
+            )
 
         actual_fields_lower = {f.lower(): f for f in fieldnames}
         column_names: dict[str, str] = {}
@@ -692,9 +685,9 @@ class AsyncAccountModule:
                 missing_fields.append(column)
 
         if missing_fields:
-            logger.debug("_parse_positions_csv: Missing fields = %s", missing_fields)
+            logger.debug("_parse_positions_csv: Missing columns: %s", missing_fields)
             raise AccountPageChangedError(
-                f"CSV missing required fields: {', '.join(missing_fields)}",
+                f"Fidelity's positions download lacks the columns: {', '.join(missing_fields)}",
                 operation=_PARSE_POSITIONS,
                 context={"missing_fields": missing_fields},
             )
@@ -791,8 +784,8 @@ class AsyncAccountModule:
 
         Raises:
             SessionExpiredError: If Fidelity sends the request to its login page.
-            AccountPageChangedError: If the page or its account response no
-                longer has the shape pyfidelity reads.
+            AccountPageChangedError: If the page or its account response doesn't
+                have the shape pyfidelity reads.
             AccountError: If the account list cannot be retrieved in another
                 way, as on an HTTP error.
             BrowserTimeoutError: If a browser operation times out.
@@ -828,8 +821,8 @@ class AsyncAccountModule:
 
         Raises:
             SessionExpiredError: If Fidelity sends the request to its login page.
-            AccountPageChangedError: If the page or its account response no
-                longer has the shape pyfidelity reads: among others, when no
+            AccountPageChangedError: If the page or its account response doesn't
+                have the shape pyfidelity reads: among others, when no
                 account has a balance field, or, unless
                 allow_unreadable_balances is True, when any account's total
                 value or cash available to withdraw is something other than a
@@ -879,7 +872,7 @@ class AsyncAccountModule:
         Raises:
             SessionExpiredError: If Fidelity sends the account request or the
                 positions download to its login page.
-            AccountPageChangedError: If a page, response or file no longer has the
+            AccountPageChangedError: If a page, response or file doesn't have the
                 shape pyfidelity reads, as get_simple_accounts() and
                 get_positions() raise it.
             AccountError: If account or position data cannot be retrieved in
@@ -902,7 +895,7 @@ class AsyncAccountModule:
 
         listed = {_account_key(account.account_number) for account in accounts}
         logger.debug(
-            "get_accounts: positions left out, of accounts Fidelity's account list lacks=%s",
+            "get_accounts: Positions left out as their account isn't in Fidelity's account list: %s",
             sum(len(held) for number, held in positions.items() if number not in listed),
         )
         return accounts
