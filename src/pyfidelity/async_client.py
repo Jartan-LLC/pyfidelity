@@ -812,14 +812,17 @@ class FidelityAsyncClient:
         return await self._trading.place_order(request)
 
     async def get_current_price(self, symbol: str) -> Decimal:
-        """Get the last price Fidelity quotes for a symbol.
+        """Get the last trade price Fidelity quotes for a symbol.
+
+        The price carries no time: outside market hours, or while trading is halted, it can be
+        hours old.
 
         Args:
             symbol: The symbol to quote, in capitals or not: up to 10 letters, digits,
                 dots and hyphens.
 
         Returns:
-            The last price, with at least two decimal places.
+            The last trade price, above 0, with at least two decimal places.
 
         Raises:
             SessionStateError: If not authenticated.
@@ -828,8 +831,8 @@ class FidelityAsyncClient:
             TradingPageChangedError: If the trade ticket or the quote doesn't have
                 the shape pyfidelity reads.
             TradingError: If Fidelity returns an error, a quote for another symbol
-                or no last price, or answers with an HTTP error or a body that
-                isn't JSON.
+                or no last price above 0, or answers with an HTTP error or a body
+                that isn't JSON.
             BrowserTimeoutError: If a browser operation times out.
             BrowserError: If browser operations fail in another way.
         """

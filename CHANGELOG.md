@@ -268,6 +268,9 @@ Put a breaking change first under its heading, starting with "Breaking:".
 - Breaking: `get_current_price()` raises `TradingError` for an unknown symbol, with Fidelity's
   `error_code` and `error_text` when it sends them, instead of `BrowserError` after the element
   wait.
+- Breaking: `get_current_price()` raises `TradingError` for a quote whose last price is 0 or
+  below, which it returned. Its docs say what it returns: the last trade price, which carries no
+  time and can be hours old outside market hours.
 - Breaking: `FidelityAsyncClient.place_order()` takes an `Order` instead of the order's fields, and
   returns an `OrderResult`, not an `Order`: pass `place_order(Order(account_number=..., symbol=...,
   ...))`. A dry run is `OrderOutcome.PREVIEWED` and has no time; it reported `executed=True` and a
