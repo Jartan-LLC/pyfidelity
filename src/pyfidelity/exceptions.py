@@ -325,7 +325,7 @@ class OrderMayBePlacedError(FidelityAPIError):
 
 
 class PageChangedError(FidelityAPIError):
-    """Fidelity's page or response no longer has the shape pyfidelity reads.
+    """Fidelity's page or response doesn't have the shape pyfidelity reads.
 
     Retrying doesn't help: report it. The subclasses say which area changed.
     """
@@ -340,11 +340,11 @@ class LoginPageChangedError(PageChangedError, AuthenticationError):
 
 
 class AccountPageChangedError(PageChangedError, AccountError):
-    """An account page or response no longer has the shape pyfidelity reads: report it."""
+    """An account page or response doesn't have the shape pyfidelity reads: report it."""
 
 
 class TradingPageChangedError(PageChangedError, TradingError):
-    """A quote or trading page no longer has the shape pyfidelity reads: report it."""
+    """A quote or trading page doesn't have the shape pyfidelity reads: report it."""
 
 
 class ValidationError(FidelityAPIError):
@@ -371,5 +371,5 @@ class BrowserError(FidelityAPIError):
 class BrowserTimeoutError(BrowserError):
     """A page, a request or an element took too long.
 
-    An element Fidelity renamed looks the same.
+    An element missing because Fidelity changed its page raises this too.
     """
