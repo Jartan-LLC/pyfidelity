@@ -179,6 +179,11 @@ class AsyncBrowserManager:
         """Close the browser when the `async with` block exits."""
         await self.close()
 
+    @property
+    def is_open(self) -> bool:
+        """Whether start() would refuse because a browser is open or being launched."""
+        return self.playwright is not None
+
     @browser_operation("start")
     async def start(
         self,
@@ -201,7 +206,7 @@ class AsyncBrowserManager:
                 cancelled closes what it opened, so start() can be called again.
         """
         # If browser already started raise error
-        if self.playwright is not None:
+        if self.is_open:
             raise BrowserError(
                 "A browser is already opened for this client",
                 operation="start",

@@ -11,7 +11,7 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, NamedTuple
 from unittest.mock import AsyncMock, Mock, call, patch
@@ -51,16 +51,6 @@ SHORT: dict[str, Any] = {"page_load_timeout_ms": 50, "element_timeout_ms": 40}
 LONG: dict[str, Any] = {"page_load_timeout_ms": 90000, "element_timeout_ms": 20000}
 
 ACCOUNT = "Z12345678"
-
-
-async def constructed(**options: Any) -> FidelityAsyncClient:
-    return FidelityAsyncClient(**options)
-
-
-both_ways_to_create = pytest.mark.parametrize(
-    "create", [constructed, FidelityAsyncClient.open], ids=["constructor", "open"]
-)
-Create = Callable[..., Awaitable[FidelityAsyncClient]]
 
 
 class Opened(NamedTuple):
@@ -178,11 +168,8 @@ async def test_two_open_clients_launch_and_wait_with_their_own_settings():
         each.account_option.click.assert_awaited_once_with(timeout=element)
 
 
-@pytest.mark.parametrize(
-    "create", [FidelityAsyncClient, FidelityAsyncClient.open], ids=["constructor", "open"]
-)
-def test_every_option_is_keyword_only_with_the_same_default(create: Callable[..., Any]):
-    parameters = inspect.signature(create).parameters.values()
+def test_every_option_is_keyword_only_with_its_default():
+    parameters = inspect.signature(FidelityAsyncClient).parameters.values()
 
     assert {p.name: p.default for p in parameters} == {
         "headless": True,
@@ -193,22 +180,18 @@ def test_every_option_is_keyword_only_with_the_same_default(create: Callable[...
         "session_file_path": None,
     }
     with pytest.raises(TypeError, match="positional"):
-        create(True)
+        FidelityAsyncClient(True)  # pyright: ignore[reportCallIssue]
 
 
-@both_ways_to_create
-@pytest.mark.asyncio
-async def test_each_option_reaches_the_client(create: Create, tmp_path: Path):
-    client = await create(**SECOND, session_file_path=tmp_path / "session.json")
+def test_each_option_reaches_the_client(tmp_path: Path):
+    client = FidelityAsyncClient(**SECOND, session_file_path=tmp_path / "session.json")
 
     assert client._browser.settings == ClientSettings(**SECOND)
     assert client.session_file_path == tmp_path / "session.json"
 
 
-@pytest.mark.asyncio
-async def test_a_client_created_without_options_has_the_default_settings():
+def test_a_client_created_without_options_has_the_default_settings():
     assert FidelityAsyncClient()._browser.settings == ClientSettings()
-    assert (await FidelityAsyncClient.open())._browser.settings == ClientSettings()
 
 
 @pytest.mark.parametrize("name", list(FIRST))
@@ -232,27 +215,21 @@ def test_the_browser_manager_needs_settings():
         AsyncBrowserManager()  # pyright: ignore[reportCallIssue]
 
 
-@both_ways_to_create
 @pytest.mark.parametrize("name", ["page_load_timeout_ms", "element_timeout_ms"])
 @pytest.mark.parametrize("value", [0, -1, True, 1.5, "5000", None], ids=repr)
-@pytest.mark.asyncio
-async def test_a_timeout_that_is_no_positive_whole_number_is_refused(
-    create: Create, name: str, value: object
-):
+def test_a_timeout_that_is_no_positive_whole_number_is_refused(name: str, value: object):
     with (
         patch("pyfidelity.async_client.AsyncBrowserManager") as manager,
         pytest.raises(ValidationError, match=f"{name} must be a positive whole number"),
     ):
-        await create(**{name: value})
+        FidelityAsyncClient(**{name: value})  # pyright: ignore[reportArgumentType]
 
     manager.assert_not_called()
 
 
-@both_ways_to_create
 @pytest.mark.parametrize("name", ["page_load_timeout_ms", "element_timeout_ms"])
-@pytest.mark.asyncio
-async def test_a_timeout_of_one_millisecond_is_accepted(create: Create, name: str):
-    client = await create(**{name: 1})
+def test_a_timeout_of_one_millisecond_is_accepted(name: str):
+    client = FidelityAsyncClient(**{name: 1})  # pyright: ignore[reportArgumentType]
 
     assert getattr(client._browser.settings, name) == 1
 
@@ -349,6 +326,15 @@ def test_fidelity_headless_in_the_environment_changes_nothing():
     )
 
     assert (result.stdout.strip(), result.returncode) == ("True", 0), result.stderr
+
+
+def test_a_tilde_in_the_session_path_is_expanded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    for variable in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(variable, str(tmp_path))
+
+    client = FidelityAsyncClient(session_file_path="~/session.json")
+
+    assert client.session_file_path == tmp_path / "session.json"
 
 
 def test_there_is_no_config_module():

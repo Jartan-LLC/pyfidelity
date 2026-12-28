@@ -6,10 +6,12 @@ Handles account listing, details, holdings, and balance information.
 import asyncio
 import csv
 import json
+import re
 import tempfile
+from collections import Counter
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import NamedTuple, cast
@@ -18,6 +20,7 @@ from pyfidelity._core import _page_fetch
 from pyfidelity._core.browser import AsyncBrowserManager
 from pyfidelity._pages import accounts as accounts_page
 from pyfidelity._pages import session
+from pyfidelity._redaction import url_without_query
 from pyfidelity._utils._json_values import at_least_two_places, object_or_empty
 from pyfidelity._utils.exception_handlers import account_operation
 from pyfidelity._utils.logging import get_logger
@@ -27,10 +30,11 @@ from pyfidelity.models.position import Position, PositionType
 
 logger = get_logger(__name__)
 
-# Money market and cash core positions. Base symbols: the positions CSV marks a
-# core position with a trailing "**" (FCASH**, SPAXX**), which is stripped before
-# comparing.
+# Money market funds that are cash wherever they are held. A core position is cash whether or
+# not it is listed: the positions CSV marks it.
 CASH_SYMBOLS = ("FCASH", "SPAXX", "FDRXX", "FDVXX")
+
+_CORE_MARKER = "**"
 
 # The feature flags the transfer page sends with its own request for the accounts
 # money can move from.
@@ -47,7 +51,6 @@ _ELIGIBILITY_FROM_BODY = {
 _ACCOUNT_REQUEST_TIMEOUT_MS = 30000
 
 # The positions CSV's columns, as Fidelity names them; the header may differ in case.
-# Nothing reads "Type", but a file without it isn't the positions file this parser knows.
 POSITION_CSV_COLUMNS = (
     "Account Number",
     "Account Name",
@@ -75,6 +78,29 @@ POSITION_CSV_DISCLAIMERS = (
     "Fidelity Crypto",
 )
 
+_DIGITS = r"(?:(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?|\.[0-9]+)"
+# A comma anywhere but between groups of three, or the other column's unit, leaves a cell
+# unread: "1,5" isn't 15, and "5%" isn't an amount.
+_AMOUNT = re.compile(rf"(?:[+-]\$?|\$[+-]?)?{_DIGITS}|\(\$?{_DIGITS}\)")
+_PERCENT = re.compile(rf"[+-]?{_DIGITS}%?|\({_DIGITS}%?\)")
+_NOT_DIGITS = str.maketrans("", "", "+-$%(),")
+
+# Position field -> the column that fills it, and the form its cells have.
+_NUMBER_CELLS = {
+    "quantity": ("Quantity", _AMOUNT),
+    "last_price": ("Last Price", _AMOUNT),
+    "last_price_change": ("Last Price Change", _AMOUNT),
+    "current_value": ("Current Value", _AMOUNT),
+    "todays_gain_loss": ("Today's Gain/Loss Dollar", _AMOUNT),
+    "todays_gain_loss_percent": ("Today's Gain/Loss Percent", _PERCENT),
+    "total_gain_loss": ("Total Gain/Loss Dollar", _AMOUNT),
+    "total_gain_loss_percent": ("Total Gain/Loss Percent", _PERCENT),
+    "percent_of_account": ("Percent Of Account", _PERCENT),
+    "total_cost_basis": ("Cost Basis Total", _AMOUNT),
+    "average_cost_basis": ("Average Cost Basis", _AMOUNT),
+}
+
+_PARSE_POSITIONS = "parse_positions_csv"
 
 _GET_ACCOUNT_NUMBERS = "get_account_numbers"
 _GET_SIMPLE_ACCOUNTS = "get_simple_accounts"
@@ -271,6 +297,24 @@ def _read_balance_field(
     return _unreadable_balance(account, field, value, operation=operation)
 
 
+def _balances_as_of(account: _TransferAccount) -> datetime | None:
+    """The time Fidelity gives for an account's balances, or None if it gives no valid one."""
+    if isinstance(account.balance_detail, _UnreadableDetail):
+        return None
+    seconds = account.balance_detail.get("asOfDateTime")
+    # bool is an int, and NaN can't be compared with 0.
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, Decimal)):
+        return None
+    if isinstance(seconds, Decimal) and not seconds.is_finite():
+        return None
+    if seconds <= 0:
+        return None
+    try:
+        return datetime.fromtimestamp(float(seconds), UTC)
+    except (OverflowError, ValueError, OSError):  # past the last year, or what the platform takes
+        return None
+
+
 def _read_balances(
     account: _TransferAccount, *, allow_unreadable: bool, operation: str
 ) -> tuple[_Balances, dict[str, AccountError]]:
@@ -334,12 +378,115 @@ def _csrf_token_in(html: str) -> str | None:
     return parser.content
 
 
+def _account_key(number: str) -> str:
+    """The form in which account numbers from two sources compare equal."""
+    return number.strip().upper()
+
+
+def _is_managed(account_number: str) -> bool:
+    return _account_key(account_number).startswith("Y")
+
+
+def _number_in(cell: str, form: re.Pattern[str]) -> Decimal | None:
+    """Return the number a trimmed cell holds, or None if it isn't in `form`.
+
+    >>> _number_in("($1,234.50)", _AMOUNT)
+    Decimal('-1234.50')
+    >>> _number_in("+1,234.56%", _PERCENT)
+    Decimal('1234.56')
+    >>> _number_in("--", _AMOUNT) is None
+    True
+    """
+    if not form.fullmatch(cell):
+        return None
+    # The sign goes in as text: negating a Decimal rounds a long one.
+    sign = "-" if cell.startswith("(") or "-" in cell else ""
+    return Decimal(sign + cell.translate(_NOT_DIGITS))
+
+
+def _position_type(
+    symbol: str, *, is_core: bool, quantity: Decimal | None, type_cell: str
+) -> PositionType:
+    if is_core or symbol in CASH_SYMBOLS:
+        return PositionType.CASH
+    if (quantity is not None and quantity < 0) or type_cell.strip().lower() == "short":
+        return PositionType.SHORT
+    return PositionType.LONG
+
+
+def _position_from_row(row: dict[str, str], *, downloaded_at: datetime) -> Position:
+    """Build a Position from a positions CSV row.
+
+    Args:
+        row: The row's cells, keyed by the names in POSITION_CSV_COLUMNS.
+        downloaded_at: When the file was received.
+
+    Returns:
+        The position. A number cell that is blank or can't be read is None; only the second
+        is in its unparsed_fields.
+    """
+    numbers: dict[str, Decimal | None] = {}
+    unparsed_fields: dict[str, str] = {}
+    for field, (column, form) in _NUMBER_CELLS.items():
+        cell = row[column].strip()
+        numbers[field] = _number_in(cell, form)
+        if cell and numbers[field] is None:
+            unparsed_fields[field] = cell
+
+    marked_symbol = row["Symbol"].strip().upper()
+    symbol = marked_symbol.removesuffix(_CORE_MARKER)
+    return Position(
+        account_number=_account_key(row["Account Number"]),
+        account_name=row["Account Name"].strip(),
+        symbol=symbol,
+        position_type=_position_type(
+            symbol,
+            is_core=symbol != marked_symbol,
+            quantity=numbers["quantity"],
+            type_cell=row["Type"],
+        ),
+        description=row["Description"].strip() or None,
+        downloaded_at=downloaded_at,
+        unparsed_fields=unparsed_fields,
+        **numbers,
+    )
+
+
+def _is_skipped_on_purpose(account_cell: str, symbol_cell: str | None) -> bool:
+    """Whether a row is a disclaimer, a managed account's or a pending activity."""
+    return (
+        any(phrase in account_cell for phrase in POSITION_CSV_DISCLAIMERS)
+        or _is_managed(account_cell)
+        or (symbol_cell or "").strip() == "Pending activity"
+    )
+
+
+def _damaged_row(line: int, problem: str) -> AccountError:
+    return AccountError(
+        f"Line {line} of Fidelity's positions download {problem}",
+        operation=_PARSE_POSITIONS,
+        context={"line": line},
+    )
+
+
+class _PositionsDownload(NamedTuple):
+    """The positions file's text, without a byte-order mark, and when it was received."""
+
+    text: str
+    received_at: datetime
+
+
+def _read_as_owner_only(path: Path) -> str:
+    # save_as() leaves the file readable by whoever the umask allows.
+    path.chmod(0o600)
+    return path.read_text(encoding="utf-8-sig")
+
+
 class AsyncAccountModule:
     """Async account management module for Fidelity account operations.
 
     Handles account listing, position retrieval, balance information, and
-    CSV data processing. Provides comprehensive account data management
-    including parsing of position data and account metadata.
+    CSV data processing.
 
     Args:
         browser_manager: AsyncBrowserManager instance for browser operations.
@@ -361,81 +508,15 @@ class AsyncAccountModule:
         """
         self.browser = browser_manager
 
-    def _parse_currency_value(self, value: str) -> Decimal | None:  # TODO refactor
-        """Convert a currency string to Decimal, or None if it cannot be read.
-
-        Removes currency symbols, commas, and handles negative values
-        in parentheses format. Converts to Decimal for precise calculations.
-
-        Args:
-            value: Raw currency string (e.g., "$1,234.56", "($500.00)").
-
-        Returns:
-            Decimal representation of the currency value, or None if the text
-            is empty or does not parse (e.g. "--", "n/a"). Text such as "NaN"
-            parses to a non-finite Decimal.
-        """
-        if not value:
-            return None
-
-        # Remove currency symbols, commas, and whitespace
-        clean_value = value.replace("$", "").replace(",", "").replace(" ", "").strip()
-
-        # Handle negative values in parentheses
-        if clean_value.startswith("(") and clean_value.endswith(")"):
-            clean_value = "-" + clean_value[1:-1]
-
-        try:
-            return Decimal(clean_value)
-        except InvalidOperation:
-            return None
-
-    def _clean_currency_value(self, value: str) -> Decimal:
-        """Convert a currency string to Decimal, reading unreadable text as 0.
-
-        Positions CSV parsing relies on this 0 for fields that do not parse.
-        Do not use it for balances, where 0 reads as a real amount.
-
-        Args:
-            value: Raw currency string (e.g., "$1,234.56", "($500.00)").
-
-        Returns:
-            Decimal representation of the currency value, or Decimal("0") if invalid.
-        """
-        parsed = self._parse_currency_value(value)
-        return Decimal(0) if parsed is None else parsed
-
-    def _clean_percent_value(self, value: str) -> Decimal:  # TODO refactor
-        """Clean and convert percentage string to Decimal.
-
-        Removes percentage symbols and converts to Decimal for calculations.
-
-        Args:
-            value: Raw percentage string (e.g., "5.25%", "-2.1%").
-
-        Returns:
-            Decimal representation of the percentage value, or Decimal("0") if invalid.
-        """
-        if not value:
-            return Decimal(0)
-
-        # Remove percentage symbols
-        clean_value = value.replace("%", "").strip()
-
-        try:
-            return Decimal(clean_value)
-        except Exception:
-            return Decimal(0)
-
     @account_operation("download_positions_csv")
-    async def download_positions_csv(self) -> str:
-        """Download positions CSV data from Fidelity and return content.
+    async def download_positions_csv(self) -> _PositionsDownload:
+        """Download the positions CSV from Fidelity.
 
-        Navigates to positions page, triggers CSV download, saves to temporary
-        file, reads content, and cleans up the file.
+        Navigates to the positions page, triggers the CSV download and reads it from
+        a private temporary directory, which is removed whether or not that succeeds.
 
         Returns:
-            CSV content as string containing all position data.
+            The file's text, which may be empty, and when it was received.
 
         Raises:
             SessionExpiredError: If Fidelity sends the browser to its login page
@@ -515,70 +596,93 @@ class AsyncAccountModule:
             logger.debug(
                 "download_positions_csv: Download received - suggested_filename=%s, url=%s",
                 download.suggested_filename,
-                download.url,
+                url_without_query(download.url),
             )
 
-            # Save to temp file (use tempfile.gettempdir() for cross-platform compatibility)
-            positions_csv = Path(tempfile.gettempdir()) / download.suggested_filename
-            await download.save_as(positions_csv)
-            logger.debug("download_positions_csv: File saved to %s", positions_csv)
+        with tempfile.TemporaryDirectory(prefix="pyfidelity-") as private_directory:
+            positions_csv = Path(private_directory) / "positions.csv"
+            with _page_fetch.reports_expired_session(self.browser, operation=operation):
+                await download.save_as(positions_csv)
+            received_at = datetime.now(UTC)
+            csv_content = await asyncio.to_thread(_read_as_owner_only, positions_csv)
 
-        try:
-            # Read CSV file content off the event loop
-            csv_content = await asyncio.to_thread(positions_csv.read_text, encoding="utf-8-sig")
+        logger.debug(
+            "download_positions_csv: CSV content - length=%s, lines=%s",
+            len(csv_content),
+            len(csv_content.splitlines()),
+        )
+        return _PositionsDownload(csv_content, received_at)
 
-            # Log CSV details for debugging
-            csv_lines = csv_content.splitlines()
-            logger.debug(
-                "download_positions_csv: CSV content - total_length=%s, total_lines=%s, first_line=%s",
-                len(csv_content),
-                len(csv_lines),
-                csv_lines[0][:200] if csv_lines else "EMPTY",
-            )
-            if len(csv_lines) > 1:
-                logger.debug(
-                    "download_positions_csv: CSV second line (first 200 chars): %s",
-                    csv_lines[1][:200],
-                )
-        finally:
-            # Clean up the downloaded file
-            await asyncio.to_thread(positions_csv.unlink, missing_ok=True)
-
-        return csv_content
-
-    def _parse_positions_csv(self, csv_content: str) -> dict[str, list[Position]]:
-        """Parse positions data from CSV content into structured objects.
-
-        Processes CSV data to create Position objects with complete financial
-        data including quantities, prices, gains/losses, and cost basis information.
-        Groups positions by account number.
+    def _parse_positions_csv(
+        self, csv_content: str, *, downloaded_at: datetime
+    ) -> dict[str, list[Position]]:
+        """Parse the positions CSV into positions, grouped by account number.
 
         Args:
-            csv_content: Raw CSV content string from Fidelity download.
+            csv_content: The file's text, without a byte-order mark.
+            downloaded_at: When the file was received.
 
         Returns:
-            Dictionary mapping account numbers to lists of Position objects.
+            The positions of each account that has one, in the file's order. {} if every
+            row is one skipped on purpose: a disclaimer, a managed account's or a
+            pending activity.
 
         Raises:
             AccountPageChangedError: If the header lacks a required column.
-            AccountError: If the CSV has no header.
+            AccountError: If the file is empty or has no header or no rows, or a
+                position's row lacks a cell or has text beyond the last column.
         """
-        account_positions: dict[str, list[Position]] = {}
-
-        # Handle empty CSV content
-        if not csv_content or not csv_content.strip():
-            return account_positions
+        if not csv_content.strip():
+            raise AccountError("Fidelity's positions download is empty", operation=_PARSE_POSITIONS)
 
         csv_reader = csv.DictReader(csv_content.splitlines())
         column_names = self._map_position_columns(csv_reader.fieldnames)
 
+        account_positions: dict[str, list[Position]] = {}
+        position_count = 0
+        skipped_count = 0
+        unreadable_cells: Counter[str] = Counter()
         for csv_row in csv_reader:
-            row = {column: csv_row[column_names[column]] for column in POSITION_CSV_COLUMNS}
-            if not self._is_position_row(row):
+            # DictReader gives None for a cell a short row lacks.
+            cells: dict[str, str | None] = {
+                column: csv_row[name] for column, name in column_names.items()
+            }
+            account_cell = (cells["Account Number"] or "").strip()
+            if not account_cell:
                 continue
-            position = self._position_from_row(row)
-            account_positions.setdefault(position.account_number, []).append(position)
+            if _is_skipped_on_purpose(account_cell, cells["Symbol"]):
+                skipped_count += 1
+                continue
 
+            row = {column: cell for column, cell in cells.items() if cell is not None}
+            if len(row) < len(cells):
+                raise _damaged_row(
+                    csv_reader.line_num,
+                    "lacks cells: the file was cut off, or isn't the positions file",
+                )
+            # DictReader puts the cells of a long row under None.
+            if any(cell.strip() for cell in csv_row.get(None, [])):
+                raise _damaged_row(
+                    csv_reader.line_num,
+                    "has text beyond its last column: its values may be in the wrong columns",
+                )
+
+            position = _position_from_row(row, downloaded_at=downloaded_at)
+            account_positions.setdefault(position.account_number, []).append(position)
+            position_count += 1
+            unreadable_cells.update(position.unparsed_fields.keys())
+
+        logger.debug(
+            "_parse_positions_csv: positions=%s, rows skipped=%s, unreadable cells=%s",
+            position_count,
+            skipped_count,
+            dict(unreadable_cells),
+        )
+        if not position_count and not skipped_count:
+            raise AccountError(
+                "Fidelity's positions download has a header but no rows",
+                operation=_PARSE_POSITIONS,
+            )
         return account_positions
 
     def _map_position_columns(self, fieldnames: Sequence[str] | None) -> dict[str, str]:
@@ -598,9 +702,7 @@ class AsyncAccountModule:
         """
         if not fieldnames:
             logger.debug("_parse_positions_csv: CSV has no fieldnames at all")
-            raise AccountError("CSV has no fieldnames", operation="parse_positions_csv")
-
-        logger.debug("_parse_positions_csv: CSV fieldnames found = %s", list(fieldnames))
+            raise AccountError("CSV has no fieldnames", operation=_PARSE_POSITIONS)
 
         actual_fields_lower = {f.lower(): f for f in fieldnames}
         column_names: dict[str, str] = {}
@@ -610,11 +712,7 @@ class AsyncAccountModule:
                 column_names[column] = column
             elif column.lower() in actual_fields_lower:
                 column_names[column] = actual_fields_lower[column.lower()]
-                logger.debug(
-                    "_parse_positions_csv: Mapped '%s' -> '%s' (case mismatch)",
-                    column,
-                    column_names[column],
-                )
+                logger.debug("_parse_positions_csv: Column '%s' found in another casing", column)
             else:
                 missing_fields.append(column)
 
@@ -622,98 +720,33 @@ class AsyncAccountModule:
             logger.debug("_parse_positions_csv: Missing fields = %s", missing_fields)
             raise AccountPageChangedError(
                 f"CSV missing required fields: {', '.join(missing_fields)}",
-                operation="parse_positions_csv",
+                operation=_PARSE_POSITIONS,
                 context={"missing_fields": missing_fields},
             )
         return column_names
 
-    def _is_position_row(self, row: dict[str, str]) -> bool:
-        """Whether a positions CSV row holds a position of an unmanaged account.
-
-        Args:
-            row: The row's cells, keyed by the names in POSITION_CSV_COLUMNS.
-
-        Returns:
-            False for blank, disclaimer and pending-activity rows, and for managed
-            accounts (their numbers start with "Y"); True otherwise.
-        """
-        account_number = row["Account Number"]
-        if not account_number:
-            return False
-        if any(phrase in account_number for phrase in POSITION_CSV_DISCLAIMERS):
-            return False
-        if row["Symbol"] == "Pending activity":
-            return False
-        return not account_number.startswith("Y")
-
-    def _position_from_row(self, row: dict[str, str]) -> Position:
-        """Build a Position from a positions CSV row.
-
-        Args:
-            row: The row's cells, keyed by the names in POSITION_CSV_COLUMNS.
-
-        Returns:
-            The position. An amount or percent cell left blank stays None; one that
-            does not parse reads as 0.
-        """
-
-        def amount(column: str) -> Decimal | None:
-            return self._clean_currency_value(row[column]) if row[column] else None
-
-        def percent(column: str) -> Decimal | None:
-            return self._clean_percent_value(row[column]) if row[column] else None
-
-        symbol = row["Symbol"].strip().upper()
-        return Position(
-            account_number=row["Account Number"].strip().upper(),
-            account_name=row["Account Name"].strip().upper(),
-            symbol=symbol,
-            position_type=(
-                PositionType.CASH
-                if symbol.removesuffix("**") in CASH_SYMBOLS
-                else PositionType.LONG
-            ),
-            description=row["Description"].strip(),
-            quantity=amount("Quantity"),
-            last_price=amount("Last Price"),
-            last_price_change=amount("Last Price Change"),
-            current_value=amount("Current Value"),
-            todays_gain_loss=amount("Today's Gain/Loss Dollar"),
-            todays_gain_loss_percent=percent("Today's Gain/Loss Percent"),
-            total_gain_loss=amount("Total Gain/Loss Dollar"),
-            total_gain_loss_percent=percent("Total Gain/Loss Percent"),
-            percent_of_account=percent("Percent Of Account"),
-            total_cost_basis=amount("Cost Basis Total"),
-            average_cost_basis=amount("Average Cost Basis"),
-            downloaded_at=datetime.now(UTC),
-        )
-
     @account_operation("get_positions")
     async def get_positions(self) -> dict[str, list[Position]]:
-        """Get positions/holdings for all unmanaged accounts.
-
-        Downloads and parses position data for all accounts, excluding
-        managed accounts. Provides complete position information including
-        quantities, values, gains/losses, and cost basis data.
+        """Get the positions of every account in Fidelity's positions download.
 
         Returns:
-            Dictionary mapping account numbers to lists of Position objects
-            containing complete position data for each account.
+            Each account's positions, by account number, in the download's order. An
+            account that isn't there is managed or has no holdings listed;
+            get_accounts() tells the two apart. {} if the download holds only rows
+            that are skipped on purpose, such as managed accounts and disclaimers.
 
         Raises:
             SessionExpiredError: If Fidelity sends the browser to its login page
                 during the download.
             AccountPageChangedError: If the positions file lacks a column
                 pyfidelity reads.
-            AccountError: If position data cannot be retrieved, downloaded, or parsed.
+            AccountError: If the download fails, is empty or holds no rows, or a
+                position's row is damaged.
             BrowserError: If browser operations fail during download;
                 BrowserTimeoutError when one times out.
         """
-        # Download positions CSV
-        positions_data = await self.download_positions_csv()
-
-        # Parse positions from CSV data
-        return self._parse_positions_csv(positions_data)
+        download = await self.download_positions_csv()
+        return self._parse_positions_csv(download.text, downloaded_at=download.received_at)
 
     async def _fetch_transfer_accounts(self, operation: str) -> _TransferListing:
         """Fetch every account the transfer page lists, with its balances.
@@ -882,6 +915,7 @@ class AsyncAccountModule:
                     account_name=listed_account.name,
                     total_value=balances.total_value,
                     cash_available_to_withdraw=balances.cash_available_to_withdraw,
+                    balances_as_of=_balances_as_of(listed_account),
                     balance_errors=balance_errors,
                 )
             )
@@ -890,20 +924,15 @@ class AsyncAccountModule:
 
     @account_operation("get_accounts")
     async def get_accounts(self, *, allow_unreadable_balances: bool = False) -> list[Account]:
-        """Get comprehensive list of all accounts with complete position data.
-
-        Combines basic account information with detailed position data to
-        provide complete account overview including holdings, balances,
-        and position details for each account.
+        """Get every account with its balances and positions.
 
         Args:
             allow_unreadable_balances: As get_simple_accounts() takes it.
 
         Returns:
-            List of Account objects with complete account and position information,
-            in no guaranteed order. An account the download does not list has an
-            empty list of positions.
-            Balances are as get_simple_accounts() reports them.
+            Every account, in no guaranteed order, with balances as
+            get_simple_accounts() reports them. Its positions are None if it is
+            managed, and [] if the positions download lists none for it.
 
         Raises:
             SessionExpiredError: If Fidelity sends the account request or the
@@ -917,16 +946,22 @@ class AsyncAccountModule:
             BrowserError: If browser operations fail, as get_simple_accounts()
                 and get_positions() raise it.
         """
-        # Use get_simple_accounts to get initial account objects
         accounts = await self.get_simple_accounts(
             allow_unreadable_balances=allow_unreadable_balances
         )
 
-        # Use get_positions to get positions objects
         positions = await self.get_positions()
 
-        # Merge position objects into account objects
         for account in accounts:
-            account.positions = positions.get(account.account_number, [])
+            account.positions = (
+                None
+                if _is_managed(account.account_number)
+                else positions.get(_account_key(account.account_number), [])
+            )
 
+        listed = {_account_key(account.account_number) for account in accounts}
+        logger.debug(
+            "get_accounts: positions left out, of accounts Fidelity's account list lacks=%s",
+            sum(len(held) for number, held in positions.items() if number not in listed),
+        )
         return accounts

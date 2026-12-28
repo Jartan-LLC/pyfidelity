@@ -3,7 +3,7 @@
 Handles login, 2FA, session management, and authentication state.
 """
 
-from datetime import UTC, datetime
+import contextlib
 from typing import Any
 
 from pyfidelity._core import _page_fetch
@@ -16,6 +16,7 @@ from pyfidelity._utils.logging import get_logger
 from pyfidelity._utils.validators import validate_non_empty_string
 from pyfidelity.exceptions import (
     AppNotificationRequiredError,
+    BrowserError,
     InvalidCredentialsError,
     RateLimitedError,
     SessionExpiredError,
@@ -26,10 +27,6 @@ from pyfidelity.exceptions import (
 )
 
 logger = get_logger(__name__)
-
-# SessionData.metadata key holding the Camoufox fingerprint, so the session
-# file keeps the device's identity along with its cookies.
-FINGERPRINT_METADATA_KEY = "camoufox_fingerprint"
 
 _TWO_FACTOR_WIDGET_TIMEOUT_MS = 5000
 
@@ -46,13 +43,13 @@ class AsyncAuthModule:
 
     Attributes:
         browser: Browser manager for page interactions
-        _session_data: Current session data and authentication state
 
     Example:
         ::
 
             auth = AsyncAuthModule(browser_manager)
-            await auth.login("username", "password")
+            username, password = await auth.check_credentials("username", "password")
+            await auth.login(username, password)
             if auth.is_authenticated:
                 session_data = await auth.get_current_session_data()
     """
@@ -64,30 +61,16 @@ class AsyncAuthModule:
             browser_manager: AsyncBrowserManager instance for browser operations.
         """
         self.browser = browser_manager
-        self._session_data: SessionData = self._create_blank_session_data()
+        self._username = ""
+        self._logged_in = False
 
     @property
     def is_authenticated(self) -> bool:
-        """Check if currently authenticated with valid session.
+        """Whether Fidelity accepted the session when it was last checked.
 
-        Verifies authentication status and checks session expiration.
-        Automatically clears authentication if session has expired.
-
-        Returns:
-            True if authenticated with valid session, False otherwise.
+        Not whether it would now: a session can end without this module knowing.
         """
-        if not self._session_data.is_authenticated:
-            return False
-
-        # Check session expiration
-        if self._session_data.expires_at:
-            # Ensure we compare UTC to UTC
-            now_utc = datetime.now(UTC)
-            if now_utc >= self._session_data.expires_at:
-                self.clear_authentication()
-                return False
-
-        return True
+        return self._logged_in
 
     @property
     def username(self) -> str | None:
@@ -96,41 +79,53 @@ class AsyncAuthModule:
         Returns:
             Username if authenticated, None otherwise.
         """
-        return self._session_data.username if self.is_authenticated else None
-
-    def _create_blank_session_data(self) -> SessionData:
-        """Create a blank/unauthenticated session data object.
-
-        Returns:
-            SessionData object with default unauthenticated state.
-        """
-        now = datetime.now(UTC)
-        return SessionData(
-            username="",
-            created_at=now,
-            last_validated_at=now,
-            browser_state={},
-            is_authenticated=False,
-            expires_at=None,
-            metadata={},
-        )
+        return self._username if self._logged_in else None
 
     def clear_authentication(self) -> None:
         """Forget the login, without telling Fidelity or touching the browser."""
-        self._session_data = self._create_blank_session_data()
+        self._username = ""
+        self._logged_in = False
 
-    def _validate_login_params(self, username: str, password: str) -> tuple[str, str]:
-        """Validate and sanitize login parameters.
+    async def _end_browser(self) -> None:
+        """Forget the login and close the browser, if one is open.
 
-        Args:
-            username: Raw username input.
-            password: Raw password input.
+        An error in closing it isn't raised: it must not stop the login or restore that
+        replaces the browser, nor hide the error that ended one. The browser manager has
+        logged it, and can be started again.
+        """
+        self.clear_authentication()
+        if self.browser.is_open:
+            with contextlib.suppress(Exception):
+                await self.browser.close()
+
+    async def read_open_device(self) -> tuple[dict[str, Any], dict[str, Any] | None] | None:
+        """Read the device the open browser presents to Fidelity.
 
         Returns:
-            Tuple of (validated_username, validated_password).
+            Playwright's storage state, session cookies included, and the Camoufox
+            fingerprint. None if no browser is open or it can't be read, as after a crash.
+        """
+        if not self.browser.is_open:
+            return None
+        try:
+            return await self.browser.get_state(), self.browser.fingerprint
+        except BrowserError:
+            return None
+
+    # Named as the login it is the first step of, in the log record and the error.
+    @auth_operation("login")
+    async def check_credentials(self, username: str, password: str) -> tuple[str, str]:
+        """Check a login's credentials, without touching the browser or the login state.
+
+        Args:
+            username: Fidelity username.
+            password: Fidelity password.
+
+        Returns:
+            The username and password to pass to login().
 
         Raises:
-            ValidationError: If username or password is empty or invalid.
+            ValidationError: If the username or password is empty.
         """
         username = validate_non_empty_string(username, "Username")
         password = validate_non_empty_string(password, "Password")
@@ -147,13 +142,14 @@ class AsyncAuthModule:
     ) -> None:
         """Login to Fidelity with comprehensive 2FA handling.
 
-        Performs complete login flow including credential validation,
+        Replaces an open browser and forgets its login. Then performs the login,
         2FA detection and handling, and session establishment. Automatically
-        handles different 2FA methods (TOTP, SMS, app notifications).
+        handles different 2FA methods (TOTP, SMS, app notifications). A 2FA request
+        leaves the browser open on its page; any other failure closes it.
 
         Args:
-            username: Fidelity username.
-            password: Fidelity password.
+            username: Fidelity username, from check_credentials().
+            password: Fidelity password, from check_credentials().
             save_device: Whether to save device for future logins to reduce 2FA prompts.
             browser_state: Optional Playwright storage state to start the browser
                 with, so Fidelity recognizes a device it has seen before.
@@ -169,12 +165,10 @@ class AsyncAuthModule:
             TOTPCodeRequiredError: If TOTP code input is required for 2FA.
             SMSCodeRequiredError: If SMS code is required for 2FA.
             TwoFactorRequiredError: For other 2FA-related errors.
-            ValidationError: If username or password validation fails.
             BrowserError: If browser operations fail.
         """
+        await self._end_browser()
         try:
-            username, password = self._validate_login_params(username, password)
-
             # Start browser
             await self.browser.start(browser_state=browser_state, fingerprint=fingerprint)
 
@@ -203,8 +197,7 @@ class AsyncAuthModule:
                     "Login rate limit exceeded. Please try again later.", operation="login"
                 )
 
-            # Set session data with username
-            self._session_data.username = username
+            self._username = username
 
             # Handle any 2FA flows
             # This will return True if 2fa is unnecessary, or raise an error if 2FA is required
@@ -217,7 +210,7 @@ class AsyncAuthModule:
             # 2FA exceptions should bubble up
             raise
         except Exception:
-            await self.browser.close()
+            await self._end_browser()
             raise
 
     async def _handle_2fa(self, save_device: bool) -> bool:
@@ -384,13 +377,10 @@ class AsyncAuthModule:
 
     @auth_operation("get_session_data")
     async def get_current_session_data(self) -> SessionData:
-        """Extract current authentication state for session persistence.
-
-        Captures complete session state including browser cookies, storage,
-        and authentication metadata for later restoration.
+        """Capture the current session, so that it can be saved and restored.
 
         Returns:
-            SessionData object containing current session state and browser data.
+            The username, and the running browser's cookies, storage and fingerprint.
 
         Raises:
             SessionStateError: If not authenticated.
@@ -402,14 +392,11 @@ class AsyncAuthModule:
                 "Cannot create session data: not authenticated", operation="get_session_data"
             )
 
-        # Get browser state from browser manager
-        browser_state = await self.browser.get_state()
-
-        # Update browser state in session data
-        self._session_data.browser_state = browser_state
-        self._session_data.metadata[FINGERPRINT_METADATA_KEY] = self.browser.fingerprint
-
-        return self._session_data
+        return SessionData(
+            username=self._username,
+            browser_state=await self.browser.get_state(),
+            fingerprint=self.browser.fingerprint,
+        )
 
     @auth_operation("validate_session")
     async def validate_session(self) -> bool:
@@ -438,8 +425,7 @@ class AsyncAuthModule:
 
         Navigates to the portfolio summary, checks it did not redirect to
         login, and checks that the FC session cookie has a value. On success,
-        marks the session authenticated, records last_validated_at and sets
-        expires_at to None: FC is a session cookie, with no expiry to track.
+        marks the session authenticated.
 
         Not decorated: an ended session is an answer to some callers, and the
         decorator would log it as an error before they could say so.
@@ -469,25 +455,20 @@ class AsyncAuthModule:
                     context={"reason": "invalid_cookie"},
                 )
 
-            # FC cookie is a session cookie (expires: -1), so no expiration to track
-            self._session_data.expires_at = None
-
-            # Cookie exists and is valid - update session data
-            self._session_data.is_authenticated = True
-            self._session_data.last_validated_at = datetime.now(UTC)
+            self._logged_in = True
         except SessionExpiredError:
             self.clear_authentication()
             raise
 
     @auth_operation("restore_session")
     async def restore_from_session(self, session_data: SessionData) -> bool:
-        """Restore and validate authentication state from saved session data.
+        """Start a browser with a saved session and ask Fidelity whether it still holds.
 
-        Restores browser state from saved session data and validates that
-        the restored session is still valid and authenticated.
+        An open browser is closed and its login forgotten first, so a restore that
+        fails leaves neither.
 
         Args:
-            session_data: Previously saved SessionData object to restore.
+            session_data: The saved session.
 
         Returns:
             True if the session is restored and logged in. False if Fidelity no
@@ -497,21 +478,20 @@ class AsyncAuthModule:
             AuthenticationError: If the restore fails in another way.
             BrowserError: If browser startup with restored state fails.
         """
+        await self._end_browser()
         try:
-            # Store session data as our single source of truth
-            self._session_data = session_data
-
             # Start browser with restored state, as the same device
             await self.browser.start(
                 browser_state=session_data.browser_state,
-                fingerprint=(session_data.metadata or {}).get(FINGERPRINT_METADATA_KEY),
+                fingerprint=session_data.fingerprint,
             )
 
             await self._check_session()
+            self._username = session_data.username
         except SessionExpiredError:
-            await self.browser.close()
+            await self._end_browser()
             return False
         except Exception:
-            await self.browser.close()
+            await self._end_browser()
             raise
         return True

@@ -48,7 +48,7 @@ async def _create_authenticated_client(headless: bool = True) -> FidelityAsyncCl
             restoration fails
     """
 
-    client = await FidelityAsyncClient.open(headless=headless, session_file_path=SESSION_PATH)
+    client = FidelityAsyncClient(headless=headless, session_file_path=SESSION_PATH)
 
     if await client.load_session():
         return client

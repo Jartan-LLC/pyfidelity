@@ -12,7 +12,7 @@ A class nearer the bottom of the hierarchy says more: `SessionExpiredError` is a
 |---|---|---|---|
 | **Login and session** | | | |
 | Fidelity ended the session; `load_session()` and `validate_session()` return `False` instead | `SessionExpiredError` | Log in again | |
-| There is no session to use or save: not logged in, or no `session_file_path` | `SessionStateError` | Log in, or set `session_file_path` | |
+| There is no session to use or save: not logged in, no `session_file_path`, or a session file that can't be read, written or deleted | `SessionStateError` | Log in, or set `session_file_path`; for the file, see [Session file errors](#session-file-errors) | |
 | Wrong username or password | `InvalidCredentialsError` | Correct them before trying again | |
 | Fidelity is refusing logins | `RateLimitedError` | Stop; see [Rate Limiting](#rate-limiting) | |
 | Fidelity sent a code by SMS | `SMSCodeRequiredError` | Pass the code to `submit_2fa()` | |
@@ -22,7 +22,7 @@ A class nearer the bottom of the hierarchy says more: `SessionExpiredError` is a
 | Any other login or session failure | `AuthenticationError` | Read the message and `__cause__` | |
 | **Accounts** | | | |
 | An account page, response or positions file no longer has the shape pyfidelity reads | `AccountPageChangedError` | Don't retry; report it | |
-| Any other failure to read accounts, balances or positions, such as an HTTP error | `AccountError` | Read the message; an HTTP error may be an outage | |
+| Any other failure to read accounts, balances or positions, such as an HTTP error, or a positions download that is empty or has a damaged row | `AccountError` | Read the message; an HTTP error may be an outage; for the download, see [Failed positions downloads](#failed-positions-downloads) | |
 | **Orders and quotes** | | | |
 | Fidelity's preview refused the order, or showed a warning pyfidelity stops on; nothing was placed | `OrderRejectedError` | Act on `reason`; for `OrderRejection.OTHER`, read `fidelity_message` | `reason`, `fidelity_message` |
 | The ticket or its preview doesn't match the order, or can't be read to check; nothing was placed | `TicketMismatchError` | Check the account number and the order, then look at the ticket on Fidelity's site | |
@@ -89,8 +89,18 @@ again before you log in.
 
 `login()`, `confirm_2fa()` and `submit_2fa()` save the session if the client has a
 `session_file_path`; pass `save_session=False` to keep them from writing. A save that fails after
-Fidelity accepted the login is logged as a warning and doesn't raise. If you must know, call
-`save_session()`, which does.
+Fidelity accepted the login is logged as a warning and doesn't raise, and `close()` tries it once
+more. If you must know, call `save_session()`, which does raise.
+
+### Session file errors
+
+`load_session()`, `save_session()` and `clear_session()` raise `SessionStateError` when the session
+file can't be used. `__cause__` is the original error: an `OSError` such as `PermissionError`, or for
+a damaged file a `JSONDecodeError`, `UnicodeDecodeError`, `ValueError` or `TypeError`. None of them
+holds any of the file's content. A `RuntimeError` means that the home folder a leading `~` stands for
+can't be found.
+
+A failed save leaves the previous file as it was.
 
 ### Rate Limiting
 
@@ -101,9 +111,9 @@ do not retry automatically.
 
 Keep the session file between runs and log in as rarely as possible: restore the
 saved session first, and log in only when there is none to use. A new login starts from
-the device cookies and browser fingerprint in the session file, and `close()`
-saves the cookies Fidelity rotated during the run, so the client stays a device
-Fidelity has seen before.
+the device cookies and browser fingerprint of the client's open browser, or else of the
+session file, and `close()` saves the cookies Fidelity rotated during the run, so the client
+stays a device Fidelity has seen before.
 
 ```python
 from pyfidelity import (
@@ -132,6 +142,19 @@ async with FidelityAsyncClient(session_file_path="session.json") as client:
 or a request to its login page. From `place_order()` it means that nothing was placed: a failure from
 the Place Order click on is never reported as an expired session. `login()`, `confirm_2fa()` and
 `submit_2fa()` raise it when the login doesn't give a valid session.
+
+One `login()` call logs in again. It works on a client in any state, a failed 2FA included, so
+there is nothing to close first:
+
+```python
+from pyfidelity import SessionExpiredError
+
+try:
+    accounts = await client.get_accounts()
+except SessionExpiredError:
+    await client.login(username, password)
+    accounts = await client.get_accounts()
+```
 
 `load_session()` and `validate_session()` return `False` when Fidelity no longer accepts the session.
 `validate_session()` also does when the client has no open browser.
@@ -167,6 +190,13 @@ except PageChangedError as e:
     raise
 ```
 
+### Failed positions downloads
+
+`get_accounts()` and `get_positions()` raise `AccountError` when Fidelity's positions download is
+empty or has a header but no rows, and when a position's row is cut off or has text beyond its last
+column. Don't read this as "no holdings": try again later. Until then, `get_simple_accounts()` still
+gives the balances, as it doesn't use the download.
+
 ### Unreadable balances
 
 A balance Fidelity reports as something other than an amount raises `AccountPageChangedError`,
@@ -198,7 +228,8 @@ Fidelity's site before you place it again. After a `ValidationError`, a `Session
 
 A `quantity`, `action`, `order_type` or `limit_price` of the wrong type raises `ValidationError` when
 the `Order` is built, before `place_order()` is called: pass a `Decimal` or the enums, not a string,
-an int or a float. `place_order()` checks the types again, and the values.
+an int or a float. `place_order()` checks the types again, and the values. It refuses a market order
+that has a `limit_price`, zero included: use a limit order, or leave the price out.
 
 ```python
 from decimal import Decimal

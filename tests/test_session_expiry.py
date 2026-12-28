@@ -533,7 +533,7 @@ async def test_the_client_raises_and_changes_nothing_else(
     client = FidelityAsyncClient()
     client._browser = browser
     client._auth = AsyncAuthModule(browser)
-    client._auth._session_data.is_authenticated = True
+    client._auth._logged_in = True
     client._accounts = AsyncAccountModule(browser)
     client._trading = AsyncTradingModule(browser)
 

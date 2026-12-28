@@ -37,7 +37,7 @@ def signed_in_auth(url: str) -> AsyncAuthModule:
     """An auth module that validated a session before, whose browser lands on `url`."""
     browser = Mock(url=url, goto=AsyncMock(), get_cookies=AsyncMock(return_value=[FC_COOKIE]))
     auth = AsyncAuthModule(browser)
-    auth._session_data.is_authenticated = True
+    auth._logged_in = True
     return auth
 
 
@@ -84,7 +84,7 @@ async def test_validate_session_says_no_when_no_browser_is_open(
 ):
     """As on a new client, and after load_session() found no session."""
     client = FidelityAsyncClient()
-    client._auth._session_data.is_authenticated = True
+    client._auth._logged_in = True
 
     assert await client.validate_session() is False
 
@@ -223,7 +223,12 @@ async def test_login_raises_what_fidelity_answered(
     async def select(selector: str) -> object | None:
         return object() if selector == shown else None
 
-    browser = AsyncMock(url=login.LOGIN_URL)
+    browser = AsyncMock(url=login.LOGIN_URL, is_open=False)
+
+    async def start(**_options: object) -> None:
+        browser.is_open = True
+
+    browser.start.side_effect = start
     browser.select.side_effect = select
 
     with pytest.raises(error_class) as excinfo:

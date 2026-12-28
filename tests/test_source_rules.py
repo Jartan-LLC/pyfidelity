@@ -2,7 +2,8 @@
 
 Page knowledge (URLs, paths and selectors) belongs in pyfidelity._pages, so no module
 of pyfidelity._core holds a literal shaped like one. Settings come from the caller, so
-no module of the package reads an environment variable (#225).
+no module of the package reads an environment variable (#225). The session file's format
+belongs to pyfidelity._core.session, so no other module names its keys (#148).
 """
 
 import ast
@@ -190,3 +191,38 @@ def test_the_scan_reports_an_environment_read(read: str):
 )
 def test_the_scan_ignores_code_that_reads_no_environment_variable(source: str):
     assert environment_reads(source) == []
+
+
+SESSION_FILE_KEYS = ("browser_state", "camoufox_fingerprint")
+
+
+def session_file_keys(source: str) -> list[tuple[int, str]]:
+    """The line and text of each literal in `source` that names a key of the session file."""
+    return [
+        (line, text)
+        for line, text in _string_literals(ast.parse(source))
+        if any(key in text for key in SESSION_FILE_KEYS)
+    ]
+
+
+def test_one_module_holds_the_session_files_format():
+    holders = {
+        str(module.relative_to(PACKAGE).as_posix())
+        for module in PACKAGE.rglob("*.py")
+        if session_file_keys(module.read_text(encoding="utf-8"))
+    }
+
+    assert holders == {"_core/session.py"}
+
+
+@pytest.mark.parametrize(
+    ("expression", "literal"),
+    [
+        ('saved["browser_state"]', "browser_state"),
+        ('metadata.get("camoufox_fingerprint")', "camoufox_fingerprint"),
+    ],
+)
+def test_the_scan_reports_a_key_of_the_session_file(expression: str, literal: str):
+    source = f'"""Reads browser_state."""\n\nstart(browser_state=state)\nvalue = {expression}\n'
+
+    assert session_file_keys(source) == [(4, literal)]

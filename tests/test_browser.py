@@ -173,8 +173,8 @@ async def test_unset_time_zone_leaves_the_hosts():
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_client_time_zone_reaches_the_browser_context():
-    """open() passes timezone_id through the client to the browser context."""
-    client = await FidelityAsyncClient.open(timezone_id="America/Chicago")
+    """The client passes timezone_id to the browser context."""
+    client = FidelityAsyncClient(timezone_id="America/Chicago")
     try:
         launch = await start_with_mocked_launch(client._browser)
     finally:
@@ -226,10 +226,10 @@ def test_blank_executable_path_gets_the_fetch_check(
     "executable_path", ["/opt/app/camoufox-bin", Path("/opt/app/camoufox-bin")]
 )
 async def test_client_executable_path_reaches_the_launch(executable_path: str | Path):
-    """open() passes executable_path, a str or a Path, through the client to
-    Camoufox's launch, and the cache folder is not consulted for a build the
+    """The client passes executable_path, a str or a Path, to Camoufox's
+    launch, and the cache folder is not consulted for a build the
     caller named."""
-    client = await FidelityAsyncClient.open(executable_path=executable_path)
+    client = FidelityAsyncClient(executable_path=executable_path)
     find_browser = Mock()
     try:
         launch = await start_with_mocked_launch(client._browser, find_browser)
