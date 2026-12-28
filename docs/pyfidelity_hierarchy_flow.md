@@ -16,7 +16,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - **AsyncBrowserManager** (`core/browser.py`) - Browser automation: Camoufox, driven through Playwright
 - **AsyncAccountModule** (`core/accounts.py`) - Account data retrieval and processing
 - **AsyncTradingModule** (`core/trading.py`) - Order placement and price quotes
-- **Page fetch** (`core/_page_fetch.py`, private) - Calls to Fidelity's endpoints with `fetch()` inside the logged-in page, and checks on what came back
+- **Page fetch** (`core/_page_fetch.py`, private) - Calls to Fidelity's endpoints with `fetch()` inside the logged-in page, checks on what came back, and the check for an ended session
 
 ### 3. Model Layer
 
@@ -136,7 +136,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - `camoufox` - Firefox build that hides automation inside the browser; its fingerprint is saved with the session
 - `_settings.ClientSettings` - For the launch options and timeouts of the client it belongs to
 - `_pages.session` - For the loading spinners' selectors
-- `utils.exception_handlers.browser_operation` - For wrapping Playwright errors as BrowserError
+- `utils.exception_handlers.browser_operation` - For wrapping Playwright errors as BrowserError, and timeouts as BrowserTimeoutError
 - `exceptions` - For browser-specific errors
 
 #### AsyncAccountModule
@@ -163,7 +163,7 @@ The PyFidelity library is structured as an async-first client library for intera
 **Dependencies**:
 
 - `core.browser.AsyncBrowserManager` - For page navigation and the positions download
-- `core._page_fetch` - For the account request, made inside the page
+- `core._page_fetch` - For the account request, made inside the page, and the check for an ended session
 - `utils._json_values` - For the response's objects and balances
 - `models.account.Account` - For account data structure
 - `models.position.Position` - For position data structure
@@ -186,7 +186,7 @@ The PyFidelity library is structured as an async-first client library for intera
 
 - `Account` dataclass - Account data structure with positions list
 - Required fields: account_number, account_name, total_value, available_cash (total_value and available_cash may be None)
-- `balance_errors` - field name -> `AccountError` for each balance that could not be read; filled only with `allow_unreadable_balances=True`
+- `balance_errors` - field name -> `AccountPageChangedError` for each balance that could not be read; filled only with `allow_unreadable_balances=True`
 
 #### Position Model
 
@@ -228,7 +228,7 @@ The PyFidelity library is structured as an async-first client library for intera
 **Primary Responsibilities**:
 
 - Wrap the core modules' public operations, so an error from outside pyfidelity (Playwright, file access) reaches the caller as the module's own error type
-- Log each error with its context, leaving out password-like arguments; log records drop URL queries and mask context values whose key ends in `account_number`
+- Log each error with its context, leaving out password-like arguments; errors and log records alike drop URL queries and mask context values whose key ends in `account_number`
 - No retry: an error is re-raised at once, and applications choose their own retry strategy
 
 **Key Components**:
@@ -298,7 +298,8 @@ FidelityAsyncClient.login()
 │   ├── AsyncBrowserManager.goto(BASE_URL), then goto(LOGIN_URL)
 │   ├── AsyncBrowserManager.type_text() [username/password]
 │   ├── AsyncBrowserManager.click() [login button]
-│   ├── Raise AuthenticationError [invalid credentials or rate limit page]
+│   ├── Raise InvalidCredentialsError [wrong username or password]
+│   ├── Raise RateLimitedError [rate limit page]
 │   ├── AsyncAuthModule._handle_2fa()
 │   │   ├── Return [already on the portfolio summary: no 2FA]
 │   │   ├── AsyncAuthModule._save_device() [if save_device]
@@ -363,9 +364,11 @@ FidelityAsyncClient.get_accounts()
 │   │   └── Map each account's balances to Decimal or None
 │   ├── AsyncAccountModule.get_positions()
 │   │   ├── AsyncAccountModule.download_positions_csv()
-│   │   │   ├── AsyncBrowserManager.goto(POSITIONS_URL)
+│   │   │   ├── AsyncBrowserManager.goto(SUMMARY_URL), then check for the login page
+│   │   │   ├── AsyncBrowserManager.goto(POSITIONS_URL), then check for the login page
 │   │   │   ├── AsyncBrowserManager.click() [Available Actions]
-│   │   │   └── AsyncBrowserManager.click() [Download]
+│   │   │   ├── AsyncBrowserManager.click() [Download]
+│   │   │   └── Save the file
 │   │   └── AsyncAccountModule._parse_positions_csv()
 │   │       ├── Parse CSV rows into Position objects
 │   │       ├── Group positions by account number
@@ -373,6 +376,28 @@ FidelityAsyncClient.get_accounts()
 │   └── Merge positions into account objects
 └── Return List[Account] with positions
 ```
+
+If the browser is on the login page after a navigation, or when a step up to saving the file fails, `download_positions_csv()` raises SessionExpiredError.
+
+### Order Flow
+
+```text
+FidelityAsyncClient.place_order()
+└── AsyncTradingModule.place_order() [on a copy of the caller's Order]
+    ├── Check the order's input
+    ├── AsyncBrowserManager.goto(SUMMARY_URL), then check for the login page
+    ├── AsyncBrowserManager.goto(TRADE_URL), then check for the login page
+    ├── Select the account [if it isn't listed: reload the page once, then check for the login page]
+    ├── Enter the symbol and read its last price
+    ├── Set the action, quantity, order type and limit price
+    ├── AsyncBrowserManager.click() [Preview]
+    ├── Check the preview against the order
+    ├── ── a failure below this line is never reported as an ended session ──
+    ├── Return the order [dry order]
+    └── AsyncBrowserManager.click() [Place Order], wait for the confirmation, return the order [live order]
+```
+
+If the browser is on the login page after a navigation, or when a step above the line fails, `place_order()` raises SessionExpiredError: nothing was placed. A failure below the line keeps its own error, because the order may have been placed.
 
 ### Session Validation Flow
 
@@ -386,7 +411,7 @@ AsyncAuthModule.validate_session()
 └── Return True
 ```
 
-A redirect to login or a missing or empty FC cookie raises AuthenticationError and clears the authentication state.
+A redirect to login or a missing or empty FC cookie raises SessionExpiredError and clears the authentication state.
 
 ### Error Handling Flow
 
@@ -399,7 +424,7 @@ Public operation of a core module
 │       ├── AuthenticationError from core/auth.py
 │       ├── AccountError from core/accounts.py
 │       ├── TradingError from core/trading.py
-│       └── BrowserError from core/browser.py [context adds URL, selector, Playwright error type]
+│       └── BrowserError, or BrowserTimeoutError for a Playwright timeout, from core/browser.py [context adds URL, selector, Playwright error type]
 ├── ValidationError from utils.validators [invalid input]
 └── Propagate through FidelityAsyncClient to the caller
 ```
@@ -425,7 +450,7 @@ Nothing retries an operation: applications choose their own retry strategy, and 
 
 ### 4. Error Handling Hierarchy
 
-- Specific exception types for different error categories
+- One exception class per condition a caller acts on; the [Exception Handling Guide](exceptions.md) lists them
 - Each core module raises its own error type from errors outside pyfidelity
 
 ### 5. Configuration Management
@@ -500,7 +525,7 @@ models/account.py
 └── models.position.Position
 
 models/order.py
-└── exceptions.ACCOUNT_SUFFIX_LENGTH
+└── exceptions.mask_account
 
 utils/exception_handlers.py
 ├── exceptions.*

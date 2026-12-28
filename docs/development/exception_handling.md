@@ -7,7 +7,7 @@ This guide explains the internal exception handling architecture for Pyfidelity 
 The exception handling system follows these principles:
 
 1. **Module Boundary Enforcement**: External exceptions are wrapped at public method boundaries
-2. **Context Preservation**: All relevant debugging information is preserved in the exception context
+2. **A Class per Condition**: What a caller acts on is a class or a typed attribute; the context holds only information for logs and bug reports
 3. **Exception Chaining**: Original exceptions are properly chained using `raise ... from`
 4. **No Information Loss**: Full tracebacks and context are maintained for debugging
 
@@ -16,16 +16,28 @@ The exception handling system follows these principles:
 ```text
 FidelityAPIError (base)
 ├── AuthenticationError
+│   ├── SessionExpiredError
+│   ├── SessionStateError
+│   ├── InvalidCredentialsError
+│   ├── RateLimitedError
+│   ├── LoginPageChangedError (also a PageChangedError)
 │   └── TwoFactorRequiredError
 │       ├── SMSCodeRequiredError
 │       ├── TOTPCodeRequiredError
-│       └── AppNotificationRequiredError
-├── TradingError
+│       ├── AppNotificationRequiredError
+│       └── TwoFactorCodeRejectedError
 ├── AccountError
-├── BrowserError
-├── NetworkError
+│   └── AccountPageChangedError (also a PageChangedError)
+├── TradingError
+│   ├── OrderRejectedError
+│   ├── TicketMismatchError
+│   ├── SymbolNotFoundError
+│   └── TradingPageChangedError (also a PageChangedError)
+├── OrderMayBePlacedError
+├── PageChangedError
 ├── ValidationError
-└── ConfigurationError
+└── BrowserError
+    └── BrowserTimeoutError
 ```
 
 ## Exception Decorators
@@ -39,10 +51,10 @@ from pyfidelity.utils.exception_handlers import browser_operation
 
 
 class AsyncBrowserManager:
-    @browser_operation("navigate")
+    @browser_operation("goto")
     async def goto(self, url: str) -> None:
         # If Playwright raises TimeoutError, it's automatically
-        # wrapped as BrowserError with context
+        # wrapped as BrowserTimeoutError with context
         await self.page.goto(url)
 ```
 
@@ -54,19 +66,19 @@ Generic decorator for any module:
 
 ```python
 from pyfidelity.utils.exception_handlers import wrap_exceptions
-from pyfidelity.exceptions import NetworkError
+from pyfidelity.exceptions import AccountError
 
 
-@wrap_exceptions(NetworkError, "fetch_data")
+@wrap_exceptions(AccountError, "fetch_data")
 async def fetch_data(url: str):
-    # External exceptions wrapped as NetworkError
+    # External exceptions wrapped as AccountError
     response = await session.get(url)
     return response.json()
 ```
 
 #### Module-Specific Decorators
 
-- `@browser_operation(operation)` - Wraps as BrowserError
+- `@browser_operation(operation)` - Wraps as BrowserError, or BrowserTimeoutError for a Playwright timeout
 - `@auth_operation(operation)` - Wraps as AuthenticationError
 - `@trading_operation(operation)` - Wraps as TradingError
 - `@account_operation(operation)` - Wraps as AccountError
@@ -77,36 +89,35 @@ async def fetch_data(url: str):
 2. **Already-wrapped exceptions pass through** - Prevents double-wrapping
 3. **Full logging at boundaries** - Includes traceback via `exc_info=True`
 4. **Automatic context building** - Extracts safe parameter data
-5. **Business logic exceptions are logged** - Uses `decorator_wrapped` marker to distinguish
+5. **Business logic exceptions are logged** - Uses the private `_decorator_wrapped` marker to distinguish
 
 ### How Decorators Handle Exceptions
 
-The decorators use a `decorator_wrapped` marker to distinguish between:
+The decorators use a private `_decorator_wrapped` marker to distinguish between:
 
 - **Business logic exceptions**: Raised intentionally in our code (logged)
 - **Decorator-wrapped exceptions**: Already wrapped by a decorator (not re-logged)
 
 The snippet below is simplified from the decorators in `pyfidelity.utils.exception_handlers`:
-`operation` is the decorator's argument, and `_log_extra()` is a private helper in that module
-that puts a cleaned copy of the context under the record's `context` key.
+`operation` is the decorator's argument.
 
 ```python
 # When a decorator wraps an external exception:
 wrapped = BrowserError("Browser operation failed")
-wrapped.decorator_wrapped = True  # Marked as decorator-created
+_mark_logged(wrapped)  # Sets _decorator_wrapped: a decorator created and logged it
 
 # When checking if we should log:
 except BrowserError as exc:
-    if exc.decorator_wrapped:
+    if _was_logged(exc):
         # Already wrapped and logged - just re-raise
         raise
     else:
-        # Business logic exception - log its class and a cleaned copy of its context
+        # Business logic exception - log its class and its context
         logger.exception(
             "Exception in %s: %s",
             operation,
             type(exc).__name__,
-            extra=_log_extra(exc.context),
+            extra={"context": exc.context},
         )
         raise
 ```
@@ -119,27 +130,30 @@ This ensures that:
 
 ## Exception Design Patterns
 
-### 1. Context Over Subclasses
+### 1. A Class per Condition
 
-Instead of creating many specific exception classes, use context:
+A condition a caller acts on (log in again, fix the input, stop retrying) is a class, or a typed
+attribute where one class covers several, as `OrderRejectedError.reason` does. `context` is untyped,
+and its keys can change in any release, so nothing a caller needs may exist only there.
 
 ```python
-# DON'T do this:
-class InsufficientFundsError(TradingError):
-    pass
+# WRONG - a caller has to know the key
+raise TradingError("Order failed", context={"insufficient_funds": True})
 
-
-class RestrictedAccountError(TradingError):
-    pass
-
-
-# DO this:
-raise TradingError(
+# RIGHT
+raise OrderRejectedError(
     "Order failed: insufficient funds",
+    reason=OrderRejection.INSUFFICIENT_FUNDS,
     operation="place_order",
-    context={"insufficient_funds": True, "account_number": account, "required_amount": amount},
+    context={"account_number": account_number},
 )
 ```
+
+A failure that isn't a condition of its own keeps its area's class (`AccountError`, `TradingError`).
+
+A `PageChangedError` subclass is only for a certain mismatch: pyfidelity has the page or response,
+and a part it reads is missing or of the wrong kind. An element timeout, an HTTP error and a body
+that isn't JSON aren't one, as a slow page or an outage explains them too.
 
 ### 2. Proper Exception Chaining
 
@@ -164,11 +178,14 @@ except ExternalError as e:
 Sensitive data must be sanitized in exceptions:
 
 ```python
+from pyfidelity.exceptions import mask_account
+
+
 # Implement to_safe_dict() for models
 class Order:
     def to_safe_dict(self) -> dict:
         return {
-            "account_suffix": self.account_number[-4:],  # Only last 4
+            "account_suffix": mask_account(self.account_number),  # ***5678
             "symbol": self.symbol,
             "quantity": str(self.quantity),
             # Don't include: passwords, full account numbers, etc.
@@ -200,7 +217,7 @@ from pyfidelity.utils.exception_handlers import browser_operation
 
 
 class AsyncBrowserManager:
-    @browser_operation("navigate")
+    @browser_operation("goto")
     async def goto(self, url: str) -> None:
         """Navigate to URL.
 
@@ -235,9 +252,7 @@ class AsyncAuthModule:
         # Our logic that might fail
         if invalid_credentials:
             # Raise our own exception type
-            raise AuthenticationError(
-                "Invalid credentials", operation="login", context={"invalid_credentials": True}
-            )
+            raise InvalidCredentialsError("Invalid username or password", operation="login")
 
         # No try/except needed! The decorator handles it all
 ```
@@ -254,27 +269,24 @@ async def test_playwright_timeout_wrapped():
     with patch.object(browser, "page") as mock_page:
         mock_page.goto = AsyncMock(side_effect=PlaywrightTimeoutError("Timeout"))
 
-        with pytest.raises(BrowserError) as exc_info:
+        with pytest.raises(BrowserTimeoutError) as exc_info:
             await browser.goto("https://example.com")
 
         # Verify wrapping
-        assert exc_info.value.operation == "navigate"
+        assert exc_info.value.operation == "goto"
         assert isinstance(exc_info.value.__cause__, PlaywrightTimeoutError)
 ```
 
-### 2. Test Exception Context
+### 2. Test the Class and Typed Attributes
+
+Assert what a caller branches on, the class and its typed attributes, rather than the message.
 
 ```python
-def test_trading_error_context():
-    exc = TradingError(
-        "Order failed",
-        operation="place_order",
-        context={"insufficient_funds": True, "account_number": "123456789", "symbol": "AAPL"},
-    )
+async def test_unowned_sell_is_refused():
+    with pytest.raises(OrderRejectedError) as exc_info:
+        await trading._validate_order_preview(sell_order)
 
-    assert exc.context["insufficient_funds"] is True
-    assert exc.operation == "place_order"
-    assert "Insufficient funds" in str(exc)
+    assert exc_info.value.reason is OrderRejection.POSITION_NOT_OWNED
 ```
 
 ### 3. Test Exception Chaining
@@ -289,10 +301,7 @@ def test_exception_chaining():
         try:
             raise BrowserError("Browser failed") from e
         except BrowserError as browser_err:
-            chain = browser_err.get_exception_chain()
-            assert len(chain) == 2
-            assert chain[0] == browser_err
-            assert chain[1] == original
+            assert browser_err.__cause__ is original
 ```
 
 ### 4. Test Data Sanitization
@@ -304,47 +313,28 @@ def test_order_sanitization():
     safe_dict = order.to_safe_dict()
 
     # Only last 4 digits shown
-    assert safe_dict["account_suffix"] == "9012"
+    assert safe_dict["account_suffix"] == "***9012"
     assert "account_number" not in safe_dict
 ```
 
 ## Adding New Exceptions
 
-When adding a new exception type:
+Add a class when a caller would do something different on catching it.
 
-1. **Determine if it's really needed** - Can context distinguish the error instead?
+1. In `src/pyfidelity/exceptions.py`, make it a subclass of the class its condition raises today, so
+   existing handlers still catch it. Its docstring says what the caller does. A typed attribute is a
+   keyword argument with a default, so the class still builds from its message alone and can be
+   copied and pickled.
+2. Export it from `src/pyfidelity/__init__.py`.
+3. Raise it where the condition occurs, and name it in the `Raises:` sections of the methods it
+   reaches. Write the class in the call itself, `raise NewError(...)`: the test below doesn't see one
+   held in a variable.
+4. Add its row to the table in `docs/exceptions.md`, in its area's block, with its typed attributes.
 
-2. **Choose the right parent class**:
-
-   ```python
-   class NewError(FidelityAPIError):  # For new categories
-   class NewAuthError(AuthenticationError):  # For auth-specific
-   ```
-
-3. **Add context helpers if needed**:
-
-   ```python
-   class NewError(FidelityAPIError):
-       def __str__(self) -> str:
-           msg = self.message
-           if self.context.get("special_field"):
-               msg += f" (Special: {self.context['special_field']})"
-           return msg
-   ```
-
-4. **Update documentation**:
-   - Add to `src/pyfidelity/__init__.py` exports
-   - Update `docs/exceptions.md` user guide
-   - Add to exception reference table
-
-5. **Create decorator if new module**:
-
-   ```python
-   def new_module_operation(operation: str):
-       from ..exceptions import NewModuleError
-
-       return functools.wraps(wrap_exceptions(NewModuleError, operation))
-   ```
+`tests/test_exception_docs.py` compares the exported classes, the raise sites and the table, and
+fails when one of them is missing. A class exported before anything raises it goes in that test's
+`WAITING_FOR_A_RAISE_SITE`, with the issue that will raise it, and gets no row. The change that raises
+it removes that entry and adds the row.
 
 ## Common Pitfalls
 
@@ -369,9 +359,7 @@ async def login(self, username: str, password: str):
 
     # Only manually raise for business logic errors
     if invalid_credentials:
-        raise AuthenticationError(
-            "Invalid credentials", operation="login", context={"invalid_credentials": True}
-        )
+        raise InvalidCredentialsError("Invalid username or password", operation="login")
 ```
 
 ### 2. Losing Context
@@ -389,42 +377,45 @@ except Exception as e:
 ### 3. Exposing Sensitive Data
 
 ```python
-from pyfidelity.exceptions import TradingError, mask_account
+from pyfidelity.exceptions import OrderRejectedError, OrderRejection, mask_account
 
 # WRONG - The message, and every traceback that shows it, holds the full account
-raise TradingError(
+raise OrderRejectedError(
     f"Account {account_number} is restricted",
+    reason=OrderRejection.ACCOUNT_RESTRICTED,
     context={"account_number": account_number},
 )
 
-# RIGHT - Mask it in the message; context keeps the full value for the caller
-raise TradingError(
+# RIGHT - Mask it in the message; the exception masks it in its context
+raise OrderRejectedError(
     f"Account {mask_account(account_number)} is restricted",
+    reason=OrderRejection.ACCOUNT_RESTRICTED,
     context={"account_number": account_number},
 )
 ```
 
-A URL in a message goes through `url_without_query()`. The decorators log a copy of `context`
-cleaned by `_loggable()`, so the raised exception's `context` can keep full values.
+A URL in a message goes through `url_without_query()`, and the text of a Fidelity dialog through
+`dialog_text_without_numbers()`, in the message and the context alike.
+
+`FidelityAPIError` cleans its context when it is built, nested dictionaries included: a value whose
+key ends in `account_number` is masked, and one whose key is `url` or ends in `_url` loses its query.
+It doesn't clean lists or values under other keys, nor a key set on `context` afterwards. Never put a
+balance in a message or a context: name the field and the type of the value found.
 
 ### 4. Over-Specific Exceptions
 
 ```python
-# WRONG - Too many exception classes
-class InvalidSymbolError(TradingError):
+# WRONG - a caller fixes the input either way
+class InvalidSymbolError(ValidationError):
     pass
 
 
-class InvalidQuantityError(TradingError):
+class InvalidQuantityError(ValidationError):
     pass
 
 
-class InvalidPriceError(TradingError):
-    pass
-
-
-# RIGHT - Use ValidationError with context
-raise ValidationError("Invalid input", context={"field": "symbol", "value": symbol})
+# RIGHT
+raise ValidationError(f"Invalid symbol format: {symbol}")
 ```
 
 ## Logging Best Practices
@@ -432,7 +423,7 @@ raise ValidationError("Invalid input", context={"field": "symbol", "value": symb
 ### 1. Log at Boundaries
 
 ```python
-@browser_operation("navigate")
+@browser_operation("goto")
 async def goto(self, url: str):
     # Decorator logs with full traceback
     await self.page.goto(url)
@@ -440,19 +431,17 @@ async def goto(self, url: str):
 
 ### 2. Include Context in Logs
 
-`_log_extra()` is private to pyfidelity, so this example is for pyfidelity's own code. App code
-passes the values it logs through `mask_account()` and `url_without_query()`, as
-[Exception Context](../exceptions.md#exception-context) shows.
+Put the context under one key. Passed as `extra` itself, a context key that is also a record
+attribute (`module`, `name`, `msg`) makes `logging` raise `KeyError`.
 
 ```python
-from pyfidelity.utils.exception_handlers import _log_extra
-
 logger.error(
     f"Trading failed: {exc}",
-    # context holds full account numbers and URLs
-    extra=_log_extra(
-        {**exc.context, "operation": exc.operation, "timestamp": exc.timestamp.isoformat()}
-    ),
+    extra={
+        "context": exc.context,
+        "operation": exc.operation,
+        "timestamp": exc.timestamp.isoformat(),
+    },
     exc_info=True,  # Full traceback
 )
 ```
@@ -470,14 +459,14 @@ except BrowserError:
 When implementing exception handling:
 
 - [ ] Apply decorator to PUBLIC methods only
-- [ ] Use proper exception type for the module
+- [ ] Raise the class whose condition it is, not the module's general one
 - [ ] Include operation name in decorator
 - [ ] Use `raise ... from` for chaining
 - [ ] Mask account numbers and drop URL queries in messages (`mask_account()`, `url_without_query()`)
 - [ ] Update method docstring with Raises section
 - [ ] Don't catch and re-wrap already wrapped exceptions
 - [ ] Test exception wrapping and context
-- [ ] Document any new exception types
+- [ ] Give a new exception class its row in `docs/exceptions.md`
 
 ## Example: Complete Module Implementation
 
@@ -532,9 +521,7 @@ class AsyncExampleModule:
         # Business logic errors
         if not result:
             raise ExampleError(
-                "Operation failed: no result",
-                operation="public_method",
-                context={"param": param, "no_result": True},
+                "Operation failed: no result", operation="public_method", context={"param": param}
             )
 
         return result
@@ -552,9 +539,7 @@ class AsyncExampleModule:
     def _validate_param(self, param: str) -> None:
         """Validate parameter - can raise ValidationError."""
         if not param:
-            raise ValidationError(
-                "Parameter cannot be empty", context={"field": "param", "requirement": "non-empty"}
-            )
+            raise ValidationError("Parameter cannot be empty")
 ```
 
 This architecture ensures consistent, debuggable exception handling throughout the library while maintaining clean module boundaries and preserving all error context.

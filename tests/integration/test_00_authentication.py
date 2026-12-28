@@ -14,6 +14,9 @@ from pyfidelity import (
     AppNotificationRequiredError,
     AuthenticationError,
     FidelityAsyncClient,
+    RateLimitedError,
+    SessionExpiredError,
+    SessionStateError,
     SMSCodeRequiredError,
     TOTPCodeRequiredError,
 )
@@ -28,11 +31,8 @@ async def _restore_session(headless: bool) -> bool:
     try:
         async with FidelityAsyncClient(headless=headless, session_file_path=SESSION_PATH) as client:
             return await client.load_session()
-    except AuthenticationError as e:
-        # No usable saved session: fall through to login
-        if e.context.get("session_validation_error") or e.context.get("session_state_error"):
-            return False
-        raise  # Unexpected auth error
+    except (SessionExpiredError, SessionStateError):
+        return False
 
 
 async def _submit_sms_code(client: FidelityAsyncClient, failure: str) -> None:
@@ -106,12 +106,8 @@ async def test_establish_async_authentication_session(request: pytest.FixtureReq
             await _submit_sms_code(client, "Async login with SMS 2FA failed")
         except TOTPCodeRequiredError:
             await _submit_totp_code(client, credentials.totp_secret)
-        except AuthenticationError as e:
-            # Check if it's a rate limit error
-            if e.context.get("rate_limited"):
-                pytest.exit("Authentication ratelimited - stopping all tests")
-            else:
-                raise  # Re-raise other authentication errors
+        except RateLimitedError:
+            pytest.exit("Authentication ratelimited - stopping all tests")
 
 
 @pytest.mark.auth

@@ -23,7 +23,14 @@ from pyfidelity._settings import ClientSettings
 from pyfidelity.async_client import FidelityAsyncClient
 from pyfidelity.core import accounts as accounts_module
 from pyfidelity.core.accounts import AsyncAccountModule
-from pyfidelity.exceptions import AccountError, AuthenticationError, BrowserError
+from pyfidelity.exceptions import (
+    AccountError,
+    AccountPageChangedError,
+    BrowserTimeoutError,
+    PageChangedError,
+    SessionExpiredError,
+    SessionStateError,
+)
 from pyfidelity.models.account import Account
 
 CSRF = "csrf-token-value"
@@ -244,9 +251,10 @@ async def test_an_account_without_balance_detail_has_none_balances(detail: str):
 @pytest.mark.accounts
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("detail", "text"), [('"n/a"', "'n/a'"), ("5", "5"), ("true", "True"), ("[]", "list")]
+    ("detail", "value_type"),
+    [('"1,234.56"', "str"), ("1234.56", "Decimal"), ("true", "bool"), ("[1234.56]", "list")],
 )
-async def test_a_balance_detail_that_is_not_an_object_is_unreadable(detail: str, text: str):
+async def test_a_balance_detail_that_is_not_an_object_is_unreadable(detail: str, value_type: str):
     """A balanceDetail that is there but not an object raises; with
     allow_unreadable_balances both balances are None with an error each. It has no
     balance field, so as the only account it raises balance_fields_missing even with
@@ -255,12 +263,13 @@ async def test_a_balance_detail_that_is_not_an_object_is_unreadable(detail: str,
     response = body(entry("Z11111111"), unreadable)
 
     module, _ = transfer_page(response)
-    with pytest.raises(AccountError) as excinfo:
+    with pytest.raises(AccountPageChangedError) as excinfo:
         await module.get_simple_accounts()
+    assert "234.56" not in f"{excinfo.value} {vars(excinfo.value)}"
     assert excinfo.value.context == {
-        "account_number": "Z12345678",
+        "account_number": "***5678",
         "field": "total_value",
-        "text": text,
+        "value_type": value_type,
     }
 
     module, _ = transfer_page(response)
@@ -268,13 +277,13 @@ async def test_a_balance_detail_that_is_not_an_object_is_unreadable(detail: str,
         "Z12345678"
     ]
     assert (account.total_value, account.available_cash) == (None, None)
-    assert {name: e.context["text"] for name, e in account.balance_errors.items()} == {
-        "total_value": text,
-        "available_cash": text,
+    assert {name: e.context["value_type"] for name, e in account.balance_errors.items()} == {
+        "total_value": value_type,
+        "available_cash": value_type,
     }
 
     module, _ = transfer_page(body(unreadable))
-    with pytest.raises(AccountError) as excinfo:
+    with pytest.raises(AccountPageChangedError) as excinfo:
         await module.get_simple_accounts(allow_unreadable_balances=True)
     assert excinfo.value.context["balance_fields_missing"] is True
 
@@ -308,7 +317,7 @@ async def test_a_response_where_no_account_has_a_balance_field_raises(
     module.get_positions = get_positions
 
     for method in (module.get_simple_accounts, module.get_accounts):
-        with pytest.raises(AccountError) as excinfo:
+        with pytest.raises(AccountPageChangedError) as excinfo:
             await method(**kwargs)
         assert excinfo.value.context["balance_fields_missing"] is True
         assert excinfo.value.context["account_count"] == len(accounts)
@@ -368,36 +377,50 @@ async def test_a_balance_that_is_not_an_amount_raises(field: str, value: str):
     else:
         module, _ = one_account("100.00", value)
 
-    with pytest.raises(AccountError) as excinfo:
+    with pytest.raises(AccountPageChangedError) as excinfo:
         await module.get_simple_accounts()
 
     context = excinfo.value.context
     assert context["field"] == field
-    assert context["account_number"] == "Z12345678"
-    assert context["text"]
+    assert context["account_number"] == "***5678"
+    assert context["value_type"]
 
 
 @pytest.mark.unit
 @pytest.mark.accounts
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("value", "text"),
+    ("value", "value_type"),
     [
-        ('"1,234.56"', "'1,234.56'"),
-        ("true", "True"),
-        ("NaN", "Decimal('NaN')"),
-        ('{"a": 1}', "dict"),
+        ('"1,234.56"', "str"),
+        ("true", "bool"),
+        ("NaN", "Decimal"),
+        ('{"amount": "1,234.56"}', "dict"),
+        ('["1,234.56"]', "list"),
     ],
 )
-async def test_an_unreadable_balance_names_what_fidelity_sent(value: str, text: str):
-    """The error's text shows a scalar's repr and only a container's type."""
+async def test_an_unreadable_balance_is_named_by_field_and_type_never_by_value(
+    value: str, value_type: str, caplog: pytest.LogCaptureFixture
+):
+    """The value could be the balance itself, so the error, raised or kept in
+    balance_errors, and every log record leave it out."""
     module, _ = one_account(value, "10.00")
 
-    with pytest.raises(AccountError) as excinfo:
-        await module.get_simple_accounts()
+    with caplog.at_level(logging.DEBUG):
+        with pytest.raises(AccountPageChangedError) as excinfo:
+            await module.get_simple_accounts()
+        (account,) = await module.get_simple_accounts(allow_unreadable_balances=True)
 
-    assert excinfo.value.context["text"] == text
-    assert text in str(excinfo.value)
+    for error in (excinfo.value, account.balance_errors["total_value"]):
+        assert "total_value" in str(error)
+        assert value_type in str(error)
+        assert error.context["field"] == "total_value"
+        assert error.context["value_type"] == value_type
+        assert "1,234.56" not in f"{error} {vars(error)}"
+    records = [r for r in caplog.records if r.name.startswith("pyfidelity")]
+    assert any("total_value" in r.getMessage() for r in records)
+    formatter = logging.Formatter()
+    assert [r for r in records if "1,234.56" in formatter.format(r) + str(r.__dict__)] == []
 
 
 @pytest.mark.unit
@@ -506,11 +529,11 @@ async def test_allowed_unreadable_balance_keeps_every_account(caplog: pytest.Log
     assert accounts["Z11111111"].balance_errors == {}
     assert accounts["Z33333333"].balance_errors == {}
     (error,) = accounts["Z22222222"].balance_errors.values()
-    assert isinstance(error, AccountError)
+    assert isinstance(error, AccountPageChangedError)
     assert accounts["Z22222222"].balance_errors == {"total_value": error}
     assert error.context["field"] == "total_value"
-    assert error.context["text"] == "'--'"
-    assert error.context["account_number"] == "Z22222222"
+    assert error.context["value_type"] == "str"
+    assert error.context["account_number"] == "***2222"
     (record,) = [r for r in caplog.records if r.name == accounts_module.__name__]
     assert record.levelno == logging.WARNING
     assert "total_value" in record.getMessage()
@@ -528,9 +551,9 @@ async def test_allowed_unreadable_balances_are_both_recorded():
 
     assert account.total_value is None
     assert account.available_cash is None
-    assert {name: error.context["text"] for name, error in account.balance_errors.items()} == {
-        "total_value": "True",
-        "available_cash": "Decimal('NaN')",
+    assert {name: e.context["value_type"] for name, e in account.balance_errors.items()} == {
+        "total_value": "bool",
+        "available_cash": "Decimal",
     }
 
 
@@ -591,6 +614,7 @@ async def test_an_http_error_raises_account_error(method: str, kwargs: dict[str,
     with pytest.raises(AccountError) as excinfo:
         await getattr(module, method)(**kwargs)
 
+    assert not isinstance(excinfo.value, PageChangedError)
     assert excinfo.value.context["status_code"] == status
     assert excinfo.value.context["url"] == accounts_page.TRANSFER_ELIGIBILITY_FROM_URL
 
@@ -603,12 +627,14 @@ async def test_an_http_error_raises_account_error(method: str, kwargs: dict[str,
 async def test_a_body_that_is_not_json_raises_account_error(
     method: str, kwargs: dict[str, Any], text: str
 ):
-    """A body that is not JSON raises AccountError."""
+    """A body that is not JSON raises AccountError. An outage page answers that way, so it
+    isn't reported as a page change."""
     module, _ = transfer_page(text)
 
     with pytest.raises(AccountError) as excinfo:
         await getattr(module, method)(**kwargs)
 
+    assert not isinstance(excinfo.value, PageChangedError)
     assert excinfo.value.context["status_code"] == 200
     assert excinfo.value.__cause__ is None
     assert excinfo.value.__context__ is None
@@ -619,22 +645,26 @@ async def test_a_body_that_is_not_json_raises_account_error(
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("method", "kwargs"), READS)
 @pytest.mark.parametrize(
-    "text",
+    ("text", "message"),
     [
-        "{}",
-        "[]",
-        '{"brokerageAcctDetails": null}',
-        '{"brokerageAcctDetails": []}',
-        '{"brokerageAcctDetails": [{"acctName": "Individual"}, {"acctNum": 12345678}, "x"]}',
+        ("{}", "no account list"),
+        ("[]", "no account list"),
+        ('{"brokerageAcctDetails": null}', "no account list"),
+        ('{"brokerageAcctDetails": {"acctNum": "Z12345678"}}', "no account list"),
+        (
+            '{"brokerageAcctDetails": [{"acctName": "Individual"}, {"acctNum": 12345678}, "x"]}',
+            "no account number in its 3 entries",
+        ),
     ],
 )
-async def test_a_response_without_accounts_raises_account_error(
-    method: str, kwargs: dict[str, Any], text: str
+async def test_a_response_without_its_account_list_or_numbers_raises_as_a_page_change(
+    method: str, kwargs: dict[str, Any], text: str, message: str
 ):
-    """A response that lists no account with a number raises instead of returning []."""
+    """A response without a list of accounts, or whose entries have no account number,
+    changed shape: it raises instead of returning []."""
     module, _ = transfer_page(text)
 
-    with pytest.raises(AccountError, match="no account number"):
+    with pytest.raises(AccountPageChangedError, match=message):
         await getattr(module, method)(**kwargs)
 
 
@@ -642,14 +672,27 @@ async def test_a_response_without_accounts_raises_account_error(
 @pytest.mark.accounts
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("method", "kwargs"), READS)
-async def test_a_redirect_to_login_raises_authentication_error(method: str, kwargs: dict[str, Any]):
+async def test_an_empty_account_list_raises_account_error(method: str, kwargs: dict[str, Any]):
+    """An empty list has the shape pyfidelity reads, so it isn't reported as a page change."""
+    module, _ = transfer_page(body())
+
+    with pytest.raises(AccountError, match="lists no account") as excinfo:
+        await getattr(module, method)(**kwargs)
+
+    assert not isinstance(excinfo.value, PageChangedError)
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "kwargs"), READS)
+async def test_a_redirect_to_login_raises_session_expired(method: str, kwargs: dict[str, Any]):
     """A request Fidelity sends to its login page means the session is signed out."""
     module, _ = transfer_page("<html>login</html>", response_url=LOGIN_URL)
 
-    with pytest.raises(AuthenticationError) as excinfo:
+    with pytest.raises(SessionExpiredError) as excinfo:
         await getattr(module, method)(**kwargs)
 
-    assert excinfo.value.context["session_validation_error"] is True
     assert excinfo.value.context["status_code"] == 200
 
 
@@ -670,13 +713,12 @@ async def test_a_transfer_page_redirected_to_login_raises_before_the_request(
     method: str, kwargs: dict[str, Any], page: dict[str, Any]
 ):
     """A transfer page that ends on the login page, fetched or opened, raises
-    AuthenticationError and makes no account request."""
+    SessionExpiredError and makes no account request."""
     module, browser = transfer_page(body(entry("Z12345678")), **page)
 
-    with pytest.raises(AuthenticationError) as excinfo:
+    with pytest.raises(SessionExpiredError):
         await getattr(module, method)(**kwargs)
 
-    assert excinfo.value.context["session_validation_error"] is True
     assert browser.requests == []
 
 
@@ -688,15 +730,42 @@ async def test_a_transfer_page_redirected_to_login_raises_before_the_request(
 async def test_a_transfer_page_without_a_csrf_token_raises(
     method: str, kwargs: dict[str, Any], token: str | None
 ):
-    """Without a CSRF token in the fetched HTML or the opened page, no account request
-    is made."""
+    """Without a CSRF token in the fetched HTML, a 2xx answer, or in the opened page, the
+    page changed, and no account request is made."""
     module, browser = transfer_page(body(entry("Z12345678")), html_token=token, token=token)
 
-    with pytest.raises(AccountError) as excinfo:
+    with pytest.raises(AccountPageChangedError) as excinfo:
         await getattr(module, method)(**kwargs)
 
     assert excinfo.value.context["csrf_token_missing"] is True
     browser.goto.assert_awaited_once_with(accounts_page.TRANSFER_URL)
+    assert browser.requests == []
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "page",
+    [
+        {"page_url": "about:blank"},
+        {"html_token": None, "html_status": 503},
+        {"html_status": 503},
+    ],
+    ids=["not-fetched", "http-503", "http-503-with-a-token"],
+)
+async def test_an_opened_transfer_page_without_a_token_is_no_certain_page_change(
+    page: dict[str, Any],
+):
+    """Opening the page doesn't tell its HTTP status, so without a 2xx fetch an outage
+    page could be what holds no token."""
+    module, browser = transfer_page(body(entry("Z12345678")), token=None, **page)
+
+    with pytest.raises(AccountError) as excinfo:
+        await module.get_account_numbers()
+
+    assert not isinstance(excinfo.value, PageChangedError)
+    assert excinfo.value.context["csrf_token_missing"] is True
     assert browser.requests == []
 
 
@@ -762,8 +831,10 @@ async def test_a_page_off_fidelitys_origin_opens_the_transfer_page(page_url: str
 @pytest.mark.accounts
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("method", "kwargs"), READS)
-async def test_a_request_that_times_out_raises_browser_error(method: str, kwargs: dict[str, Any]):
-    """A request that times out in the page raises BrowserError, with or without
+async def test_a_request_that_times_out_raises_browser_timeout_error(
+    method: str, kwargs: dict[str, Any]
+):
+    """A request that times out in the page raises BrowserTimeoutError, with or without
     allow_unreadable_balances."""
     module, browser = one_account("1.00", "1.00")
 
@@ -772,10 +843,8 @@ async def test_a_request_that_times_out_raises_browser_error(method: str, kwargs
 
     browser.page.evaluate.side_effect = times_out
 
-    with pytest.raises(BrowserError) as excinfo:
+    with pytest.raises(BrowserTimeoutError):
         await getattr(module, method)(**kwargs)
-
-    assert excinfo.value.context["timeout"] is True
 
 
 # Made-up account and routing numbers, planted where Fidelity's response holds the
@@ -807,10 +876,15 @@ async def test_a_failed_response_body_is_never_logged_or_raised(
     with caplog.at_level(logging.DEBUG), pytest.raises(AccountError) as excinfo:
         await module.get_simple_accounts()
 
+    chain: list[BaseException] = []
+    current: BaseException | None = excinfo.value
+    while current is not None:
+        chain.append(current)
+        current = current.__cause__ or current.__context__
     exposed = " ".join(
         [str(excinfo.value), repr(excinfo.value.context), caplog.text]
         + [repr(vars(record)) for record in caplog.records]
-        + [repr(vars(e)) for e in excinfo.value.get_exception_chain()]
+        + [repr(vars(e)) for e in chain]
     )
     for planted in (PLANTED_ACCOUNT, PLANTED_BANK_ACCOUNT, PLANTED_ROUTING):
         assert planted not in exposed
@@ -875,7 +949,7 @@ async def test_client_get_account_numbers_requires_authentication():
     client.auth = Mock(is_authenticated=False)
     client.accounts = module
 
-    with pytest.raises(AuthenticationError):
+    with pytest.raises(SessionStateError):
         await client.get_account_numbers()
 
     browser.goto.assert_not_awaited()

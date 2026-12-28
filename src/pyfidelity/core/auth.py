@@ -11,7 +11,10 @@ from pyfidelity.core import _page_fetch
 from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import (
     AppNotificationRequiredError,
-    AuthenticationError,
+    InvalidCredentialsError,
+    RateLimitedError,
+    SessionExpiredError,
+    SessionStateError,
     SMSCodeRequiredError,
     TOTPCodeRequiredError,
     TwoFactorRequiredError,
@@ -161,7 +164,10 @@ class AsyncAuthModule:
             True if login successful and session established.
 
         Raises:
-            AuthenticationError: If username/password is incorrect, rate limited, or authentication fails.
+            InvalidCredentialsError: If the username or password is wrong.
+            RateLimitedError: If Fidelity is refusing logins.
+            SessionExpiredError: If the login does not give a valid session.
+            AuthenticationError: If the login fails in another way.
             AppNotificationRequiredError: If app notification approval is required for 2FA.
             TOTPCodeRequiredError: If TOTP code input is required for 2FA.
             SMSCodeRequiredError: If SMS code is required for 2FA.
@@ -192,18 +198,12 @@ class AsyncAuthModule:
 
             # Check that credentials were valid
             if await self.browser.select(login.INVALID_CREDENTIALS):  # TODO check works
-                raise AuthenticationError(
-                    "Invalid username or password",
-                    operation="login",
-                    context={"invalid_credentials": True},
-                )
+                raise InvalidCredentialsError("Invalid username or password", operation="login")
 
             # Check we're not ratelimited by checking for header text: "Sorry, we can't complete this action right now."
             if await self.browser.select(login.RATE_LIMIT_ERROR):
-                raise AuthenticationError(
-                    "Login rate limit exceeded. Please try again later.",
-                    operation="login",
-                    context={"rate_limited": True},
+                raise RateLimitedError(
+                    "Login rate limit exceeded. Please try again later.", operation="login"
                 )
 
             # Set session data with username
@@ -299,8 +299,9 @@ class AsyncAuthModule:
 
         Raises:
             SMSCodeRequiredError: If SMS code is required as fallback after app notification timeout.
-            TwoFactorRequiredError: If 2FA confirmation fails or times out.
-            AuthenticationError: If session validation fails after confirmation.
+            SessionExpiredError: If the login does not give a valid session.
+            AuthenticationError: If the confirmation fails in another way.
+            BrowserError: If browser operations fail.
         """
         # Check that we aren't still on the waiting for approval screen or if we timed out
         if await self.browser.select(login.NOTIFICATION_SENT_HEADER) or await self.browser.select(
@@ -332,9 +333,11 @@ class AsyncAuthModule:
             True if login successful and session validated.
 
         Raises:
-            TwoFactorRequiredError: If code is incorrect or 2FA submission fails.
-            AuthenticationError: If session validation fails after code submission.
-            ValidationError: If code format is invalid.
+            ValidationError: If the code is empty.
+            SessionExpiredError: If the login does not give a valid session, as
+                after a wrong code.
+            AuthenticationError: If the submission fails in another way.
+            BrowserError: If browser operations fail.
         """
         code = validate_non_empty_string(code, "SMS code")
 
@@ -400,13 +403,13 @@ class AsyncAuthModule:
             SessionData object containing current session state and browser data.
 
         Raises:
-            AuthenticationError: If not currently authenticated or session state is invalid.
+            SessionStateError: If not authenticated.
+            AuthenticationError: If reading the session fails in another way.
+            BrowserError: If reading the browser's state fails.
         """
         if not self.is_authenticated:
-            raise AuthenticationError(
-                "Cannot create session data: not authenticated",
-                operation="get_session_data",
-                context={"session_state_error": True},
+            raise SessionStateError(
+                "Cannot create session data: not authenticated", operation="get_session_data"
             )
 
         # Get browser state from browser manager
@@ -431,10 +434,10 @@ class AsyncAuthModule:
             True if session is valid and authenticated.
 
         Raises:
-            AuthenticationError: If the page redirects to login, as it does
-                for an expired session, or the FC cookie is missing or empty,
-                either of which also clears the authentication state, or if
-                validation otherwise fails.
+            SessionExpiredError: If the page redirects to login, or the FC
+                cookie is missing or empty. Either also clears the
+                authentication state.
+            AuthenticationError: If validation fails in another way.
             BrowserError: If loading the page or reading its cookies fails.
         """
         try:
@@ -450,13 +453,10 @@ class AsyncAuthModule:
             fc_cookie = next((c for c in cookies if c.get("name") == "FC"), None)
 
             if not fc_cookie or not fc_cookie.get("value"):
-                raise AuthenticationError(
+                raise SessionExpiredError(
                     "Session is not valid: missing or invalid FC cookie",
                     operation="validate_session",
-                    context={
-                        "session_validation_error": True,
-                        "reason": "invalid_cookie",
-                    },
+                    context={"reason": "invalid_cookie"},
                 )
 
             # FC cookie is a session cookie (expires: -1), so no expiration to track
@@ -467,10 +467,8 @@ class AsyncAuthModule:
             self._session_data.last_validated_at = datetime.now(UTC)
 
             return True
-        except AuthenticationError as e:
-            # Only clear auth if it's a session validation error
-            if e.context.get("session_validation_error"):
-                self.clear_authentication()
+        except SessionExpiredError:
+            self.clear_authentication()
             raise
 
     @auth_operation("restore_session")
@@ -487,7 +485,8 @@ class AsyncAuthModule:
             True if session restoration and validation successful.
 
         Raises:
-            AuthenticationError: If restored session is invalid, expired, or validation fails.
+            SessionExpiredError: If Fidelity ended the restored session.
+            AuthenticationError: If the restore fails in another way.
             BrowserError: If browser startup with restored state fails.
         """
         try:

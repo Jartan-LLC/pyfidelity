@@ -7,6 +7,7 @@ import json
 import re
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
+from typing import cast
 
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
@@ -14,7 +15,16 @@ from pyfidelity._pages import preview, session, ticket
 from pyfidelity._settings import DEFAULT_ELEMENT_TIMEOUT_MS, DEFAULT_PAGE_LOAD_TIMEOUT_MS
 from pyfidelity.core import _page_fetch
 from pyfidelity.core.browser import AsyncBrowserManager
-from pyfidelity.exceptions import TradingError, ValidationError, mask_account
+from pyfidelity.exceptions import (
+    OrderRejectedError,
+    OrderRejection,
+    TicketMismatchError,
+    TradingError,
+    TradingPageChangedError,
+    ValidationError,
+    dialog_text_without_numbers,
+    mask_account,
+)
 from pyfidelity.models.order import Order, OrderAction, OrderType
 from pyfidelity.utils._json_values import at_least_two_places, object_or_empty
 from pyfidelity.utils.exception_handlers import browser_operation, trading_operation
@@ -61,18 +71,18 @@ def _quote_data(quote: dict[str, object], symbol: str) -> dict[str, object]:
         symbol: The symbol requested.
 
     Returns:
-        QUOTE_DATA, or an empty object if the response has none.
+        QUOTE_DATA.
 
     Raises:
-        TradingError: If the response has no STATUS.ERROR_CODE (context:
-            symbol); if Fidelity returned an error instead of a quote
-            (context: error_code, error_text); or if the quote is for
-            another symbol (context: quoted_symbol).
+        TradingPageChangedError: If the response has no STATUS.ERROR_CODE,
+            SYMBOL or QUOTE_DATA.
+        TradingError: If Fidelity returned an error instead of a quote, or the
+            quote is for another symbol.
     """
     status = object_or_empty(quote.get("STATUS"))
     error_code = status.get("ERROR_CODE")
     if error_code is None:
-        raise TradingError(
+        raise TradingPageChangedError(
             "Fidelity's quote response has no STATUS.ERROR_CODE",
             operation=_GET_CURRENT_PRICE,
             context={"symbol": symbol},
@@ -86,13 +96,26 @@ def _quote_data(quote: dict[str, object], symbol: str) -> dict[str, object]:
         )
 
     quoted_symbol = quote.get("SYMBOL")
+    if quoted_symbol is None:
+        raise TradingPageChangedError(
+            "Fidelity's quote response has no SYMBOL",
+            operation=_GET_CURRENT_PRICE,
+            context={"symbol": symbol},
+        )
     if quoted_symbol != symbol:
         raise TradingError(
             f"Fidelity returned a quote for {quoted_symbol!r}",
             operation=_GET_CURRENT_PRICE,
             context={"symbol": symbol, "quoted_symbol": quoted_symbol},
         )
-    return object_or_empty(quote.get("QUOTE_DATA"))
+    quote_data = quote.get("QUOTE_DATA")
+    if not isinstance(quote_data, dict):
+        raise TradingPageChangedError(
+            "Fidelity's quote response has no QUOTE_DATA",
+            operation=_GET_CURRENT_PRICE,
+            context={"symbol": symbol},
+        )
+    return cast("dict[str, object]", quote_data)
 
 
 def _last_price(quote_data: dict[str, object], symbol: str) -> Decimal:
@@ -106,10 +129,17 @@ def _last_price(quote_data: dict[str, object], symbol: str) -> Decimal:
         The last price as a finite Decimal with at least two decimal places.
 
     Raises:
-        TradingError: If the quote has no finite last price (context:
-            symbol, last_price).
+        TradingPageChangedError: If the quote has no LAST_PRICE.
+        TradingError: If LAST_PRICE is not a finite price. Fidelity may have none
+            for the symbol.
     """
-    last_price = quote_data.get("LAST_PRICE")
+    if "LAST_PRICE" not in quote_data:
+        raise TradingPageChangedError(
+            "Fidelity's quote has no LAST_PRICE",
+            operation=_GET_CURRENT_PRICE,
+            context={"symbol": symbol},
+        )
+    last_price = quote_data["LAST_PRICE"]
     if isinstance(last_price, str):
         try:
             price = _parse_price(last_price)
@@ -175,56 +205,65 @@ class AsyncTradingModule:
             Order object updated with execution details and timestamps.
 
         Raises:
-            TradingError: If trading operation fails (invalid order, insufficient funds,
-                restricted account, execution failure, etc), the trade ticket doesn't
-                list the account (`context["account_not_found"]`), or a market order is
-                for a stock under $1.00.
-            ValidationError: If order parameters are invalid.
-            BrowserError: If browser operations fail.
+            ValidationError: If an order parameter is invalid, a limit order has no
+                limit price, or a market order is for a stock under $1.00.
+            SessionExpiredError: If Fidelity ended the session before the order was
+                submitted; nothing was placed.
+            OrderRejectedError: If Fidelity's preview refuses the order or shows a
+                foreign settlement fee.
+            TicketMismatchError: If the trade ticket doesn't list the account, or
+                the preview doesn't match the order or can't be read to check.
+            TradingError: If placing the order fails in another way.
+            BrowserError: If browser operations fail; BrowserTimeoutError when one
+                times out. With `dry=False` the order may have been placed.
         """
         # Validate the order request
         self._validate_order_request(order)
 
-        # Navigate to summary page
-        await self.browser.goto(session.SUMMARY_URL)
+        # Ends before the Place Order click: see reports_expired_session()
+        with _page_fetch.reports_expired_session(self.browser, operation="place_order"):
+            # Navigate to summary page
+            await self.browser.goto(session.SUMMARY_URL)
+            _page_fetch.check_signed_in(self.browser.url, operation="place_order")
 
-        # Navigate to trading page
-        await self.browser.goto(ticket.TRADE_URL)
+            # Navigate to trading page
+            await self.browser.goto(ticket.TRADE_URL)
+            _page_fetch.check_signed_in(self.browser.url, operation="place_order")
 
-        # Select account
-        await self._select_account(order.account_number)
+            # Select account
+            await self._select_account(order.account_number)
 
-        # Enter symbol and get quote
-        last_price = await self._enter_symbol_and_get_quote(order.symbol)
+            # Enter symbol and get quote
+            last_price = await self._enter_symbol_and_get_quote(order.symbol)
 
-        if last_price < Decimal("1.00") and order.order_type != OrderType.LIMIT:
-            raise TradingError(
-                "A stock under $1.00 can't be traded with a market order; use a limit order",
-                operation="place_order",
-                context={"symbol": order.symbol, "last_price": str(last_price)},
-            )
+            if last_price < Decimal("1.00") and order.order_type != OrderType.LIMIT:
+                raise ValidationError(
+                    "A stock under $1.00 can't be traded with a market order; use a limit order",
+                    operation="place_order",
+                    context={"symbol": order.symbol, "last_price": str(last_price)},
+                )
 
-        # Detect which UI version Fidelity is serving and use appropriate methods
-        if await self._is_new_ui():
-            await self._set_order_action(order.action)
-            await self._set_quantity(order.quantity)
-            await self._set_order_type_and_price(
-                order.order_type,
-                order.limit_price if order.order_type == OrderType.LIMIT else None,
-            )
-        else:
-            await self._old_set_order_action(order.action)
-            await self._old_set_quantity(order.quantity)
-            await self._old_set_order_type_and_price(
-                order.order_type,
-                order.limit_price if order.order_type == OrderType.LIMIT else None,
-            )
+            # Detect which UI version Fidelity is serving and use appropriate methods
+            if await self._is_new_ui():
+                await self._set_order_action(order.action)
+                await self._set_quantity(order.quantity)
+                await self._set_order_type_and_price(
+                    order.order_type,
+                    order.limit_price if order.order_type == OrderType.LIMIT else None,
+                )
+            else:
+                await self._old_set_order_action(order.action)
+                await self._old_set_quantity(order.quantity)
+                await self._old_set_order_type_and_price(
+                    order.order_type,
+                    order.limit_price if order.order_type == OrderType.LIMIT else None,
+                )
 
-        # Preview the order
-        await self._preview_order()
+            # Preview the order
+            await self._preview_order()
 
-        # Validate the preview
-        await self._validate_order_preview(order)
+            # Validate the preview
+            await self._validate_order_preview(order)
 
         # Execute or simulate the order
         if not order.dry:
@@ -246,8 +285,8 @@ class AsyncTradingModule:
             order: Order object to validate.
 
         Raises:
-            TradingError: If order configuration is invalid (e.g., limit order without price).
-            ValidationError: If any order parameter is invalid (symbol format, quantity, etc).
+            ValidationError: If any order parameter is invalid, or a limit order has
+                no price.
         """
         # Validate not already executed
         if order.executed:
@@ -276,10 +315,9 @@ class AsyncTradingModule:
         # Check limit price provided if type is limit order
         if order.order_type == OrderType.LIMIT:
             if order.limit_price is None or order.limit_price == 0:
-                raise TradingError(
+                raise ValidationError(
                     "Invalid order: limit_price must be set for limit orders",
                     operation="validate_order_request",
-                    context={"invalid_order": True, "reason": "missing_limit_price"},
                 )
             order.limit_price = validate_price(order.limit_price)
 
@@ -294,7 +332,8 @@ class AsyncTradingModule:
             account_number: Account number to select for trading.
 
         Raises:
-            TradingError: If the account's option doesn't appear after the reload.
+            SessionExpiredError: If the reload lands on Fidelity's login page.
+            TicketMismatchError: If the account's option doesn't appear after the reload.
             BrowserError: If browser operations fail.
         """
         options = ticket.ACCOUNT_OPTIONS
@@ -302,11 +341,12 @@ class AsyncTradingModule:
         for reloaded in (False, True):
             if reloaded:
                 await self.browser.reload_page()
+                _page_fetch.check_signed_in(self.browser.url, operation="select_account")
             await self.browser.click(ticket.ACCOUNT_DROPDOWN)
             if await self._click_account_option(options, account_number, wait=reloaded):
                 return
 
-        raise TradingError(
+        raise TicketMismatchError(
             f"Account {mask_account(account_number)} is not in the trade ticket's account list",
             operation="select_account",
             context={"account_number": account_number, "account_not_found": True},
@@ -463,7 +503,7 @@ class AsyncTradingModule:
             price: Limit price for limit orders, None for market orders.
 
         Raises:
-            TradingError: If order type is unknown or configuration is invalid.
+            ValidationError: If the order type is unknown, or a limit order has no price.
         """
         if order_type == OrderType.LIMIT and price is not None:
             # Set limit order
@@ -480,10 +520,10 @@ class AsyncTradingModule:
 
         else:
             # Unknown order type
-            raise TradingError(
+            raise ValidationError(
                 f"Unknown order type: {order_type}",
                 operation="_set_order_type_and_price",
-                context={"invalid_order": True, "order_type": str(order_type)},
+                context={"order_type": str(order_type)},
             )
 
     async def _old_set_order_type_and_price(
@@ -499,7 +539,7 @@ class AsyncTradingModule:
             price: Limit price for limit orders, None for market orders.
 
         Raises:
-            TradingError: If order type is unknown or configuration is invalid.
+            ValidationError: If the order type is unknown, or a limit order has no price.
         """
         if order_type == OrderType.LIMIT and price is not None:
             # Set limit order
@@ -521,10 +561,10 @@ class AsyncTradingModule:
 
         else:
             # Unknown order type
-            raise TradingError(
+            raise ValidationError(
                 f"Unknown order type: {order_type}",
                 operation="_old_set_order_type_and_price",
-                context={"invalid_order": True, "order_type": str(order_type)},
+                context={"order_type": str(order_type)},
             )
 
     async def _preview_order(self) -> None:
@@ -546,62 +586,53 @@ class AsyncTradingModule:
             order: Original order object to validate against preview.
 
         Raises:
-            TradingError: If account is restricted, has insufficient funds, preview validation fails, etc.
+            OrderRejectedError: If the preview refuses the order or shows a foreign
+                settlement fee.
+            TicketMismatchError: If the preview has no Place Order button and no
+                error dialog, or doesn't match the order.
         """
         account = mask_account(order.account_number)
 
         # Check for foreign settlement fee
         if await self.browser.is_visible(preview.FOREIGN_SETTLEMENT_FEE):
-            raise TradingError(
+            raise OrderRejectedError(
                 "Order aborted: foreign settlement fee detected",
+                reason=OrderRejection.FOREIGN_SETTLEMENT_FEE,
                 operation="place_order",
-                context={
-                    "foreign_settlement_fee": True,
-                    "symbol": order.symbol,
-                    "account_number": order.account_number,
-                },
+                context={"symbol": order.symbol, "account_number": order.account_number},
             )
 
         # Check for restricted account
         if await self.browser.is_visible(preview.ACCOUNT_RESTRICTED_ERROR):
-            raise TradingError(
+            raise OrderRejectedError(
                 f"Order preview validation failed: account {account} is restricted",
+                reason=OrderRejection.ACCOUNT_RESTRICTED,
                 operation="validate_order_preview",
-                context={
-                    "account_restricted": True,
-                    "account_number": order.account_number,
-                },
+                context={"account_number": order.account_number},
             )
 
         if await self.browser.is_visible(preview.INSUFFICIENT_FUNDS_ERROR):
-            raise TradingError(
+            raise OrderRejectedError(
                 f"Order preview validation failed: account {account} has insufficient funds",
+                reason=OrderRejection.INSUFFICIENT_FUNDS,
                 operation="validate_order_preview",
-                context={
-                    "insufficient_funds": True,
-                    "account_number": order.account_number,
-                },
+                context={"account_number": order.account_number},
             )
 
         if await self.browser.is_visible(preview.POSITION_NOT_OWNED_ERROR):
-            raise TradingError(
+            raise OrderRejectedError(
                 f"Order preview validation failed: account {account} does not own position",
+                reason=OrderRejection.POSITION_NOT_OWNED,
                 operation="validate_order_preview",
-                context={
-                    "position_not_owned": True,
-                    "account_number": order.account_number,
-                    "symbol": order.symbol,
-                },
+                context={"account_number": order.account_number, "symbol": order.symbol},
             )
 
         if await self.browser.is_visible(preview.CONFLICTING_ORDER_ERROR):
-            raise TradingError(
+            raise OrderRejectedError(
                 f"Order preview validation failed: account {account} has a conflicting order",
+                reason=OrderRejection.CONFLICTING_ORDER,
                 operation="validate_order_preview",
-                context={
-                    "conflicting_order": True,
-                    "account_number": order.account_number,
-                },
+                context={"account_number": order.account_number},
             )
 
         # Check for place order button (indicates successful preview)
@@ -612,10 +643,9 @@ class AsyncTradingModule:
         except Exception as e:
             # Check for error messages
             await self._check_for_order_errors()
-            raise TradingError(
+            raise TicketMismatchError(
                 "Order preview failed - no place order button found",
                 operation="validate_order_preview",
-                context={"order_execution_error": True},
             ) from e
 
         # Validate preview content TODO make this more rigid
@@ -626,14 +656,10 @@ class AsyncTradingModule:
             and order.symbol.upper() in preview_text
             and order.action.value.title() in preview_text
         ):
-            raise TradingError(
+            raise TicketMismatchError(
                 "Order preview does not match request",
                 operation="validate_order_preview",
-                context={
-                    "order_execution_error": True,
-                    "account_number": order.account_number,
-                    "symbol": order.symbol,
-                },
+                context={"account_number": order.account_number, "symbol": order.symbol},
             )
 
     async def _check_for_order_errors(self) -> None:
@@ -643,16 +669,19 @@ class AsyncTradingModule:
         to provide specific error information.
 
         Raises:
-            TradingError: If order error dialog is found with error details.
+            OrderRejectedError: If an order error dialog is found.
         """
         # Check for error dialog
         if await self.browser.is_visible(preview.ERROR_DIALOG):
-            error_text = await self.browser.get_text(preview.ERROR_MESSAGE)
+            error_text = dialog_text_without_numbers(
+                await self.browser.get_text(preview.ERROR_MESSAGE)
+            )
 
-            raise TradingError(
+            raise OrderRejectedError(
                 f"Order error: {error_text}",
+                reason=OrderRejection.OTHER,
+                fidelity_message=error_text,
                 operation="check_for_order_errors",
-                context={"invalid_order": True, "error_text": error_text},
             )
 
     async def _execute_order(self, order: Order) -> None:
@@ -698,11 +727,11 @@ class AsyncTradingModule:
             The token from the trade ticket's container fragment.
 
         Raises:
-            AuthenticationError: If Fidelity sends the request to its login page.
-            TradingError: If Fidelity answers with an HTTP error (context:
-                status_code, url) or the fragment holds no token (context:
-                csurf_token_missing).
-            BrowserError: If the request fails or times out in the browser.
+            SessionExpiredError: If Fidelity sends the request to its login page.
+            TradingPageChangedError: If the fragment holds no token.
+            TradingError: If Fidelity answers with an HTTP error.
+            BrowserError: If the request fails in the browser;
+                BrowserTimeoutError when it times out.
         """
         response = await _page_fetch.fetch(
             self.browser, ticket.TRADE_CONTAINER_URL, headers={"accept": "*/*"}
@@ -710,10 +739,10 @@ class AsyncTradingModule:
         _page_fetch.check_ok(response, error_class=TradingError, operation=_GET_CURRENT_PRICE)
         match = _CSURF_TOKEN.search(response.text)
         if not match:
-            raise TradingError(
+            raise TradingPageChangedError(
                 "The trade ticket's container has no CSURF_TOKEN",
                 operation=_GET_CURRENT_PRICE,
-                context={"symbol": symbol, "url": response.url, "csurf_token_missing": True},
+                context={"symbol": symbol, "url": response.url, "csrf_token_missing": True},
             )
         return match.group(1)
 
@@ -732,19 +761,15 @@ class AsyncTradingModule:
 
         Raises:
             ValidationError: If the symbol is invalid.
-            AuthenticationError: If Fidelity sends the summary page it opens,
-                or a request for the quote, to its login page (context:
-                session_validation_error).
-            TradingError: If unable to get a quote for the symbol (context:
-                symbol, with error_code and error_text when Fidelity returns
-                an error, quoted_symbol when the quote is for another symbol,
-                last_price when it has no last price, or csurf_token_missing
-                when the trade ticket holds no token), or if Fidelity answers
-                with an HTTP error or a body that is not JSON (context:
-                status_code, url, and content_type for a body that is not
-                JSON).
-            BrowserError: If browser operations fail, including when a request
-                times out.
+            SessionExpiredError: If Fidelity sends the summary page it opens,
+                or a request for the quote, to its login page.
+            TradingPageChangedError: If the trade ticket holds no CSRF token, or
+                the quote lacks a field pyfidelity reads.
+            TradingError: If Fidelity returns an error, a quote for another
+                symbol or no last price, or answers with an HTTP error or a body
+                that is not JSON.
+            BrowserError: If browser operations fail; BrowserTimeoutError when
+                one times out.
         """
         symbol = validate_symbol(symbol)
 

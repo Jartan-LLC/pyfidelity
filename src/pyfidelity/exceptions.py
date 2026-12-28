@@ -1,11 +1,12 @@
-"""Custom exception hierarchy for Fidelity API.
+"""The exceptions pyfidelity raises, one class per condition a caller acts on.
 
-Provides structured error handling with specific exception types for different
-categories of errors that can occur during API operations.
+`docs/exceptions.md` lists which class to catch for what.
 """
 
+import re
 from datetime import UTC, datetime
-from typing import Any
+from enum import Enum
+from typing import Any, cast
 from urllib.parse import urlsplit, urlunsplit
 
 # How many trailing characters of an account number a message may show.
@@ -40,21 +41,70 @@ def url_without_query(url: str) -> str:
     return urlunsplit((scheme, netloc, path, "", ""))
 
 
-class FidelityAPIError(Exception):
-    """Enhanced base exception that automatically captures context.
+# Fidelity's message code is six digits in the one example captured. A longer number in its
+# place could be an account number.
+_LEADING_MESSAGE_CODE = re.compile(r"\s*\(\d{1,6}\)")
+_WORD_WITH_DIGIT = re.compile(r"\S*\d\S*")
 
-    IMPORTANT: Never manually set __cause__ - always use 'raise ... from' syntax
-    to properly chain exceptions. Python handles __cause__ and __context__ automatically.
+
+def dialog_text_without_numbers(text: str) -> str:
+    """Return a Fidelity dialog's text as errors may show it: without its numbers.
+
+    The text can name an account or a balance, so every word that holds a digit becomes
+    "#". The message code in parentheses at the start stays.
+
+    >>> dialog_text_without_numbers("(011999) Account Z12345678 has $1,234.56 available")
+    '(011999) Account # has # available'
+    """
+    code = _LEADING_MESSAGE_CODE.match(text)
+    code_end = code.end() if code else 0
+    return text[:code_end] + _WORD_WITH_DIGIT.sub("#", text[code_end:])
+
+
+def _cleaned(context: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of an error context without full account numbers or URL queries.
+
+    A "url" or "*_url" value loses its query and an "*account_number" value shows only
+    its last four characters, in nested dicts too (an argument's to_safe_dict()) but
+    not in lists.
+    """
+    cleaned: dict[str, Any] = {}
+    for key, value in context.items():
+        name = key.lower()
+        if isinstance(value, dict):
+            cleaned[key] = _cleaned(cast(dict[str, Any], value))
+        elif isinstance(value, str) and (name == "url" or name.endswith("_url")):
+            cleaned[key] = url_without_query(value)
+        elif isinstance(value, str) and name.endswith("account_number"):
+            cleaned[key] = mask_account(value)
+        else:
+            cleaned[key] = value
+    return cleaned
+
+
+class FidelityAPIError(Exception):
+    """Base of every exception pyfidelity raises.
+
+    An exception from outside pyfidelity that caused this one is its `__cause__`.
+
+    Attributes:
+        message: What went wrong, without what `str()` adds. The wording can change in
+            any release.
+        operation: The operation that failed, or None. Information for logs and bug
+            reports; its values can change in any release.
+        context: Details for logs and bug reports; its keys and values can change in any
+            release. Account numbers are masked and URLs hold no query.
+        timestamp: When the exception was created, in UTC.
     """
 
-    # Set by the boundary decorators in pyfidelity.utils.exception_handlers on an
-    # exception they created and logged, so an outer decorator doesn't log it again.
-    decorator_wrapped: bool = False
+    # Whether a decorator in pyfidelity.utils.exception_handlers created this exception
+    # and logged it, so an outer decorator doesn't log it again.
+    _decorator_wrapped: bool = False
 
     def __init__(
         self,
         message: str,
-        *,  # Force keyword args for clarity
+        *,
         operation: str | None = None,
         context: dict[str, Any] | None = None,
     ):
@@ -63,87 +113,46 @@ class FidelityAPIError(Exception):
         Args:
             message: What went wrong.
             operation: The operation that failed.
-            context: Details for the caller to act on; never a secret.
+            context: Details for logs and bug reports; never a secret. The exception
+                keeps a copy that masks account numbers and drops URL queries.
         """
-        # Don't include wrapped exception in message - Python displays it automatically
         super().__init__(message)
         self.message = message
         self.operation = operation
-        self.context = context or {}
+        self.context = _cleaned(context or {})
         self.timestamp = datetime.now(UTC)
 
-    def add_context(self, key: str, value: Any) -> None:
-        """Add context after exception creation."""
-        self.context[key] = value
-
-    @property
-    def original_exception(self) -> BaseException | None:
-        """Get the original wrapped exception if any.
-
-        Returns __cause__ (explicit chaining via 'from') or __context__ (implicit chaining).
-        """
-        return self.__cause__ or self.__context__
-
-    def get_exception_chain(self) -> list[BaseException]:
-        """Get all exceptions in the chain."""
-        chain: list[BaseException] = []
-        current: BaseException | None = self
-        while current is not None:
-            chain.append(current)
-            current = getattr(current, "__cause__", None) or getattr(current, "__context__", None)
-        return chain
-
     def __str__(self) -> str:
-        """Format exception with context."""
+        """Return the message, with the details a subclass adds."""
         return self.message
 
 
 class AuthenticationError(FidelityAPIError):
-    """All authentication failures."""
+    """A login or session failure. The subclasses say what to do about it."""
 
-    @property
-    def requires_2fa(self) -> bool:
-        """Check if 2FA is needed."""
-        return self.context.get("2fa_required", False)
 
-    @property
-    def twofa_type(self) -> str | None:
-        """Get 2FA type if required."""
-        return self.context.get("2fa_type")
+class SessionExpiredError(AuthenticationError):
+    """Fidelity ended the session: log in again."""
 
-    def __str__(self) -> str:
-        """Format authentication errors with helpful context."""
-        msg = self.message
-        if self.context.get("rate_limited"):
-            msg += " (Rate limited - please wait before retrying)"
-        if self.context.get("invalid_credentials"):
-            msg += " (Invalid username or password)"
-        return msg
+
+class SessionStateError(AuthenticationError):
+    """There is no session to use or save: log in, or set `session_file_path`."""
+
+
+class InvalidCredentialsError(AuthenticationError):
+    """Fidelity refused the username or password: correct them before trying again."""
+
+
+class RateLimitedError(AuthenticationError):
+    """Fidelity is refusing logins: stop, and don't retry in a loop."""
 
 
 class TwoFactorRequiredError(AuthenticationError):
-    """Base for all 2FA exceptions."""
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        operation: str | None = None,
-        context: dict[str, Any] | None = None,
-    ):
-        """Create the exception, marked as requiring 2FA."""
-        super().__init__(message, operation=operation, context=context)
-        # Ensure 2FA flag is set
-        self.context["2fa_required"] = True
-
-    @property
-    def requires_2fa(self) -> bool:
-        """Always returns True for 2FA exceptions."""
-        return True
+    """The login needs a second factor. The subclasses say which kind."""
 
 
 class SMSCodeRequiredError(TwoFactorRequiredError):
-    """SMS 2FA required."""
+    """Fidelity sent a code by SMS: pass it to `submit_2fa()`."""
 
     def __init__(
         self,
@@ -152,13 +161,12 @@ class SMSCodeRequiredError(TwoFactorRequiredError):
         operation: str | None = None,
         context: dict[str, Any] | None = None,
     ):
-        """Create the exception, with SMS as the 2FA type."""
+        """Create the exception; see FidelityAPIError."""
         super().__init__(message, operation=operation, context=context)
-        self.context["2fa_type"] = "sms"
 
 
 class TOTPCodeRequiredError(TwoFactorRequiredError):
-    """TOTP 2FA required."""
+    """Fidelity wants an authenticator app's code: pass it to `submit_2fa()`."""
 
     def __init__(
         self,
@@ -167,13 +175,12 @@ class TOTPCodeRequiredError(TwoFactorRequiredError):
         operation: str | None = None,
         context: dict[str, Any] | None = None,
     ):
-        """Create the exception, with TOTP as the 2FA type."""
+        """Create the exception; see FidelityAPIError."""
         super().__init__(message, operation=operation, context=context)
-        self.context["2fa_type"] = "totp"
 
 
 class AppNotificationRequiredError(TwoFactorRequiredError):
-    """App notification 2FA required."""
+    """Fidelity sent a notification to its app: approve it, then call `confirm_2fa()`."""
 
     def __init__(
         self,
@@ -182,50 +189,192 @@ class AppNotificationRequiredError(TwoFactorRequiredError):
         operation: str | None = None,
         context: dict[str, Any] | None = None,
     ):
-        """Create the exception, with app notification as the 2FA type."""
+        """Create the exception; see FidelityAPIError."""
         super().__init__(message, operation=operation, context=context)
-        self.context["2fa_type"] = "app_notification"
 
 
-class TradingError(FidelityAPIError):
-    """All trading failures."""
+class TwoFactorCodeRejectedError(TwoFactorRequiredError):
+    """Fidelity refused the 2FA code: enter another one on the same page.
 
-    def __str__(self) -> str:
-        """Format trading errors with helpful context."""
-        msg = self.message
-        if self.context.get("symbol"):
-            msg += f" (Symbol: {self.context['symbol']})"
-        if self.context.get("insufficient_funds"):
-            msg += " (Insufficient funds)"
-        if self.context.get("position_not_owned"):
-            msg += " (Position not owned)"
-        if self.context.get("conflicting_order"):
-            msg += " (Conflicting order exists)"
-        if self.context.get("account_restricted"):
-            msg += " (Account restricted)"
-        return msg
+    Nothing raises this yet.
+    """
 
 
 class AccountError(FidelityAPIError):
-    """All account operations failures."""
+    """A failure to read accounts, balances or positions."""
 
     def __str__(self) -> str:
-        """Format account errors with helpful context."""
+        """Return the message, with the masked account when the error names one."""
         msg = self.message
         if self.context.get("account_number"):
             msg += f" (Account: {mask_account(self.context['account_number'])})"
-        if self.context.get("not_found"):
-            msg += " (Account not found)"
-        if self.context.get("access_denied"):
-            msg += " (Access denied)"
         return msg
 
 
-class BrowserError(FidelityAPIError):
-    """All browser automation failures."""
+class TradingError(FidelityAPIError):
+    """A failure to quote a symbol or to place an order."""
 
     def __str__(self) -> str:
-        """Format browser errors with helpful context."""
+        """Return the message, with the symbol when the error names one."""
+        msg = self.message
+        if self.context.get("symbol"):
+            msg += f" (Symbol: {self.context['symbol']})"
+        return msg
+
+
+class OrderRejection(Enum):
+    """Why Fidelity's order preview refused an order. A later release may add a value."""
+
+    INSUFFICIENT_FUNDS = "insufficient_funds"
+    POSITION_NOT_OWNED = "position_not_owned"
+    CONFLICTING_ORDER = "conflicting_order"
+    ACCOUNT_RESTRICTED = "account_restricted"
+    FOREIGN_SETTLEMENT_FEE = "foreign_settlement_fee"
+    OTHER = "other"
+
+
+class OrderRejectedError(TradingError):
+    """Fidelity's preview refused the order, or showed a warning pyfidelity stops on.
+
+    Nothing was placed.
+
+    Attributes:
+        reason: Why, as far as pyfidelity recognises it.
+        fidelity_message: What Fidelity's dialog said, with each word that holds a digit
+            replaced by "#", except the message code at its start. Always set when
+            `reason` is `OrderRejection.OTHER`; None when the text wasn't read.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        reason: OrderRejection = OrderRejection.OTHER,
+        fidelity_message: str | None = None,
+        operation: str | None = None,
+        context: dict[str, Any] | None = None,
+    ):
+        """Create the exception; see FidelityAPIError.
+
+        Args:
+            message: What went wrong.
+            reason: Why Fidelity refused the order.
+            fidelity_message: The dialog's text. The exception keeps it without its numbers.
+            operation: The operation that failed.
+            context: Details for logs and bug reports.
+        """
+        super().__init__(message, operation=operation, context=context)
+        self.reason = reason
+        self.fidelity_message = (
+            None if fidelity_message is None else dialog_text_without_numbers(fidelity_message)
+        )
+
+
+class TicketMismatchError(TradingError):
+    """The trade ticket or its preview doesn't match the order, or can't be read to check.
+
+    Nothing was placed.
+    """
+
+
+class SymbolNotFoundError(TradingError):
+    """Fidelity doesn't know the symbol: don't retry.
+
+    Nothing raises this yet.
+
+    Attributes:
+        symbol: The symbol that was looked up, or None.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        symbol: str | None = None,
+        operation: str | None = None,
+        context: dict[str, Any] | None = None,
+    ):
+        """Create the exception; see FidelityAPIError.
+
+        Args:
+            message: What went wrong.
+            symbol: The symbol that was looked up.
+            operation: The operation that failed.
+            context: Details for logs and bug reports.
+        """
+        super().__init__(message, operation=operation, context=context)
+        self.symbol = symbol
+
+
+class OrderMayBePlacedError(FidelityAPIError):
+    """The order may have been placed: check with Fidelity before any retry.
+
+    It isn't a `TradingError` or a `BrowserError`, so a handler that retries on those
+    doesn't catch it.
+
+    Nothing raises this yet: until something does, a `BrowserError` from `place_order()`
+    with `dry=False` may mean the order was placed.
+
+    Attributes:
+        order_details: The order as `Order.to_safe_dict()` gives it, or empty.
+        confirmation_number: Fidelity's confirmation number, or None if it wasn't read.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        order_details: dict[str, object] | None = None,
+        confirmation_number: str | None = None,
+        operation: str | None = None,
+        context: dict[str, Any] | None = None,
+    ):
+        """Create the exception; see FidelityAPIError.
+
+        Args:
+            message: What went wrong.
+            order_details: The order's `to_safe_dict()`. The exception keeps a copy,
+                cleaned as `context` is.
+            confirmation_number: Fidelity's confirmation number.
+            operation: The operation that failed.
+            context: Details for logs and bug reports.
+        """
+        super().__init__(message, operation=operation, context=context)
+        self.order_details: dict[str, object] = _cleaned(order_details or {})
+        self.confirmation_number = confirmation_number
+
+
+class PageChangedError(FidelityAPIError):
+    """Fidelity's page or response no longer has the shape pyfidelity reads.
+
+    Retrying doesn't help: report it. The subclasses say which area changed.
+    """
+
+
+class LoginPageChangedError(PageChangedError, AuthenticationError):
+    """A login page no longer has the shape pyfidelity reads: report it.
+
+    Nothing raises this yet.
+    """
+
+
+class AccountPageChangedError(PageChangedError, AccountError):
+    """An account page or response no longer has the shape pyfidelity reads: report it."""
+
+
+class TradingPageChangedError(PageChangedError, TradingError):
+    """A quote or trading page no longer has the shape pyfidelity reads: report it."""
+
+
+class ValidationError(FidelityAPIError):
+    """pyfidelity refused the input: change it. For an order, nothing was placed."""
+
+
+class BrowserError(FidelityAPIError):
+    """A browser failure: it didn't start, or a page or a request in it failed."""
+
+    def __str__(self) -> str:
+        """Return the message, with the page, target, selector and Playwright error if known."""
         msg = self.message
         if self.context.get("url"):
             msg += f" (URL: {url_without_query(self.context['url'])})"
@@ -238,33 +387,8 @@ class BrowserError(FidelityAPIError):
         return msg
 
 
-class NetworkError(FidelityAPIError):
-    """All network/connection failures."""
+class BrowserTimeoutError(BrowserError):
+    """A page, a request or an element took too long.
 
-    def __str__(self) -> str:
-        """Format network errors with helpful context."""
-        msg = self.message
-        if self.context.get("status_code"):
-            msg += f" (Status: {self.context['status_code']})"
-        if self.context.get("url"):
-            msg += f" (URL: {url_without_query(self.context['url'])})"
-        return msg
-
-
-class ValidationError(FidelityAPIError):
-    """All input validation failures."""
-
-    def __str__(self) -> str:
-        """Format validation errors with helpful context."""
-        msg = self.message
-        if self.context.get("field"):
-            msg += f" (Field: {self.context['field']})"
-        if self.context.get("value"):
-            msg += f" (Value: {self.context['value']})"
-        if self.context.get("requirement"):
-            msg += f" (Requirement: {self.context['requirement']})"
-        return msg
-
-
-class ConfigurationError(FidelityAPIError):
-    """Raised when configuration is invalid or missing."""
+    An element Fidelity renamed looks the same.
+    """

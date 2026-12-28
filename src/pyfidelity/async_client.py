@@ -25,7 +25,7 @@ from pyfidelity.core.accounts import AsyncAccountModule
 from pyfidelity.core.auth import FINGERPRINT_METADATA_KEY, AsyncAuthModule
 from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.core.trading import AsyncTradingModule
-from pyfidelity.exceptions import AuthenticationError, ValidationError
+from pyfidelity.exceptions import SessionStateError, ValidationError
 from pyfidelity.models.account import Account
 from pyfidelity.models.order import Order
 from pyfidelity.models.position import Position
@@ -278,12 +278,18 @@ class FidelityAsyncClient:
             True if login successful and session established.
 
         Raises:
-            AuthenticationError: If username/password is incorrect, rate limited, or authentication fails.
+            InvalidCredentialsError: If the username or password is wrong.
+            RateLimitedError: If Fidelity is refusing logins. Don't retry in a loop:
+                each attempt can extend the block.
+            SessionExpiredError: If the login does not give a valid session.
+            AuthenticationError: If the login fails in another way.
             AppNotificationRequiredError: If app notification approval is required for 2FA.
             TOTPCodeRequiredError: If TOTP code input is required for 2FA.
             SMSCodeRequiredError: If SMS code is required for 2FA.
             TwoFactorRequiredError: For other 2FA-related errors.
             ValidationError: If username or password validation fails.
+            SessionStateError: If save_session is True and there is no
+                session_file_path.
             BrowserError: If browser operations fail.
         """
         if not self.session_file_path:
@@ -320,8 +326,11 @@ class FidelityAsyncClient:
 
         Raises:
             SMSCodeRequiredError: If SMS code is required as fallback after app notification timeout.
-            TwoFactorRequiredError: If 2FA confirmation fails or times out.
-            AuthenticationError: If session validation fails after confirmation.
+            SessionExpiredError: If the login does not give a valid session.
+            AuthenticationError: If the confirmation fails in another way.
+            SessionStateError: If save_session is True and there is no
+                session_file_path.
+            BrowserError: If browser operations fail.
         """
         await self.auth.confirm_2fa()
         if save_session:
@@ -345,9 +354,12 @@ class FidelityAsyncClient:
             True if login successful and session established.
 
         Raises:
-            TwoFactorRequiredError: If code is incorrect or 2FA submission fails.
-            AuthenticationError: If session validation fails after code submission.
-            ValidationError: If code format is invalid.
+            ValidationError: If the code is empty.
+            SessionExpiredError: If the login does not give a valid session.
+            AuthenticationError: If the submission fails in another way.
+            SessionStateError: If save_session is True and there is no
+                session_file_path.
+            BrowserError: If browser operations fail.
         """
         await self.auth.submit_2fa(code, save_device)
         if save_session:
@@ -364,7 +376,8 @@ class FidelityAsyncClient:
             True if session is valid and authenticated.
 
         Raises:
-            AuthenticationError: If session is invalid, expired, missing required cookies, or validation fails.
+            SessionExpiredError: If Fidelity ended the session, or there was none.
+            AuthenticationError: If validation fails in another way.
             BrowserError: If browser operations fail.
         """
         return await self.auth.validate_session()
@@ -443,13 +456,15 @@ class FidelityAsyncClient:
             True if session saved successfully.
 
         Raises:
-            AuthenticationError: If not authenticated, session_file_path not configured, or session state is invalid.
+            SessionStateError: If not authenticated, or there is no session_file_path.
+            AuthenticationError: If reading the session fails in another way.
+            BrowserError: If reading the browser's state fails.
         """
         if not self.session_file_path:
-            raise AuthenticationError("Cannot save session: session_file_path not configured")
+            raise SessionStateError("Cannot save session: session_file_path not configured")
 
         if not self.is_authenticated:
-            raise AuthenticationError("Cannot save session: not authenticated")
+            raise SessionStateError("Cannot save session: not authenticated")
 
         # Get current session data from auth module
         session_data = await self.auth.get_current_session_data()
@@ -506,21 +521,21 @@ class FidelityAsyncClient:
             True if session loaded and validated successfully.
 
         Raises:
-            AuthenticationError: If session_file_path not configured, session file not found, restored session is invalid/expired, or validation fails.
+            SessionStateError: If there is no session_file_path, or no file there.
+            SessionExpiredError: If Fidelity ended the saved session.
+            AuthenticationError: If the restore fails in another way.
             BrowserError: If browser is already started or browser operations fail.
         """
         if not self.session_file_path:
-            raise AuthenticationError(
-                "Cannot load session: session_file_path not configured",
-                operation="load_session",
-                context={"session_state_error": True},
+            raise SessionStateError(
+                "Cannot load session: session_file_path not configured", operation="load_session"
             )
 
         if not self.session_file_path.exists():
-            raise AuthenticationError(
+            raise SessionStateError(
                 f"Session file not found: {self.session_file_path.name}",
                 operation="load_session",
-                context={"session_state_error": True, "file_not_found": True},
+                context={"file_not_found": True},
             )
 
         # Load session data from JSON file, off the event loop
@@ -556,13 +571,11 @@ class FidelityAsyncClient:
             True if session file was cleared successfully.
 
         Raises:
-            AuthenticationError: If session_file_path not configured.
+            SessionStateError: If there is no session_file_path.
         """
         if not self.session_file_path:
-            raise AuthenticationError(
-                "Cannot clear session: session_file_path not configured",
-                operation="clear_session",
-                context={"session_state_error": True},
+            raise SessionStateError(
+                "Cannot clear session: session_file_path not configured", operation="clear_session"
             )
 
         self.session_file_path.unlink(missing_ok=True)
@@ -581,7 +594,7 @@ class FidelityAsyncClient:
             allow_unreadable_balances: If True, a balance Fidelity reports as
                 something other than an amount does not raise: it is None, and
                 the account's balance_errors maps its field name to the
-                AccountError that would have been raised. It does not cover a
+                AccountPageChangedError that would have been raised. It does not cover a
                 failed request, or a response in which no account has a
                 balance field, which raise either way. A balanceDetail that is
                 not an object has no balance field, so the option covers it
@@ -594,21 +607,21 @@ class FidelityAsyncClient:
             is then not in the account's balance_errors.
 
         Raises:
-            AuthenticationError: If not authenticated, or if Fidelity sends the
-                account request to its login page (context:
-                session_validation_error).
-            AccountError: If account or position data cannot be retrieved or parsed
-                (context: status_code, url for an HTTP error), if no account in
-                the response has a balance field (context:
-                balance_fields_missing), or, unless allow_unreadable_balances is
-                True, when Fidelity reports an account's total value or
-                available cash as something other than a finite amount
-                (context: account_number, field, text).
-            BrowserError: If browser operations fail, including when the account
-                request times out.
+            SessionStateError: If not authenticated.
+            SessionExpiredError: If Fidelity sends the account request or the
+                positions download to its login page.
+            AccountPageChangedError: If a page, response or file no longer has the
+                shape pyfidelity reads: among others, when no account has a
+                balance field, or, unless allow_unreadable_balances is True, when
+                an account's total value or available cash is something other
+                than a finite amount.
+            AccountError: If account or position data cannot be retrieved in
+                another way, as on an HTTP error.
+            BrowserError: If browser operations fail; BrowserTimeoutError when one
+                times out.
         """
         if not self.is_authenticated:
-            raise AuthenticationError("Cannot get accounts: not authenticated")
+            raise SessionStateError("Cannot get accounts: not authenticated")
         return await self.accounts.get_accounts(allow_unreadable_balances=allow_unreadable_balances)
 
     async def get_simple_accounts(
@@ -629,21 +642,21 @@ class FidelityAsyncClient:
             is then not in the account's balance_errors.
 
         Raises:
-            AuthenticationError: If not authenticated, or if Fidelity sends the
-                account request to its login page (context:
-                session_validation_error).
-            AccountError: If account data cannot be retrieved or parsed
-                (context: status_code, url for an HTTP error), if no account in
-                the response has a balance field (context:
-                balance_fields_missing), or, unless allow_unreadable_balances is
-                True, when Fidelity reports an account's total value or
-                available cash as something other than a finite amount
-                (context: account_number, field, text).
-            BrowserError: If browser operations fail, including when the account
-                request times out.
+            SessionStateError: If not authenticated.
+            SessionExpiredError: If Fidelity sends the account request to its
+                login page.
+            AccountPageChangedError: If the page or its account response no longer
+                has the shape pyfidelity reads: among others, when no account has
+                a balance field, or, unless allow_unreadable_balances is True,
+                when an account's total value or available cash is something
+                other than a finite amount.
+            AccountError: If account data cannot be retrieved in another way, as
+                on an HTTP error.
+            BrowserError: If browser operations fail; BrowserTimeoutError when one
+                times out.
         """
         if not self.is_authenticated:
-            raise AuthenticationError("Cannot get simple accounts: not authenticated")
+            raise SessionStateError("Cannot get simple accounts: not authenticated")
         return await self.accounts.get_simple_accounts(
             allow_unreadable_balances=allow_unreadable_balances
         )
@@ -655,14 +668,18 @@ class FidelityAsyncClient:
             The number of every account Fidelity lists, in no guaranteed order.
 
         Raises:
-            AuthenticationError: If not authenticated, or if Fidelity sends the
-                account request to its login page (context:
-                session_validation_error).
-            AccountError: If the account list cannot be retrieved or parsed.
-            BrowserError: If browser operations fail.
+            SessionStateError: If not authenticated.
+            SessionExpiredError: If Fidelity sends the account request to its
+                login page.
+            AccountPageChangedError: If the page or its account response no longer
+                has the shape pyfidelity reads.
+            AccountError: If the account list cannot be retrieved in another way,
+                as on an HTTP error.
+            BrowserError: If browser operations fail; BrowserTimeoutError when one
+                times out.
         """
         if not self.is_authenticated:
-            raise AuthenticationError("Cannot get account numbers: not authenticated")
+            raise SessionStateError("Cannot get account numbers: not authenticated")
         return await self.accounts.get_account_numbers()
 
     async def get_positions(self) -> dict[str, list[Position]]:
@@ -676,12 +693,17 @@ class FidelityAsyncClient:
             containing complete position data for each account.
 
         Raises:
-            AuthenticationError: If not authenticated.
+            SessionStateError: If not authenticated.
+            SessionExpiredError: If Fidelity sends the browser to its login page
+                during the download.
+            AccountPageChangedError: If the positions file lacks a column
+                pyfidelity reads.
             AccountError: If position data cannot be retrieved, downloaded, or parsed.
-            BrowserError: If browser operations fail during download.
+            BrowserError: If browser operations fail during download;
+                BrowserTimeoutError when one times out.
         """
         if not self.is_authenticated:
-            raise AuthenticationError("Cannot get positions: not authenticated")
+            raise SessionStateError("Cannot get positions: not authenticated")
         return await self.accounts.get_positions()
 
     # Trading methods
@@ -703,16 +725,22 @@ class FidelityAsyncClient:
             A copy of `order`, updated with execution details and timestamps.
 
         Raises:
-            AuthenticationError: If not authenticated.
-            TradingError: If trading operation fails (invalid order, insufficient funds,
-                restricted account, execution failure, etc), the trade ticket doesn't
-                list the account (`context["account_not_found"]`), or a market order is
-                for a stock under $1.00.
-            ValidationError: If order parameters are invalid.
-            BrowserError: If browser operations fail.
+            SessionStateError: If not authenticated.
+            ValidationError: If an order parameter is invalid, a limit order has no
+                limit price, or a market order is for a stock under $1.00.
+            SessionExpiredError: If Fidelity ended the session before the order was
+                submitted; nothing was placed.
+            OrderRejectedError: If Fidelity's preview refuses the order or shows a
+                foreign settlement fee.
+            TicketMismatchError: If the trade ticket doesn't list the account, or
+                the preview doesn't match the order or can't be read to check.
+            TradingError: If placing the order fails in another way.
+            BrowserError: If browser operations fail; BrowserTimeoutError when one
+                times out. With `dry=False` the order may have been placed: check
+                with Fidelity before any retry.
         """
         if not self.is_authenticated:
-            raise AuthenticationError("Cannot place order: not authenticated")
+            raise SessionStateError("Cannot place order: not authenticated")
 
         # The trading module updates the order it places; give it a copy.
         order = dataclasses.replace(order, created_at=order.created_at or datetime.now(UTC))
@@ -731,14 +759,17 @@ class FidelityAsyncClient:
             Current stock price as Decimal, with at least two decimal places.
 
         Raises:
-            AuthenticationError: If not authenticated, or if Fidelity sends a
-                request to its login page (context: session_validation_error).
-            TradingError: If unable to get a quote for the symbol, as
-                AsyncTradingModule.get_current_price() describes.
+            SessionStateError: If not authenticated.
             ValidationError: If the symbol is invalid.
-            BrowserError: If browser operations fail.
+            SessionExpiredError: If Fidelity sends a request to its login page.
+            TradingPageChangedError: If the trade ticket holds no CSRF token, or
+                the quote lacks a field pyfidelity reads.
+            TradingError: If Fidelity returns an error, a quote for another symbol
+                or no last price, or answers with an HTTP error.
+            BrowserError: If browser operations fail; BrowserTimeoutError when one
+                times out.
         """
         if not self.is_authenticated:
-            raise AuthenticationError("Cannot get current price: not authenticated")
+            raise SessionStateError("Cannot get current price: not authenticated")
 
         return await self.trading.get_current_price(symbol)

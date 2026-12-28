@@ -1,308 +1,80 @@
 # Exception Handling Guide
 
-This guide explains how to handle exceptions when using the Pyfidelity library.
+Which exception to catch when a pyfidelity call fails, and what to do about it.
 
-## Exception Hierarchy
+## Which exception to catch
 
-All Pyfidelity exceptions inherit from `FidelityAPIError`, making it easy to catch all library exceptions:
+Every exception pyfidelity raises is a `FidelityAPIError`, and each is imported from `pyfidelity`.
+A class nearer the bottom of the hierarchy says more: `SessionExpiredError` is also an
+`AuthenticationError`, so put the specific `except` first.
 
-```python
-from pyfidelity import FidelityAsyncClient, FidelityAPIError
+| What happened | Class to catch | What to do | Typed attributes |
+|---|---|---|---|
+| **Login and session** | | | |
+| Fidelity ended the session | `SessionExpiredError` | Log in again | |
+| There is no session to use or save: not logged in, no `session_file_path`, or no file there | `SessionStateError` | Log in, or set `session_file_path` | |
+| Wrong username or password | `InvalidCredentialsError` | Correct them before trying again | |
+| Fidelity is refusing logins | `RateLimitedError` | Stop; see [Rate Limiting](#rate-limiting) | |
+| Fidelity sent a code by SMS | `SMSCodeRequiredError` | Pass the code to `submit_2fa()` | |
+| Fidelity wants an authenticator app's code | `TOTPCodeRequiredError` | Pass the code to `submit_2fa()` | |
+| Fidelity sent a notification to its app | `AppNotificationRequiredError` | Approve it, then call `confirm_2fa()` | |
+| Any of these three, or a 2FA page pyfidelity doesn't know | `TwoFactorRequiredError` | Catch the three first; report a page that is none of them | |
+| Any other login or session failure | `AuthenticationError` | Read the message and `__cause__` | |
+| **Accounts** | | | |
+| An account page, response or positions file no longer has the shape pyfidelity reads | `AccountPageChangedError` | Don't retry; report it | |
+| Any other failure to read accounts, balances or positions, such as an HTTP error | `AccountError` | Read the message; an HTTP error may be an outage | |
+| **Orders and quotes** | | | |
+| Fidelity's preview refused the order, or showed a warning pyfidelity stops on; nothing was placed | `OrderRejectedError` | Act on `reason`; for `OrderRejection.OTHER`, read `fidelity_message` | `reason`, `fidelity_message` |
+| The ticket or its preview doesn't match the order, or can't be read to check; nothing was placed | `TicketMismatchError` | Check the account number and the order, then look at the ticket on Fidelity's site | |
+| A quote or trading page no longer has the shape pyfidelity reads | `TradingPageChangedError` | Don't retry; report it | |
+| Any other failure to quote a symbol or place an order | `TradingError` | Read the message; for an order, see [Placing an order](#placing-an-order) | |
+| **Input and browser** | | | |
+| pyfidelity refused the input; for an order, nothing was placed | `ValidationError` | Change the input | |
+| A page, a request or an element took too long; an element Fidelity renamed looks the same | `BrowserTimeoutError` | Retry a read; never an order automatically | |
+| Any other browser failure, such as no Camoufox browser installed | `BrowserError` | Read the message | |
+| Any of the page changes above | `PageChangedError` | Don't retry; report it | |
+| Anything pyfidelity raises | `FidelityAPIError` | Log it | |
 
-try:
-    async with FidelityAsyncClient() as client:
-        await client.login("username", "password")
-except FidelityAPIError as e:
-    print(f"Error: {e}")
-    print(f"Operation: {e.operation}")
-    print(f"Context: {e.context}")
-```
+`ValidationError` isn't a `ValueError`.
 
-## Main Exception Categories
+### What an exception holds
 
-### Authentication Exceptions
+- The typed attributes in the table are for your code to branch on.
+- `message`, `operation`, `context` and `timestamp`, on every exception, are for logs and bug
+  reports. The messages and the values of `operation` and `context` can change in any release.
+- `__cause__` is the exception that caused this one, if any.
+
+Account numbers are masked (`***5678`) and URLs have no query. In Fidelity's own text, every word
+that holds a digit is replaced by `#`, except the message code at its start. This covers what
+pyfidelity writes: a chained Playwright exception, which a traceback shows, keeps its own text.
+
+## Logging in
 
 ```python
 from pyfidelity import (
-    AuthenticationError,
-    TwoFactorRequiredError,
+    AppNotificationRequiredError,
+    InvalidCredentialsError,
+    RateLimitedError,
     SMSCodeRequiredError,
     TOTPCodeRequiredError,
-    AppNotificationRequiredError,
 )
 
 try:
-    await client.login("username", "password")
-except SMSCodeRequiredError:
-    # SMS verification needed
-    code = input("Enter SMS code: ")
-    await client.submit_2fa(code)
-except TOTPCodeRequiredError:
-    # TOTP app code needed
-    code = input("Enter TOTP code: ")
-    await client.submit_2fa(code)
+    await client.login(username, password)
+except (SMSCodeRequiredError, TOTPCodeRequiredError):
+    await client.submit_2fa(input("Enter the code: "))
 except AppNotificationRequiredError:
-    # App notification sent
-    print("Please approve the notification on your device")
-    await asyncio.sleep(10)
-    await client.confirm_2fa()
-except AuthenticationError as e:
-    # Other auth errors (wrong password, rate limit, etc.)
-    if e.context.get("rate_limited"):
-        print("Too many login attempts. Please wait.")
-    elif e.context.get("invalid_credentials"):
-        print("Invalid username or password")
-```
-
-### Trading Exceptions
-
-```python
-from pyfidelity import Order, TradingError
-
-try:
-    order = await client.place_order(
-        Order(
-            account_number="123456", symbol="AAPL", quantity=10, action="buy", order_type="market"
-        )
-    )
-except TradingError as e:
-    # Check specific error conditions via context
-    if e.context.get("insufficient_funds"):
-        print("Not enough money in account")
-    elif e.context.get("position_not_owned"):
-        print("Cannot sell - you don't own this stock")
-    elif e.context.get("account_restricted"):
-        print("Account is restricted from trading")
-    elif e.context.get("invalid_order"):
-        print(f"Order validation failed: {e.context.get('reason')}")
-    elif e.context.get("account_not_found"):
-        print("The trade ticket doesn't list this account")
-    else:
-        print(f"Trading error: {e}")
-```
-
-### Account Exceptions
-
-```python
-from pyfidelity import AccountError
-
-try:
-    accounts = await client.get_accounts()
-except AccountError as e:
-    print(f"Failed to retrieve accounts: {e}")
-    # Context provides additional details
-    if e.context.get("csv_parsing_error"):
-        print("Failed to parse account data")
-    elif e.context.get("field") in ("total_value", "available_cash"):
-        # Fidelity reported the balance as something other than an amount; text
-        # shows the value, or only its type for an object or list. A balance
-        # it reports without an amount does not raise: it is None.
-        print(f"Unreadable {e.context['field']}: {e.context['text']}")
-    elif e.context.get("balance_fields_missing"):
-        print("Fidelity's response has no balance field: its shape changed")
-    elif e.context.get("status_code", 0) >= 400:
-        print(f"Fidelity answered with HTTP {e.context['status_code']}")
-```
-
-To get every account instead, pass `allow_unreadable_balances=True` to `get_accounts()` or `get_simple_accounts()`. An unreadable balance is then `None`, and the account's `balance_errors` maps its field name to the `AccountError` that would have been raised. These still raise, with or without the option:
-
-- an HTTP error: `AccountError` with `status_code`;
-- a request that times out: `BrowserError` with `timeout`;
-- a request Fidelity sends to its login page: `AuthenticationError` (see [Session Expiration](#session-expiration));
-- a response in which no account has a balance field: `AccountError` with `balance_fields_missing`.
-
-An account whose balance details are not an object has no balance field, so the option covers it only when another account in the response has one.
-
-A balance Fidelity reports without an amount is also `None`, but has no entry in `balance_errors`:
-
-```python
-accounts = await client.get_accounts(allow_unreadable_balances=True)
-for account in accounts:
-    for field, error in account.balance_errors.items():
-        print(f"{account.account_number}: unreadable {field}: {error.context['text']}")
-```
-
-### Browser Exceptions
-
-```python
-from pyfidelity import BrowserError
-
-try:
-    await client.login("username", "password")
-except BrowserError as e:
-    # Browser automation failures
-    print(f"Browser error: {e}")
-    if e.context.get("timeout"):
-        print("Page load timeout - Fidelity might be slow")
-    elif e.context.get("not_initialized"):
-        print("Browser not started properly")
-```
-
-### Validation Exceptions
-
-```python
-from pyfidelity import Order, ValidationError
-
-try:
-    order = await client.place_order(
-        Order(
-            account_number="invalid",
-            symbol="",  # Empty symbol
-            quantity=-10,  # Negative quantity
-            action="buy",
-            order_type="market",
-        )
-    )
-except ValidationError as e:
-    print(f"Invalid input: {e}")
-    print(f"Field: {e.context.get('field')}")
-    print(f"Requirement: {e.context.get('requirement')}")
-```
-
-## Exception Context
-
-All exceptions include a `context` dictionary with additional information:
-
-```python
-from pyfidelity.exceptions import mask_account
-
-try:
-    await client.place_order(order)
-except TradingError as e:
-    # Access exception details
-    print(f"Message: {e.message}")
-    print(f"Operation: {e.operation}")
-    print(f"Timestamp: {e.timestamp}")
-
-    # Context provides specific error details
-    context = e.context
-    account = context.get("account_number")
-    print(f"Account: {mask_account(account) if account else None}")
-    print(f"Symbol: {context.get('symbol')}")
-    print(f"Insufficient funds: {context.get('insufficient_funds')}")
-```
-
-An exception's message shows an account number by its last four characters and a URL without its
-query, but `context` holds the full values. Before you log or display them, pass them through
-`mask_account()` and `url_without_query()` from `pyfidelity.exceptions`, which return them as the
-messages show them. The `BrowserError` from a failed `goto()` holds the URL you passed in
-`context["target_url"]`; pass it through `url_without_query()` too.
-
-## Exception Chaining
-
-Pyfidelity preserves the original exception chain for debugging:
-
-```python
-try:
-    await client.login("username", "password")
-except FidelityAPIError as e:
-    # Get the original exception if wrapped
-    original = e.original_exception
-    if original:
-        print(f"Caused by: {original}")
-
-    # Get full exception chain
-    chain = e.get_exception_chain()
-    for exc in chain:
-        print(f"- {type(exc).__name__}: {exc}")
-```
-
-## Best Practices
-
-### 1. Catch Specific Exceptions When Possible
-
-```python
-# Good - handles specific 2FA scenarios
-try:
-    await client.login(username, password)
-except SMSCodeRequiredError:
-    code = get_sms_code()
-    await client.submit_2fa(code)
-except TOTPCodeRequiredError:
-    code = get_totp_code()
-    await client.submit_2fa(code)
-except AuthenticationError as e:
-    handle_auth_error(e)
-
-# Less ideal - loses specificity
-try:
-    await client.login(username, password)
-except FidelityAPIError as e:
-    handle_any_error(e)
-```
-
-### 2. Use Context for Error Recovery
-
-```python
-async def place_order_with_retry(client, order, max_retries=3):
-    for attempt in range(max_retries):
-        try:
-            return await client.place_order(order)
-        except TradingError as e:
-            if e.context.get("insufficient_funds"):
-                # Can't retry this
-                raise
-            elif e.context.get("timeout"):
-                # Retry on timeout
-                if attempt < max_retries - 1:
-                    await asyncio.sleep(2**attempt)
-                    continue
-            raise
-```
-
-### 3. Log Exception Details
-
-```python
-import logging
-
-from pyfidelity.exceptions import mask_account
-
-try:
-    await client.place_order(order)
-except TradingError as e:
-    # The message is masked; context holds the full account number
-    account = e.context.get("account_number")
-    logging.error(
-        f"Trading failed: {e}",
-        extra={
-            "operation": e.operation,
-            "account": mask_account(account) if account else None,
-            "timestamp": e.timestamp.isoformat(),
-        },
-        exc_info=True,  # Include full traceback
-    )
-```
-
-### 4. Handle 2FA Flow Gracefully
-
-```python
-async def login_with_2fa(client, username, password):
-    """Login with automatic 2FA handling."""
+    input("Approve the notification on your device, then press Enter")
     try:
-        await client.login(username, password)
-        return True
-    except AppNotificationRequiredError:
-        print("Please approve the notification on your device...")
-        await asyncio.sleep(10)
-
-        try:
-            await client.confirm_2fa()
-            return True
-        except SMSCodeRequiredError:
-            # Fallback to SMS if app notification times out
-            code = input("Enter SMS code: ")
-            await client.submit_2fa(code)
-            return True
-    except (SMSCodeRequiredError, TOTPCodeRequiredError) as e:
-        code = input(f"Enter {e.context.get('2fa_type', '2FA')} code: ")
-        await client.submit_2fa(code)
-        return True
-    except AuthenticationError as e:
-        print(f"Login failed: {e}")
-        return False
+        await client.confirm_2fa()
+    except SMSCodeRequiredError:
+        # Not approved in time: Fidelity sent a code by SMS instead.
+        await client.submit_2fa(input("Enter the code: "))
+except InvalidCredentialsError:
+    print("Wrong username or password")
+except RateLimitedError:
+    print("Fidelity is refusing logins: stop, and try again by hand another day")
 ```
-
-## Common Error Scenarios
 
 ### Rate Limiting
 
@@ -318,109 +90,127 @@ saves the cookies Fidelity rotated during the run, so the client stays a device
 Fidelity has seen before.
 
 ```python
-client = await FidelityAsyncClient.open(session_file_path=session_file)
-if not await client.load_session():
+from pyfidelity import FidelityAsyncClient, SessionExpiredError, SessionStateError
+
+async with FidelityAsyncClient(session_file_path="session.json") as client:
     try:
+        await client.load_session()
+    except (SessionExpiredError, SessionStateError):
+        # A 2FA or RateLimitedError from here reaches the caller.
         await client.login(username, password, save_session=True)
-    except AuthenticationError as e:
-        if e.context.get("rate_limited"):
-            # Stop here; retry manually after the block lifts, not in a loop.
-            raise
 ```
 
 ### Session Expiration
 
+`get_accounts()`, `get_simple_accounts()`, `get_account_numbers()`, `get_positions()`,
+`get_current_price()` and `place_order()` raise `SessionExpiredError` when Fidelity sends the browser
+or a request to its login page. From `place_order()` it means that nothing was placed: a failure from
+the Place Order click on is never reported as an expired session. `load_session()` and
+`validate_session()` raise it when Fidelity no longer accepts the session.
+
+An HTTP error, 401 and 403 included, is an `AccountError` or a `TradingError` instead.
+
+## Reading accounts
+
+Retry a read that timed out, and nothing else:
+
 ```python
+from pyfidelity import BrowserTimeoutError
+
+
+async def read_accounts(client, attempts=3):
+    for attempt in range(1, attempts + 1):
+        try:
+            return await client.get_simple_accounts()
+        except BrowserTimeoutError:
+            if attempt == attempts:
+                raise
+```
+
+Report a page that changed:
+
+```python
+from pyfidelity import PageChangedError
+
 try:
     accounts = await client.get_accounts()
-except AuthenticationError as e:
-    if e.context.get("session_validation_error"):
-        # Session expired, need to re-login
-        await client.login(username, password)
-        accounts = await client.get_accounts()
+except PageChangedError as e:
+    print(f"Fidelity changed a page; pyfidelity needs an update: {e}")
+    raise
 ```
 
-`get_accounts()`, `get_simple_accounts()`, `get_account_numbers()` and `get_current_price()` raise `AuthenticationError` when the request they make ends on Fidelity's login page. An HTTP error, 401 and 403 included, raises `AccountError` or `TradingError` with `status_code` instead.
+### Unreadable balances
 
-### Order Validation
+A balance Fidelity reports as something other than an amount raises `AccountPageChangedError`,
+which names the balance and the kind of value found, never the value. To get every account
+instead, pass `allow_unreadable_balances=True` to `get_accounts()` or `get_simple_accounts()`. The
+unreadable balance is then `None`, and the account's `balance_errors` maps its field name to the
+error that would have been raised:
 
 ```python
-try:
-    order = await client.place_order(
-        Order(
-            account_number=account,
-            symbol=symbol,
-            quantity=qty,
-            action="buy",
-            order_type="limit",
-            limit_price=None,  # Oops, forgot price
-        )
-    )
-except TradingError as e:
-    if e.context.get("invalid_order"):
-        reason = e.context.get("reason")
-        if reason == "missing_limit_price":
-            # Retry with price
-            order = await client.place_order(
-                Order(
-                    account_number=account,
-                    symbol=symbol,
-                    quantity=qty,
-                    action="buy",
-                    order_type="limit",
-                    limit_price=100.00,
-                )
-            )
+accounts = await client.get_accounts(allow_unreadable_balances=True)
+for account in accounts:
+    for field, error in account.balance_errors.items():
+        print(f"Unreadable {field}: {error}")
 ```
 
-## Exception Reference
+A balance Fidelity reports without an amount is also `None`, but has no entry in `balance_errors`.
 
-| Exception | When Raised | Key Context Fields |
-|-----------|------------|-------------------|
-| **AuthenticationError** | Login failures, session issues | `invalid_credentials`, `rate_limited`, `session_validation_error` |
-| **TwoFactorRequiredError** | 2FA needed (base class) | `2fa_required`, `2fa_type` |
-| **SMSCodeRequiredError** | SMS verification needed | `2fa_type: "sms"` |
-| **TOTPCodeRequiredError** | TOTP app code needed | `2fa_type: "totp"` |
-| **AppNotificationRequiredError** | App approval needed | `2fa_type: "app_notification"` |
-| **TradingError** | Order/trading failures, quotes Fidelity doesn't return | `insufficient_funds`, `position_not_owned`, `account_restricted`, `invalid_order`, `symbol`, `quoted_symbol`, `error_code`, `error_text`, `last_price`, `status_code`, `csurf_token_missing`, `account_not_found` |
-| **AccountError** | Account data retrieval issues, unreadable balances | `account_number`, `not_found`, `access_denied`, `field`, `text`, `status_code`, `csrf_token_missing`, `balance_fields_missing` |
-| **BrowserError** | Browser automation failures, including no usable Camoufox browser fetched (none, or an outdated one) | `url`, `target_url`, `selector`, `timeout`, `not_initialized`, `already_open`, `browser_not_fetched`, `off_origin` |
-| **ValidationError** | Input validation failures | `field`, `value`, `requirement` |
-| **NetworkError** | Network/connection issues | `status_code`, `url` |
-| **ConfigurationError** | Configuration problems | Various config-specific fields |
+With or without the option, a failed request still raises, and so does a response in which no
+account has a balance field (`AccountPageChangedError`). An account whose balance details are not an
+object has no balance field, so the option covers it only when another account in the response has
+one.
 
-## Debugging Tips
+## Placing an order
 
-1. **Enable debug logging** to see full exception details:
+Don't retry `place_order()` automatically. With `dry=False`, a failure after the Place Order click
+is a `BrowserError`, as one before it is, and the order may have been placed: check your orders on
+Fidelity's site before you place it again. After a `ValidationError`, a `SessionExpiredError`, an
+`OrderRejectedError` or a `TicketMismatchError`, nothing was placed.
 
-   ```python
-   import logging
+```python
+from decimal import Decimal
 
-   logging.basicConfig(level=logging.DEBUG)
-   ```
+from pyfidelity import (
+    BrowserError,
+    Order,
+    OrderAction,
+    OrderRejectedError,
+    OrderRejection,
+    OrderType,
+    SessionExpiredError,
+    TicketMismatchError,
+    ValidationError,
+)
 
-2. **Access the full exception chain** for root cause analysis:
+order = Order(
+    account_number="Z12345678",
+    symbol="AAPL",
+    quantity=Decimal(10),
+    action=OrderAction.BUY,
+    order_type=OrderType.LIMIT,
+    limit_price=Decimal("150.00"),
+)
 
-   ```python
-   except FidelityAPIError as e:
-       for exc in e.get_exception_chain():
-           print(f"{type(exc).__name__}: {exc}")
-   ```
+try:
+    await client.place_order(order)
+except ValidationError as e:
+    print(f"Fix the order: {e}")
+except SessionExpiredError:
+    print("Nothing was placed: log in again before you place the order")
+except OrderRejectedError as e:
+    if e.reason is OrderRejection.INSUFFICIENT_FUNDS:
+        print("Not enough money in the account")
+    else:
+        print(f"Fidelity refused the order: {e.fidelity_message or e}")
+except TicketMismatchError as e:
+    print(f"The ticket doesn't match the order: {e}")
+except BrowserError:
+    print("Check your orders on Fidelity's site before placing this one again")
+    raise
+```
 
-3. **Check context for specific error conditions** rather than parsing messages:
-
-   ```python
-   # Good
-   if e.context.get("insufficient_funds"):
-       handle_insufficient_funds()
-
-   # Avoid
-   if "insufficient funds" in str(e):
-       handle_insufficient_funds()
-   ```
-
-4. **Use exception timestamps** for correlating with logs:
-
-   ```python
-   except FidelityAPIError as e:
-       print(f"Error at {e.timestamp.isoformat()}: {e}")
+`reason` is one of `INSUFFICIENT_FUNDS`, `POSITION_NOT_OWNED`, `CONFLICTING_ORDER`,
+`ACCOUNT_RESTRICTED`, `FOREIGN_SETTLEMENT_FEE` and `OTHER`. A later release may add a value, so
+handle one you don't know as you handle `OTHER`. `fidelity_message` is what Fidelity's dialog said;
+it is `None` when pyfidelity recognised the refusal without reading the dialog.

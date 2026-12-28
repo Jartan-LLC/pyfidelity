@@ -9,7 +9,7 @@ from decimal import Decimal
 from enum import Enum
 from typing import Any
 
-from pyfidelity.exceptions import ACCOUNT_SUFFIX_LENGTH
+from pyfidelity.exceptions import mask_account
 
 
 class OrderAction(Enum):
@@ -59,11 +59,7 @@ class Order:
             "quantity": str(self.quantity),  # Convert Decimal to string
             "action": self.action.value,
             "order_type": self.order_type.value,
-            "account_suffix": (
-                self.account_number[-ACCOUNT_SUFFIX_LENGTH:]
-                if self.account_number and len(self.account_number) > ACCOUNT_SUFFIX_LENGTH
-                else self.account_number
-            ),
+            "account_suffix": mask_account(self.account_number),
             "dry": self.dry,
             "limit_price": str(self.limit_price) if self.limit_price else None,
             "executed": self.executed,

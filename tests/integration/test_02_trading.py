@@ -10,12 +10,13 @@ from decimal import Decimal
 import pytest
 
 from pyfidelity import (
-    AuthenticationError,
     FidelityAsyncClient,
     Order,
     OrderAction,
+    OrderRejectedError,
+    OrderRejection,
     OrderType,
-    TradingError,
+    SessionStateError,
     ValidationError,
 )
 
@@ -107,17 +108,15 @@ async def test_place_order_market_sell(
                 dry=dry_mode,
             )
         )
-    except TradingError as e:
-        # Check for specific trading errors via context
-        if e.context.get("position_not_owned"):
+    except OrderRejectedError as e:
+        if e.reason is OrderRejection.POSITION_NOT_OWNED:
             # In the case of dry mode, where the account didn't purchase the test stock in the prior buy test,
             # this error raising would be correct, thus this test passes.
             if dry_mode:
                 return
             raise
-        if e.context.get("conflicting_order"):
+        if e.reason is OrderRejection.CONFLICTING_ORDER:
             return
-        # Re-raise other trading errors
         raise
 
     # Validate order structure
@@ -200,17 +199,15 @@ async def test_place_order_limit_sell(
                 dry=dry_mode,
             )
         )
-    except TradingError as e:
-        # Check for specific trading errors via context
-        if e.context.get("position_not_owned"):
+    except OrderRejectedError as e:
+        if e.reason is OrderRejection.POSITION_NOT_OWNED:
             # In the case of dry mode, where the account didn't purchase the test stock in the prior buy test,
             # this error raising would be correct, thus this test passes.
             if dry_mode:
                 return
             raise
-        if e.context.get("conflicting_order"):
+        if e.reason is OrderRejection.CONFLICTING_ORDER:
             return
-        # Re-raise other trading errors
         raise
 
     # Validate order structure
@@ -267,7 +264,7 @@ async def test_place_order_penny_stock_market_order_is_refused(
     )
 
     # This test only runs in dry mode for safety
-    with pytest.raises(TradingError, match="limit order") as exc_info:
+    with pytest.raises(ValidationError, match="limit order") as exc_info:
         await client.place_order(
             Order(
                 account_number=test_account_number,
@@ -329,7 +326,7 @@ async def test_order_validation_errors(
     # This test only runs in dry mode for safety
 
     # Test invalid symbol
-    with pytest.raises((ValidationError, TradingError)):
+    with pytest.raises(ValidationError):
         await client.place_order(
             Order(
                 account_number=test_account_number,
@@ -342,7 +339,7 @@ async def test_order_validation_errors(
         )
 
     # Test invalid quantity
-    with pytest.raises((ValidationError, TradingError)):
+    with pytest.raises(ValidationError):
         await client.place_order(
             Order(
                 account_number=test_account_number,
@@ -355,7 +352,7 @@ async def test_order_validation_errors(
         )
 
     # Test invalid account number
-    with pytest.raises((ValidationError, TradingError)):
+    with pytest.raises(ValidationError):
         await client.place_order(
             Order(
                 account_number="",  # Empty account number
@@ -379,8 +376,8 @@ async def test_limit_order_requires_price(
     """Test that limit orders require a limit price. (Dry mode only)"""
     # This test only runs in dry mode for safety
 
-    # Test limit order without price should raise error (now caught as TradingError)
-    with pytest.raises(TradingError) as exc_info:
+    # Test limit order without price should raise error
+    with pytest.raises(ValidationError, match="limit_price"):
         await client.place_order(
             Order(
                 account_number=test_account_number,
@@ -392,9 +389,6 @@ async def test_limit_order_requires_price(
                 dry=True,
             )
         )
-
-    # Verify it's specifically an invalid order error
-    assert exc_info.value.context.get("invalid_order"), "Should be an invalid order error"
 
     # Test limit order with price should work - use current price - small increment for buy
     limit_price = test_ticker_price - Decimal("0.01")
@@ -431,7 +425,7 @@ async def test_authentication_required(
         assert not unauthenticated_client.is_authenticated, "Client should not be authenticated"
 
         # Test that placing an order without authentication raises an error
-        with pytest.raises(AuthenticationError):
+        with pytest.raises(SessionStateError):
             await unauthenticated_client.place_order(
                 Order(
                     account_number=test_account_number,
