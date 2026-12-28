@@ -884,7 +884,7 @@ async def test_the_quote_service_is_asked_from_the_page_the_ticket_is_on(
 @pytest.mark.parametrize(
     ("quote_service", "error_class", "match"),
     [
-        (quote_of("OTHER"), TradingError, "a quote for 'OTHER'"),
+        (quote_of("OTHER"), TradingError, "a quote for another symbol: 'OTHER'"),
         ({"SYMBOL": "NOK"}, TradingPageChangedError, "no STATUS.ERROR_CODE"),
         (503, TradingError, "HTTP 503"),
     ],

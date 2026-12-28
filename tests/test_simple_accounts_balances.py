@@ -1077,7 +1077,7 @@ async def test_accounts_tell_positions_not_read_from_none_held(caplog: pytest.Lo
     }
     (left_out,) = [r for r in caplog.records if "left out" in r.getMessage()]
     assert left_out.levelno == logging.DEBUG
-    assert left_out.getMessage().endswith("lacks=1")
+    assert left_out.getMessage().endswith("account list: 1")
     assert "Z99999999" not in caplog.text
 
 

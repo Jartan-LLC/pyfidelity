@@ -65,9 +65,8 @@ async def enter_order(
 ) -> EnteredOrder:
     """Fill the open, empty trade ticket with `order`, up to but not including Preview.
 
-    Every order is a Day order. Every value is chosen or typed whole, read back from the ticket
-    before the next one is set, and read again after the last. Whatever can't be confirmed
-    raises. Preview is never clicked, so an error means that nothing was placed.
+    Every order is a Day order. A value the ticket doesn't confirm raises, and so does one that
+    a later field changed. Preview is never clicked, so an error means that nothing was placed.
 
     Args:
         browser: Browser whose page is the trade ticket.
@@ -83,7 +82,7 @@ async def enter_order(
         SymbolNotFoundError: If neither the ticket nor the quote service knows the symbol.
         TicketMismatchError: If the ticket doesn't offer or show a value of the order, or
             what it shows can't be read.
-        TradingPageChangedError: If the quote service's answer about the symbol no longer has
+        TradingPageChangedError: If the quote service's answer about the symbol doesn't have
             the shape pyfidelity reads.
         TradingError: If the ticket shows no price for the symbol, or the quote service
             gives no usable answer about it.

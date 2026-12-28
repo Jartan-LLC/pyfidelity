@@ -24,12 +24,10 @@ class Account:
         account_number: The number, as Fidelity lists it.
         account_name: The name Fidelity shows, in Fidelity's casing: the nickname, if the user
             set one. "" if Fidelity gives none.
-        total_value: The account's total value (Fidelity's `totalAcctVal`). Negative if
-            Fidelity reports it so.
-        cash_available_to_withdraw: Cash that can leave the account now (Fidelity's
-            `totalAcctCashToWithdraw`). This isn't buying power: it can be lower than the cash
-            available to trade.
-        balances_as_of: The time Fidelity gives for the balances (its `asOfDateTime`), in UTC.
+        total_value: The account's total value. Negative if Fidelity reports it so.
+        cash_available_to_withdraw: Cash that can leave the account now. This isn't buying
+            power: it can be lower than the cash available to trade.
+        balances_as_of: The time Fidelity gives for the balances, in UTC.
             None if the response has no such time, or it isn't one.
         positions: The holdings the positions download lists for the account; [] when it lists
             none. None when they weren't read: in accounts from `get_simple_accounts()`, and in

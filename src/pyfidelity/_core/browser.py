@@ -208,10 +208,9 @@ class AsyncBrowserManager:
                 Camoufox has no usable browser to launch or Firefox does not know the settings'
                 time zone.
         """
-        # If browser already started raise error
         if self.is_open:
             raise BrowserError(
-                "A browser is already opened for this client",
+                "A browser is already open. Call close() before starting another.",
                 operation="start",
                 context={"already_open": True},
             )
@@ -303,7 +302,7 @@ class AsyncBrowserManager:
         """
         if not self.page:
             raise BrowserError(
-                "Browser not initialized",
+                "No browser is open. Log in or load a session first.",
                 operation="goto",
                 context={"not_initialized": True},
             )
@@ -320,7 +319,7 @@ class AsyncBrowserManager:
         """
         if not self.page:
             raise BrowserError(
-                "Browser not initialized",
+                "No browser is open. Log in or load a session first.",
                 operation="_wait_for_fidelity_loading",
                 context={"not_initialized": True},
             )
@@ -355,7 +354,7 @@ class AsyncBrowserManager:
         """
         if not self.page:
             raise BrowserError(
-                "Browser not initialized",
+                "No browser is open. Log in or load a session first.",
                 operation="wait_for_loading",
                 context={"not_initialized": True},
             )
@@ -386,7 +385,7 @@ class AsyncBrowserManager:
         """
         if not self.page:
             raise BrowserError(
-                "Browser not initialized",
+                "No browser is open. Log in or load a session first.",
                 operation="wait_for_selector",
                 context={"not_initialized": True},
             )
@@ -413,7 +412,7 @@ class AsyncBrowserManager:
         """
         if not self.page:
             raise BrowserError(
-                "Browser not initialized",
+                "No browser is open. Log in or load a session first.",
                 operation="click",
                 context={"not_initialized": True},
             )
@@ -440,7 +439,7 @@ class AsyncBrowserManager:
         """
         if not self.page:
             raise BrowserError(
-                "Browser not initialized",
+                "No browser is open. Log in or load a session first.",
                 operation="fill",
                 context={"not_initialized": True},
             )
@@ -478,7 +477,7 @@ class AsyncBrowserManager:
         """
         if not self.page:
             raise BrowserError(
-                "Browser not initialized",
+                "No browser is open. Log in or load a session first.",
                 operation="type_text",
                 context={"not_initialized": True},
             )
@@ -509,7 +508,7 @@ class AsyncBrowserManager:
         """
         if not self.page:
             raise BrowserError(
-                "Browser not initialized",
+                "No browser is open. Log in or load a session first.",
                 operation="get_text",
                 context={"not_initialized": True},
             )
@@ -534,7 +533,7 @@ class AsyncBrowserManager:
         """
         if not self.page:
             raise BrowserError(
-                "Browser not initialized",
+                "No browser is open. Log in or load a session first.",
                 operation="select_option",
                 context={"not_initialized": True},
             )
@@ -561,7 +560,7 @@ class AsyncBrowserManager:
         """
         if not self.page:
             raise BrowserError(
-                "Browser not initialized",
+                "No browser is open. Log in or load a session first.",
                 operation="locator",
                 context={"not_initialized": True},
             )
@@ -583,7 +582,7 @@ class AsyncBrowserManager:
         """
         if not self.page:
             raise BrowserError(
-                "Browser not initialized",
+                "No browser is open. Log in or load a session first.",
                 operation="select",
                 context={"not_initialized": True},
             )
@@ -605,7 +604,7 @@ class AsyncBrowserManager:
         """
         if not self.page:
             raise BrowserError(
-                "Browser not initialized",
+                "No browser is open. Log in or load a session first.",
                 operation="select_all",
                 context={"not_initialized": True},
             )
@@ -624,7 +623,7 @@ class AsyncBrowserManager:
         """
         if not self.page:
             raise BrowserError(
-                "Browser not initialized",
+                "No browser is open. Log in or load a session first.",
                 operation="press_key",
                 context={"not_initialized": True},
             )
@@ -665,7 +664,7 @@ class AsyncBrowserManager:
         """
         if not self.page:
             raise BrowserError(
-                "Browser not initialized",
+                "No browser is open. Log in or load a session first.",
                 operation="expect_download",
                 context={"not_initialized": True},
             )
@@ -697,7 +696,7 @@ class AsyncBrowserManager:
         """
         if not self.page:
             raise BrowserError(
-                "Browser not initialized",
+                "No browser is open. Log in or load a session first.",
                 operation="is_checked",
                 context={"not_initialized": True},
             )
@@ -720,7 +719,7 @@ class AsyncBrowserManager:
         """
         if not self.page:
             raise BrowserError(
-                "Browser not initialized",
+                "No browser is open. Log in or load a session first.",
                 operation="is_visible",
                 context={"not_initialized": True},
             )
@@ -739,7 +738,7 @@ class AsyncBrowserManager:
         """
         if not self.page:
             raise BrowserError(
-                "Browser not initialized",
+                "No browser is open. Log in or load a session first.",
                 operation="reload_page",
                 context={"not_initialized": True},
             )
@@ -759,7 +758,7 @@ class AsyncBrowserManager:
         """
         if not self.page:
             raise BrowserError(
-                "Browser not initialized",
+                "No browser is open. Log in or load a session first.",
                 operation="get_page_content",
                 context={"not_initialized": True},
             )
@@ -782,7 +781,7 @@ class AsyncBrowserManager:
         """
         if not self.page:
             raise BrowserError(
-                "Browser not initialized",
+                "No browser is open. Log in or load a session first.",
                 operation="get_by_label",
                 context={"not_initialized": True},
             )
@@ -805,7 +804,7 @@ class AsyncBrowserManager:
         """
         if not self.page:
             raise BrowserError(
-                "Browser not initialized",
+                "No browser is open. Log in or load a session first.",
                 operation="get_by_text",
                 context={"not_initialized": True},
             )
@@ -824,7 +823,7 @@ class AsyncBrowserManager:
         """
         if not self.context:
             raise BrowserError(
-                "Browser not initialized",
+                "No browser is open. Log in or load a session first.",
                 operation="get_cookies",
                 context={"not_initialized": True},
             )
@@ -844,7 +843,7 @@ class AsyncBrowserManager:
         """
         if not self.context:
             raise BrowserError(
-                "Browser not initialized",
+                "No browser is open. Log in or load a session first.",
                 operation="get_state",
                 context={"not_initialized": True},
             )
@@ -861,7 +860,7 @@ class AsyncBrowserManager:
         """
         if not self.page:
             raise BrowserError(
-                "Browser not initialized",
+                "No browser is open. Log in or load a session first.",
                 operation="get_url",
                 context={"not_initialized": True},
             )

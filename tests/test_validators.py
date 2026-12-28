@@ -109,7 +109,7 @@ def test_a_dollar_sign_may_stand_before_a_price_only(text: str, number: str) -> 
 
 def test_a_million_is_a_quantity_and_above_the_highest_price() -> None:
     assert validate_quantity("1,000,000") == Decimal(1000000)
-    with pytest.raises(ValidationError, match="exceeds maximum"):
+    with pytest.raises(ValidationError, match="at most 100,000"):
         validate_price("1,000,000")
 
 

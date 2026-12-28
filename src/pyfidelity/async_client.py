@@ -158,7 +158,6 @@ class FidelityAsyncClient:
         # it again, so cookies Fidelity rotated during the run are kept.
         self._keep_session = False
 
-        # Initialize browser
         self._browser = AsyncBrowserManager(
             ClientSettings(
                 headless=headless,
@@ -207,11 +206,9 @@ class FidelityAsyncClient:
         thus tried once more. After clear_session(), or once a login with
         save_session=False has gone through, nothing is written until the session is
         saved or restored again.
-        A save that fails here is logged as a warning.
-
-        Fidelity rotates device and bot-check cookies during a visit; a real
-        browser keeps the new ones, and reusing stale ones makes the next login
-        look less familiar.
+        A save that fails here is logged as a warning. Saving on close keeps the
+        cookies Fidelity changes during a visit; a login with stale ones looks less
+        familiar to Fidelity.
 
         Raises:
             BrowserError: If closing the browser fails.
@@ -231,8 +228,6 @@ class FidelityAsyncClient:
                 # Saving is best-effort: it must not stop the browser closing
                 # or replace an exception the caller is already handling.
                 logger.warning("Could not save session on close: %s", type(e).__name__)
-
-    # Authentication methods
 
     async def login(
         self,
@@ -500,8 +495,6 @@ class FidelityAsyncClient:
         """
         return self._session_file.path if self._session_file else None
 
-    # Session management methods
-
     async def _login_device(self) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
         """Get the device a login should present: its cookies and fingerprint.
 
@@ -574,9 +567,9 @@ class FidelityAsyncClient:
         Returns:
             True if the saved session is restored and logged in. False if there
             is no saved login to use, so log in: either there is no session file,
-            as on a first run, which changes nothing in the client; or Fidelity no
-            longer accepts the session, which leaves the client logged out with
-            its browser closed.
+            as on a first run, which changes nothing in the client; or Fidelity
+            has ended the session, which leaves the client logged out with its
+            browser closed.
 
         Raises:
             SessionStateError: If there is no session_file_path, or the file can't
@@ -625,8 +618,6 @@ class FidelityAsyncClient:
         self._keep_session = False
         await self._session_file.delete()
 
-    # Account methods
-
     async def get_accounts(self, *, allow_unreadable_balances: bool = False) -> list[Account]:
         """Get every account with its balances and positions.
 
@@ -639,9 +630,9 @@ class FidelityAsyncClient:
                 the account's balance_errors maps its field name to the
                 AccountPageChangedError that would have been raised. It does not cover a
                 failed request, or a response in which no account has a
-                balance field, which raise either way. A balanceDetail that is
-                not an object has no balance field, so the option covers it
-                only when another account in the response has one.
+                balance field, which raise either way. An account whose balance
+                data can't be read at all has no balance field, so the option
+                covers it only when another account in the response has one.
 
         Returns:
             Every account, in no guaranteed order. An account's positions are the
@@ -654,7 +645,7 @@ class FidelityAsyncClient:
             SessionStateError: If not authenticated.
             SessionExpiredError: If Fidelity sends the account request or the
                 positions download to its login page.
-            AccountPageChangedError: If a page, response or file no longer has the
+            AccountPageChangedError: If a page, response or file doesn't have the
                 shape pyfidelity reads: among others, when no account has a
                 balance field, or, unless allow_unreadable_balances is True, when
                 an account's total value or cash available to withdraw is
@@ -692,8 +683,8 @@ class FidelityAsyncClient:
             SessionStateError: If not authenticated.
             SessionExpiredError: If Fidelity sends the account request to its
                 login page.
-            AccountPageChangedError: If the page or its account response no longer
-                has the shape pyfidelity reads: among others, when no account has
+            AccountPageChangedError: If the page or its account response doesn't
+                have the shape pyfidelity reads: among others, when no account has
                 a balance field, or, unless allow_unreadable_balances is True,
                 when an account's total value or cash available to withdraw is
                 something other than a finite amount.
@@ -718,8 +709,8 @@ class FidelityAsyncClient:
             SessionStateError: If not authenticated.
             SessionExpiredError: If Fidelity sends the account request to its
                 login page.
-            AccountPageChangedError: If the page or its account response no longer
-                has the shape pyfidelity reads.
+            AccountPageChangedError: If the page or its account response doesn't
+                have the shape pyfidelity reads.
             AccountError: If the account list cannot be retrieved in another way,
                 as on an HTTP error.
             BrowserTimeoutError: If a browser operation times out.
@@ -746,16 +737,13 @@ class FidelityAsyncClient:
             AccountPageChangedError: If the positions file lacks a column
                 pyfidelity reads.
             AccountError: If the download fails, is empty or holds no rows, or a
-                position's row in it is cut off or its values may have moved a column,
-                as an unquoted comma in an amount moves them.
+                position's row in it is damaged.
             BrowserTimeoutError: If a browser operation times out during the download.
             BrowserError: If browser operations fail in another way during the download.
         """
         if not self.is_authenticated:
             raise SessionStateError("Cannot get positions: not authenticated")
         return await self._accounts.get_positions()
-
-    # Trading methods
 
     async def place_order(self, order: Order) -> OrderResult:
         """Place an order at Fidelity, or only preview it if its `dry` is True.
@@ -797,7 +785,7 @@ class FidelityAsyncClient:
                 order, doesn't show one of its fields or never appears. Nothing was
                 placed.
             TradingPageChangedError: If the trade ticket doesn't accept the symbol, and
-                what Fidelity's quote service says about it no longer has the shape
+                what Fidelity's quote service says about it doesn't have the shape
                 pyfidelity reads. Nothing was placed.
             TradingError: If Fidelity shows no price for the symbol, or placing the
                 order fails in another way. Nothing was placed.
@@ -837,8 +825,8 @@ class FidelityAsyncClient:
             SessionStateError: If not authenticated.
             ValidationError: If the symbol is invalid.
             SessionExpiredError: If Fidelity sends a request to its login page.
-            TradingPageChangedError: If the trade ticket holds no CSRF token, or
-                the quote lacks a field pyfidelity reads.
+            TradingPageChangedError: If the trade ticket or the quote doesn't have
+                the shape pyfidelity reads.
             TradingError: If Fidelity returns an error, a quote for another symbol
                 or no last price, or answers with an HTTP error or a body that
                 isn't JSON.

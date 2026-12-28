@@ -75,7 +75,7 @@ def _quote_data(quote: dict[str, object], symbol: str) -> dict[str, object]:
         )
     if quoted_symbol != symbol:
         raise TradingError(
-            f"Fidelity returned a quote for {quoted_symbol!r}",
+            f"Fidelity returned a quote for another symbol: {quoted_symbol!r}",
             operation=_GET_CURRENT_PRICE,
             context={"symbol": symbol, "quoted_symbol": quoted_symbol},
         )
@@ -92,8 +92,7 @@ def _quote_data(quote: dict[str, object], symbol: str) -> dict[str, object]:
 def _last_price(quote_data: dict[str, object], symbol: str) -> Decimal:
     """Read the last price from the QUOTE_DATA _quote_data() returns.
 
-    Fidelity may have no price for a symbol, so only a quote without the field means that the
-    response changed.
+    Fidelity may have no price for a symbol, so only a quote without the field is a page change.
     """
     if "LAST_PRICE" not in quote_data:
         raise TradingPageChangedError(
@@ -155,9 +154,9 @@ class AsyncTradingModule:
             order: The order to preview or place.
 
         Returns:
-            What was done, with `order` as its `request` and apart from it what went on
-            the trade ticket. Its `confirmation_number` is None for a dry order, and for
-            a placed one if the page showed no number that can be told for certain.
+            What was done: `order` as its `request`, and what went on the trade ticket.
+            Its `confirmation_number` is None for a dry order, and for a placed one if
+            the page showed no number that can be told for certain.
 
         Raises:
             ValidationError: If an order parameter is invalid, a limit order has no
@@ -174,9 +173,9 @@ class AsyncTradingModule:
                 the ticket or its preview, for a dry order too, differs from the
                 order, doesn't show one of its fields or never appears. Nothing was
                 placed.
-            TradingPageChangedError: If the ticket doesn't accept the symbol, and the quote
-                service, asked about it, no longer answers in the shape pyfidelity reads.
-                Nothing was placed.
+            TradingPageChangedError: If the ticket doesn't accept the symbol and the quote
+                service's answer about it doesn't have the shape pyfidelity reads. Nothing
+                was placed.
             TradingError: If Fidelity shows no price for the symbol, or placing the
                 order fails in another way. Nothing was placed.
             BrowserTimeoutError: If a browser operation times out or something never appears on
@@ -228,7 +227,7 @@ class AsyncTradingModule:
         # Validate dry at runtime too: a truthy non-bool (e.g. "false") must not
         # reach a live order.
         if not isinstance(order.dry, bool):  # pyright: ignore[reportUnnecessaryIsInstance]
-            raise ValidationError(f"Invalid dry: {order.dry}")
+            raise ValidationError(f"Invalid dry: {order.dry}; use True or False")
 
         limit_price = order.limit_price
         if order.order_type == OrderType.LIMIT:
@@ -303,7 +302,7 @@ class AsyncTradingModule:
         except asyncio.CancelledError:
             logger.warning(
                 "place_order() was cancelled after the Place Order click: the order may have "
-                "been placed",
+                "been placed; check the account's orders before placing it again",
                 extra={"context": {"order": order_details}},
             )
             raise
@@ -381,8 +380,8 @@ class AsyncTradingModule:
             ValidationError: If the symbol is invalid.
             SessionExpiredError: If Fidelity sends the summary page it opens,
                 or a request for the quote, to its login page.
-            TradingPageChangedError: If the trade ticket holds no CSRF token, or
-                the quote lacks a field pyfidelity reads.
+            TradingPageChangedError: If the trade ticket or the quote doesn't have
+                the shape pyfidelity reads.
             TradingError: If Fidelity returns an error, a quote for another
                 symbol or no last price, or answers with an HTTP error or a body
                 that is not JSON.

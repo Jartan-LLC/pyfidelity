@@ -175,7 +175,7 @@ async def test_a_page_with_neither_button_nor_modal_stops_the_order(
     preview = preview_html(ROWS).replace(PLACE_ORDER_BUTTON, "")
     async with filled_ticket(manager, HIDDEN_NAV_OVERLAYS + preview, element_timeout_ms=1500):
         with stops(
-            TicketMismatchError, "^Order preview failed - no place order button found$"
+            TicketMismatchError, "^The order preview never showed a Place Order button or an error$"
         ) as excinfo:
             await check_preview(manager, LIMIT)
 

@@ -199,7 +199,7 @@ def _encoded(session: SessionData) -> dict[str, object]:
 
 
 def _decoded(text: str) -> SessionData:
-    """Read the file's text. Keys it doesn't know are ignored, as 4.0.0-rc.1 wrote some.
+    """Read the file's text, ignoring keys it doesn't know, which some saved files hold.
 
     Text that is no session file raises ValueError or TypeError, for _failures_converted().
     """

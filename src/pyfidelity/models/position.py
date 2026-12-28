@@ -11,8 +11,7 @@ from pyfidelity._redaction import mask_account, model_repr
 class PositionType(Enum):
     """What kind of holding a position is.
 
-    No short position has been seen on a live account, so SHORT follows what the positions
-    download is expected to hold.
+    SHORT is untested against a live account's positions download.
 
     Attributes:
         LONG: Every position that is neither CASH nor SHORT.

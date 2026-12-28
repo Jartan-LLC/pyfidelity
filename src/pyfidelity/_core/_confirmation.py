@@ -47,7 +47,7 @@ async def read_confirmation_number(
         return _confirmation_number(page, account_number)
     except Exception as e:
         # Only the class: Playwright's text can quote the page.
-        logger.debug("The look for a confirmation number failed: %s", type(e).__name__)
+        logger.debug("Reading the confirmation number failed: %s", type(e).__name__)
         return None
 
 

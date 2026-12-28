@@ -24,13 +24,13 @@ A class nearer the bottom of the hierarchy says more: `SessionExpiredError` is a
 | Fidelity showed a login page pyfidelity doesn't know, such as a locked account or details to verify | `LoginPageChangedError` | Don't retry; log in with a normal browser to see what the page wants | |
 | Any other login or session failure | `AuthenticationError` | Read the message and `__cause__` | |
 | **Accounts** | | | |
-| An account page, response or positions file no longer has the shape pyfidelity reads | `AccountPageChangedError` | Don't retry; report it | |
+| An account page, response or positions file has a shape pyfidelity doesn't read | `AccountPageChangedError` | Don't retry; report it | |
 | Any other failure to read accounts, balances or positions, such as an HTTP error, or a positions download that is empty or has a damaged row | `AccountError` | Read the message; an HTTP error may be an outage; for the download, see [Failed positions downloads](#failed-positions-downloads) | |
 | **Orders and quotes** | | | |
 | Fidelity's preview refused the order, or showed a warning pyfidelity stops on; nothing was placed | `OrderRejectedError` | Act on `reason`; for `OrderRejection.OTHER`, read `fidelity_message` | `reason`, `fidelity_message` |
 | Fidelity doesn't know the symbol; nothing was placed | `SymbolNotFoundError` | Don't retry; correct the symbol | `symbol` |
 | The ticket doesn't list the account, it or its preview doesn't match the order or can't be read to check, or the preview never appeared; nothing was placed | `TicketMismatchError` | Read the message, which names the fields; check the account number and the order, then look at the ticket on Fidelity's site | |
-| A quote or trading page no longer has the shape pyfidelity reads | `TradingPageChangedError` | Don't retry; report it | |
+| A quote or trading page has a shape pyfidelity doesn't read | `TradingPageChangedError` | Don't retry; report it | |
 | Something failed from the Place Order click on: the order may have been placed | `OrderMayBePlacedError` | Check the account's orders before placing it again; never retry automatically; see [Placing an order](#placing-an-order) | `order_details`, `confirmation_number` |
 | Any other failure to quote a symbol or place an order; nothing was placed | `TradingError` | Read the message | |
 | **Input and browser** | | | |
@@ -99,7 +99,7 @@ async with FidelityAsyncClient(session_file_path="session.json") as client:
 ```
 
 `load_session()` returns `False` when there is no session file, as on a first run, and when Fidelity
-no longer accepts the saved session. It raises for anything else, such as a file that can't be read
+has ended the saved session. It raises for anything else, such as a file that can't be read
 or a page that fails to load. After an unreadable file, `login()` still works, and the session it
 saves replaces the file. After a page that fails to load, the saved session may still be good: try
 again before you log in.
@@ -221,7 +221,7 @@ except SessionExpiredError:
     accounts = await client.get_accounts()
 ```
 
-`load_session()` and `validate_session()` return `False` when Fidelity no longer accepts the session.
+`load_session()` and `validate_session()` return `False` when Fidelity has ended the session.
 `validate_session()` also does when the client has no open browser.
 
 An HTTP error, 401 and 403 included, is an `AccountError` or a `TradingError` instead.

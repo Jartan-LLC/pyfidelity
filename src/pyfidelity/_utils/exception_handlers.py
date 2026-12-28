@@ -225,30 +225,23 @@ def wrap_exceptions(exception_class: type[FidelityAPIError], operation: str):
                     return func(*args, **kwargs)
                 except (FidelityAPIError, exception_class) as exc:
                     call.clean(exc)
-                    # Check if this was wrapped by a decorator
                     if _was_logged(exc):
-                        # Already wrapped and logged - just re-raise
                         raise
                     _log_passed_on(logger, operation, exc)
                     raise
                 except Exception as e:
                     call.clean(e)
-                    # Build context with sanitized data
                     context = _build_safe_context(func, args, kwargs)
 
-                    # Create wrapped exception with consistent message format
                     wrapped = exception_class(
-                        f"{operation} failed",  # Consistent format
+                        f"{operation} failed",
                         operation=operation,
                         context=context,
                     )
-                    # Mark as decorator-wrapped to prevent re-logging
                     _mark_logged(wrapped)
-                    # Log external exception with full traceback at boundary
                     logger.exception(
                         "External exception in %s", operation, extra={"context": wrapped.context}
                     )
-                    # Use 'raise from' for proper exception chaining
                     raise wrapped from e
 
         return wrapper
@@ -295,20 +288,16 @@ def browser_operation(operation: str, *, keeps_text: bool = False):
                     return await func(self, *args, **kwargs)
                 except (FidelityAPIError, BrowserError) as exc:
                     call.clean(exc)
-                    # Check if this was wrapped by a decorator
                     if _was_logged(exc):
-                        # Already wrapped and logged - just re-raise
                         raise
                     _log_passed_on(logger, operation, exc)
                     raise
                 except Exception as e:
                     call.clean(e)
-                    # Create rich context for browser errors
                     context: dict[str, Any] = {
                         "operation": operation,
                     }
 
-                    # Add URL if page is available
                     page = getattr(self, "page", None)
                     if page:
                         # The page might be closed or invalid.
@@ -319,7 +308,6 @@ def browser_operation(operation: str, *, keeps_text: bool = False):
                     if isinstance(first_argument, str):
                         context[first_argument_key] = first_argument
 
-                    # Add Playwright error type if it's a Playwright exception
                     if isinstance(e, PlaywrightError):
                         context["playwright_error"] = type(e).__name__
 
@@ -330,15 +318,12 @@ def browser_operation(operation: str, *, keeps_text: bool = False):
                         )
                     else:
                         browser_error = BrowserError(message, operation=operation, context=context)
-                    # Mark as decorator-wrapped to prevent re-logging
                     _mark_logged(browser_error)
-                    # Log with full traceback
                     logger.exception(
-                        "Playwright error in %s",
+                        "Browser error in %s",
                         operation,
                         extra={"context": browser_error.context},
                     )
-                    # Proper chaining with 'from'
                     raise browser_error from e
 
         return wrapper
@@ -364,23 +349,18 @@ def _build_safe_context(
     """
     context: dict[str, Any] = {}
 
-    # If context building fails, return what was built rather than failing.
     with contextlib.suppress(Exception):
         sig = inspect.signature(func)
         bound = sig.bind(*args, **kwargs)
         bound.apply_defaults()
 
-        # Skip 'self' and check all arguments for to_safe_dict
         for param_name, param_value in bound.arguments.items():
             if param_name == "self":
                 continue
 
-            # If value has to_safe_dict method, use it
             if hasattr(param_value, "to_safe_dict"):
-                # If sanitization fails, skip this parameter
                 with contextlib.suppress(Exception):
                     context[param_name] = param_value.to_safe_dict()
-            # For simple types, include them directly, skipping potentially sensitive names
             elif isinstance(param_value, _PLAIN_CONTEXT_TYPES) and param_name.lower() not in [
                 "password",
                 "token",
@@ -418,27 +398,21 @@ def auth_operation(operation: str):
                     return await func(self, *args, **kwargs)
                 except (FidelityAPIError, AuthenticationError) as exc:
                     call.clean(exc)
-                    # Check if this was wrapped by a decorator
                     if _was_logged(exc):
-                        # Already wrapped and logged - just re-raise
                         raise
                     _log_passed_on(logger, operation, exc)
                     raise
                 except Exception as e:
                     call.clean(e)
-                    # Build context
                     context = _build_safe_context(func, (self, *args), kwargs)
                     context["operation"] = operation
 
-                    # Create wrapped exception
                     auth_error = AuthenticationError(
                         f"Authentication operation '{operation}' failed",
                         operation=operation,
                         context=context,
                     )
-                    # Mark as decorator-wrapped to prevent re-logging
                     _mark_logged(auth_error)
-                    # Log with full traceback
                     logger.exception(
                         "Authentication error in %s",
                         operation,
@@ -473,27 +447,21 @@ def trading_operation(operation: str):
                     return await func(self, *args, **kwargs)
                 except (FidelityAPIError, TradingError) as exc:
                     call.clean(exc)
-                    # Check if this was wrapped by a decorator
                     if _was_logged(exc):
-                        # Already wrapped and logged - just re-raise
                         raise
                     _log_passed_on(logger, operation, exc)
                     raise
                 except Exception as e:
                     call.clean(e)
-                    # Build context with sanitized order data
                     context = _build_safe_context(func, (self, *args), kwargs)
                     context["operation"] = operation
 
-                    # Create wrapped exception
                     trading_error = TradingError(
                         f"Trading operation '{operation}' failed",
                         operation=operation,
                         context=context,
                     )
-                    # Mark as decorator-wrapped to prevent re-logging
                     _mark_logged(trading_error)
-                    # Log with full traceback
                     logger.exception(
                         "Trading error in %s", operation, extra={"context": trading_error.context}
                     )
@@ -526,27 +494,21 @@ def account_operation(operation: str):
                     return await func(self, *args, **kwargs)
                 except (FidelityAPIError, AccountError) as exc:
                     call.clean(exc)
-                    # Check if this was wrapped by a decorator
                     if _was_logged(exc):
-                        # Already wrapped and logged - just re-raise
                         raise
                     _log_passed_on(logger, operation, exc)
                     raise
                 except Exception as e:
                     call.clean(e)
-                    # Build context
                     context = _build_safe_context(func, (self, *args), kwargs)
                     context["operation"] = operation
 
-                    # Create wrapped exception
                     account_error = AccountError(
                         f"Account operation '{operation}' failed",
                         operation=operation,
                         context=context,
                     )
-                    # Mark as decorator-wrapped to prevent re-logging
                     _mark_logged(account_error)
-                    # Log with full traceback
                     logger.exception(
                         "Account error in %s", operation, extra={"context": account_error.context}
                     )

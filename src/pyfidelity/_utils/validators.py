@@ -71,14 +71,11 @@ def validate_symbol(symbol: str) -> str:
     if not symbol or not isinstance(symbol, str):
         raise ValidationError("Symbol must be a non-empty string")
 
-    # Clean and normalize
     symbol = symbol.strip().upper()
 
-    # Basic validation - alphanumeric characters, dots, and hyphens
     if not re.match(r"^[A-Z0-9.-]+$", symbol):
-        raise ValidationError(f"Invalid symbol format: {symbol}")
+        raise ValidationError(f"Symbol may hold only letters, digits, dots and hyphens: {symbol}")
 
-    # Length check (most symbols are 1-5 characters, but some can be longer)
     if len(symbol) < 1 or len(symbol) > MAX_SYMBOL_LENGTH:
         raise ValidationError(f"Symbol length must be between 1 and 10 characters: {symbol}")
 
@@ -101,16 +98,15 @@ def validate_account_number(account_number: str) -> str:
     if not account_number or not isinstance(account_number, str):
         raise ValidationError("Account number must be a non-empty string")
 
-    # Clean and normalize
     account_number = account_number.strip().upper()
 
-    # Remove common formatting characters
     account_number = account_number.replace("-", "").replace(" ", "")
 
-    # Fidelity account numbers typically start with a letter (often Z) followed by digits
-    # or are all digits, and are usually 6-10 characters long
     if not re.match(r"^[A-Z]?\d{6,9}$", account_number):
-        raise ValidationError(f"Invalid account number format: {mask_account(account_number)}")
+        raise ValidationError(
+            "Account number must be 6 to 9 digits, with or without one letter in front: "
+            f"{mask_account(account_number)}"
+        )
 
     return account_number
 
@@ -136,7 +132,6 @@ def validate_quantity(quantity: int | float | str | Decimal) -> Decimal:
         raise ValidationError("Quantity cannot be None")
 
     try:
-        # Convert to Decimal for precise arithmetic
         if isinstance(quantity, str):
             decimal_quantity = read_number(quantity)
         else:
@@ -145,13 +140,12 @@ def validate_quantity(quantity: int | float | str | Decimal) -> Decimal:
         raise ValidationError(f"Invalid quantity format: {quantity}") from e
     _require_finite(decimal_quantity, "Quantity")
 
-    # Validate range
     if decimal_quantity <= 0:
         raise ValidationError("Quantity must be positive")
 
-    # Check for reasonable upper bound (prevent obvious errors)
+    # A bound against obvious input errors.
     if decimal_quantity > Decimal(1000000):
-        raise ValidationError("Quantity exceeds maximum allowed value")
+        raise ValidationError("Quantity must be at most 1,000,000")
 
     return decimal_quantity
 
@@ -178,7 +172,6 @@ def validate_price(price: int | float | str | Decimal) -> Decimal:
         raise ValidationError("Price cannot be None")
 
     try:
-        # Convert to Decimal for precise arithmetic
         if isinstance(price, str):
             decimal_price = read_number(price, dollar_sign=True)
         else:
@@ -187,13 +180,11 @@ def validate_price(price: int | float | str | Decimal) -> Decimal:
         raise ValidationError(f"Invalid price format: {price}") from e
     _require_finite(decimal_price, "Price")
 
-    # Validate range
     if decimal_price <= 0:
-        raise ValidationError("Price cannot be negative or 0")
+        raise ValidationError("Price must be positive")
 
-    # Check for reasonable upper bound
     if decimal_price > Decimal(100000):
-        raise ValidationError("Price exceeds maximum allowed value")
+        raise ValidationError("Price must be at most 100,000")
 
     return decimal_price
 

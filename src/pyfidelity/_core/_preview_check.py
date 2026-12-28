@@ -58,7 +58,7 @@ _SHARES = re.compile(r"\s+shares?$", re.IGNORECASE)
 
 
 async def check_preview(browser: AsyncBrowserManager, entered: EnteredOrder) -> None:
-    """Open the filled ticket's preview and return only if the order may be placed.
+    """Open the filled ticket's preview; return only if it matches the order and isn't refused.
 
     It fails closed: a field that the preview doesn't show, or that can't be told from
     another one, stops the order as a different value does. It never clicks Place Order, so an
@@ -93,7 +93,8 @@ async def check_preview(browser: AsyncBrowserManager, entered: EnteredOrder) -> 
     await _stop_if_refused(browser, entered)
     if never_settled:
         raise TicketMismatchError(
-            "Order preview failed - no place order button found", operation=_PLACE_ORDER
+            "The order preview never showed a Place Order button or an error",
+            operation=_PLACE_ORDER,
         ) from never_settled
 
     previews = await _read_previews(browser)
@@ -130,29 +131,29 @@ _REFUSALS = (
     _Refusal(
         OrderRejection.FOREIGN_SETTLEMENT_FEE,
         preview.FOREIGN_SETTLEMENT_FEE,
-        "Order aborted: foreign settlement fee detected",
+        "Order stopped: the preview shows a foreign settlement fee",
         names_symbol=True,
     ),
     _Refusal(
         OrderRejection.ACCOUNT_RESTRICTED,
         preview.ACCOUNT_RESTRICTED_ERROR,
-        "Order preview validation failed: account {account} is restricted",
+        "Fidelity's preview refused the order: account {account} is restricted",
     ),
     _Refusal(
         OrderRejection.INSUFFICIENT_FUNDS,
         preview.INSUFFICIENT_FUNDS_ERROR,
-        "Order preview validation failed: account {account} has insufficient funds",
+        "Fidelity's preview refused the order: account {account} has insufficient funds",
     ),
     _Refusal(
         OrderRejection.POSITION_NOT_OWNED,
         preview.POSITION_NOT_OWNED_ERROR,
-        "Order preview validation failed: account {account} does not own position",
+        "Fidelity's preview refused the order: account {account} doesn't own the position",
         names_symbol=True,
     ),
     _Refusal(
         OrderRejection.CONFLICTING_ORDER,
         preview.CONFLICTING_ORDER_ERROR,
-        "Order preview validation failed: account {account} has a conflicting order",
+        "Fidelity's preview refused the order: account {account} has a conflicting order",
     ),
 )
 

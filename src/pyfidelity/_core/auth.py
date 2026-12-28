@@ -201,22 +201,17 @@ class AsyncAuthModule:
         """
         await self._end_browser()
         async with self._browser_kept_for(TwoFactorRequiredError):
-            # Start browser
             await self.browser.start(browser_state=browser_state, fingerprint=fingerprint)
 
-            # Start with base Fidelity page
             await self.browser.goto(session.BASE_URL)
             await self.browser.wait_for_loading()
 
-            # Navigate to login page
             await self.browser.goto(login.LOGIN_URL, wait_until="domcontentloaded")
 
             # Type the credentials key by key, as a person would
             await self.browser.type_text(login.USERNAME_INPUT, username)
             await self.browser.type_text(login.PASSWORD_INPUT, password)
             await self.browser.click(login.LOGIN_BUTTON)
-
-            # Wait for page to load
             await self.browser.wait_for_loading(state="domcontentloaded")
 
             # Kept through a 2FA request, for the call that completes the login.
@@ -225,8 +220,6 @@ class AsyncAuthModule:
             if save_device and page in _TWO_FACTOR_PAGES:
                 await self._save_device()
             self._require_signed_in(page, operation="login")
-
-            # Check that the login gave a valid session
             await self._check_session()
 
     async def _page_after_credentials(self, save_device: bool) -> LoginPage:
@@ -561,20 +554,18 @@ class AsyncAuthModule:
         decorator would log it as an error before they could say so.
         """
         try:
-            # Navigate to the summary page FIRST to prompt any cookie refreshes
+            # Loaded before the cookies are read, so that Fidelity can refresh them.
             await self.browser.goto(session.SUMMARY_URL, wait_until="domcontentloaded")
 
             _page_fetch.check_signed_in(self.browser.url, operation="validate_session")
 
-            # Get all cookies
             cookies = await self.browser.get_cookies()
-
-            # Look for the FC session cookie (replaced connect.sid which is no longer present)
+            # FC is Fidelity's session cookie.
             fc_cookie = next((c for c in cookies if c.get("name") == "FC"), None)
 
             if not fc_cookie or not fc_cookie.get("value"):
                 raise SessionExpiredError(
-                    "Session is not valid: missing or invalid FC cookie",
+                    "Fidelity set no session cookie: log in again.",
                     operation="validate_session",
                     context={"reason": "invalid_cookie"},
                 )
@@ -595,8 +586,8 @@ class AsyncAuthModule:
             session_data: The saved session.
 
         Returns:
-            True if the session is restored and logged in. False if Fidelity no
-            longer accepts it; the browser is then closed and the login forgotten.
+            True if the session is restored and logged in. False if Fidelity has ended
+            it; the browser is then closed and the login forgotten.
 
         Raises:
             AuthenticationError: If the restore fails in another way.
