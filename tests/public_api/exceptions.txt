@@ -1,0 +1,47 @@
+class AccountError(FidelityAPIError)
+class AccountPageChangedError(PageChangedError, AccountError)
+class AppNotificationRequiredError(TwoFactorRequiredError)
+AppNotificationRequiredError.__init__(self, message: str = 'App notification approval required', *, operation: str | None = None, context: dict[str, Any] | None = None)
+class AuthenticationError(FidelityAPIError)
+class BrowserError(FidelityAPIError)
+class BrowserTimeoutError(BrowserError)
+class FidelityAPIError(Exception)
+FidelityAPIError.context: dict[str, Any]
+FidelityAPIError.message: str
+FidelityAPIError.operation: str | None
+FidelityAPIError.timestamp: datetime
+FidelityAPIError.__init__(self, message: str, *, operation: str | None = None, context: dict[str, Any] | None = None)
+class InvalidCredentialsError(AuthenticationError)
+class LoginPageChangedError(PageChangedError, AuthenticationError)
+class OrderMayBePlacedError(FidelityAPIError)
+OrderMayBePlacedError.confirmation_number: str | None
+OrderMayBePlacedError.order_details: dict[str, object]
+OrderMayBePlacedError.__init__(self, message: str, *, order_details: dict[str, object] | None = None, confirmation_number: str | None = None, operation: str | None = None, context: dict[str, Any] | None = None)
+class OrderRejectedError(TradingError)
+OrderRejectedError.fidelity_message: str | None
+OrderRejectedError.reason: OrderRejection
+OrderRejectedError.__init__(self, message: str, *, reason: OrderRejection = <OrderRejection.OTHER: 'other'>, fidelity_message: str | None = None, operation: str | None = None, context: dict[str, Any] | None = None)
+class OrderRejection(Enum)
+OrderRejection.INSUFFICIENT_FUNDS = 'insufficient_funds'
+OrderRejection.POSITION_NOT_OWNED = 'position_not_owned'
+OrderRejection.CONFLICTING_ORDER = 'conflicting_order'
+OrderRejection.ACCOUNT_RESTRICTED = 'account_restricted'
+OrderRejection.FOREIGN_SETTLEMENT_FEE = 'foreign_settlement_fee'
+OrderRejection.OTHER = 'other'
+class PageChangedError(FidelityAPIError)
+class RateLimitedError(AuthenticationError)
+class SMSCodeRequiredError(TwoFactorRequiredError)
+SMSCodeRequiredError.__init__(self, message: str = 'SMS verification code required', *, operation: str | None = None, context: dict[str, Any] | None = None)
+class SessionExpiredError(AuthenticationError)
+class SessionStateError(AuthenticationError)
+class SymbolNotFoundError(TradingError)
+SymbolNotFoundError.symbol: str | None
+SymbolNotFoundError.__init__(self, message: str, *, symbol: str | None = None, operation: str | None = None, context: dict[str, Any] | None = None)
+class TOTPCodeRequiredError(TwoFactorRequiredError)
+TOTPCodeRequiredError.__init__(self, message: str = 'TOTP verification code required', *, operation: str | None = None, context: dict[str, Any] | None = None)
+class TicketMismatchError(TradingError)
+class TradingError(FidelityAPIError)
+class TradingPageChangedError(PageChangedError, TradingError)
+class TwoFactorCodeRejectedError(TwoFactorRequiredError)
+class TwoFactorRequiredError(AuthenticationError)
+class ValidationError(FidelityAPIError)

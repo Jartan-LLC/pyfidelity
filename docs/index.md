@@ -14,6 +14,7 @@ getting-started
 reference
 exceptions
 pyfidelity_hierarchy_flow
+development/api_convention
 development/exception_handling
 scaffold
 ```

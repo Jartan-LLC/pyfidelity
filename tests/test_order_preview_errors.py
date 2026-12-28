@@ -23,11 +23,12 @@ from pyfidelity import (
     OrderType,
     TicketMismatchError,
 )
+from pyfidelity._core.browser import AsyncBrowserManager
+from pyfidelity._core.trading import AsyncTradingModule
 from pyfidelity._pages import preview
+from pyfidelity._redaction import dialog_text_without_numbers
 from pyfidelity._settings import ClientSettings
-from pyfidelity.core.browser import AsyncBrowserManager
-from pyfidelity.core.trading import AsyncTradingModule
-from pyfidelity.exceptions import BrowserError, dialog_text_without_numbers
+from pyfidelity.exceptions import BrowserError
 from tests import skip_if_camoufox_not_fetched
 
 # Shaped like the live order ticket: hidden navigation overlays that also carry

@@ -1,0 +1,2 @@
+async FidelityAsyncClient.get_current_price(self, symbol: str) -> Decimal
+async FidelityAsyncClient.place_order(self, order: Order) -> OrderResult

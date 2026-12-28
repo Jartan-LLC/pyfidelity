@@ -4,7 +4,7 @@ types core (cash) positions, and for the fields the account and position models 
 These tests run offline - no real browser, no credentials.
 """
 
-from datetime import UTC
+from datetime import UTC, datetime
 from decimal import Decimal
 from types import ModuleType
 from typing import Any
@@ -15,8 +15,8 @@ import pytest
 import pyfidelity
 import pyfidelity.models
 import pyfidelity.models.account
+from pyfidelity._core.accounts import AsyncAccountModule
 from pyfidelity._pages import accounts as accounts_page
-from pyfidelity.core.accounts import AsyncAccountModule
 from pyfidelity.exceptions import (
     AccountError,
     AccountPageChangedError,
@@ -64,7 +64,7 @@ def test_core_and_money_market_positions_are_cash(symbol: str):
     """Core positions, money-market cores included, are typed as cash."""
     (position,) = parse_positions(core_row(symbol))
 
-    assert position.type is PositionType.CASH
+    assert position.position_type is PositionType.CASH
     assert position.symbol == symbol
 
 
@@ -78,7 +78,7 @@ def test_security_position_is_long():
     )
     (position,) = parse_positions(row)
 
-    assert position.type is PositionType.LONG
+    assert position.position_type is PositionType.LONG
 
 
 @pytest.mark.unit
@@ -91,7 +91,7 @@ def test_unlisted_symbol_with_core_marker_is_long():
     """
     (position,) = parse_positions(core_row("XXXXX**"))
 
-    assert position.type is PositionType.LONG
+    assert position.position_type is PositionType.LONG
 
 
 @pytest.mark.unit
@@ -121,7 +121,7 @@ def full_row(**overrides: str) -> str:
         "total_gain_dollar": "+$500.00",
         "total_gain_percent": "+50.00%",
         "percent_of_account": "99.00%",
-        "cost_basis_total": '"$1,000.00"',
+        "total_cost_basis": '"$1,000.00"',
         "average_cost_basis": "$100.00",
         "type": "Cash",
     }
@@ -143,15 +143,15 @@ def test_position_reads_every_column():
     assert position.last_price == Decimal("150.00")
     assert position.last_price_change == Decimal("1.00")
     assert position.current_value == Decimal("1500.00")
-    assert position.todays_gainloss_dollar == Decimal("-10.00")
-    assert position.todays_gainloss_percent == Decimal("-0.67")
-    assert position.total_gainloss_dollar == Decimal("500.00")
-    assert position.total_gainloss_percent == Decimal("50.00")
+    assert position.todays_gain_loss == Decimal("-10.00")
+    assert position.todays_gain_loss_percent == Decimal("-0.67")
+    assert position.total_gain_loss == Decimal("500.00")
+    assert position.total_gain_loss_percent == Decimal("50.00")
     assert position.percent_of_account == Decimal("99.00")
-    assert position.cost_basis_total == Decimal("1000.00")
+    assert position.total_cost_basis == Decimal("1000.00")
     assert position.average_cost_basis == Decimal("100.00")
-    assert position.last_updated is not None
-    assert position.last_updated.tzinfo is UTC
+    assert position.downloaded_at.tzinfo is UTC
+    assert position.unparsed_fields == {}
 
 
 @pytest.mark.unit
@@ -165,7 +165,7 @@ def test_position_identifiers_are_stripped_and_uppercased():
     assert position.account_number == "Z12345678"
     assert position.account_name == "MY BROKERAGE"
     assert position.symbol == "SPAXX**"
-    assert position.type is PositionType.CASH
+    assert position.position_type is PositionType.CASH
 
 
 @pytest.mark.unit
@@ -177,7 +177,7 @@ def test_unreadable_amounts_read_as_zero():
     )
 
     assert position.last_price_change == Decimal(0)
-    assert position.todays_gainloss_percent == Decimal(0)
+    assert position.todays_gain_loss_percent == Decimal(0)
     assert position.average_cost_basis is None
 
 
@@ -324,7 +324,7 @@ def test_account_has_no_account_type():
         "account_number": "Z12345678",
         "account_name": "Individual",
         "total_value": Decimal(1),
-        "available_cash": None,
+        "cash_available_to_withdraw": None,
     }
     removed: dict[str, Any] = {"account_type": "individual"}
     Account(**required)
@@ -341,7 +341,8 @@ def test_position_has_no_margin_flag():
         "account_number": "Z12345678",
         "account_name": "INDIVIDUAL",
         "symbol": "AAPL",
-        "type": PositionType.LONG,
+        "position_type": PositionType.LONG,
+        "downloaded_at": datetime(2031, 1, 2, tzinfo=UTC),
     }
     removed: dict[str, Any] = {"margin": False}
     Position(**required)

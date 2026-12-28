@@ -30,9 +30,9 @@ from playwright.async_api import (
 
 from pyfidelity._pages import session
 from pyfidelity._settings import ClientSettings
+from pyfidelity._utils.exception_handlers import browser_operation
+from pyfidelity._utils.logging import get_logger
 from pyfidelity.exceptions import BrowserError
-from pyfidelity.utils.exception_handlers import browser_operation
-from pyfidelity.utils.logging import get_logger
 
 logger = get_logger(__name__)
 

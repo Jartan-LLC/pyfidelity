@@ -1,0 +1,26 @@
+@dataclass(kw_only=True) class Order
+Order.account_number: str [keyword-only]
+Order.symbol: str [keyword-only]
+Order.quantity: Decimal [keyword-only]
+Order.action: OrderAction [keyword-only]
+Order.order_type: OrderType [keyword-only]
+Order.dry: bool = True [keyword-only]
+Order.limit_price: Decimal | None = None [keyword-only]
+Order.created_at: datetime | None = None [keyword-only]
+Order.to_safe_dict(self) -> dict[str, Any]
+class OrderAction(Enum)
+OrderAction.BUY = 'buy'
+OrderAction.SELL = 'sell'
+class OrderOutcome(Enum)
+OrderOutcome.PREVIEWED = 'previewed'
+OrderOutcome.PLACED = 'placed'
+@dataclass(kw_only=True, frozen=True) class OrderResult
+OrderResult.request: Order [keyword-only]
+OrderResult.outcome: OrderOutcome [keyword-only]
+OrderResult.entered_order_type: OrderType [keyword-only]
+OrderResult.entered_limit_price: Decimal | None [keyword-only]
+OrderResult.placed_at: datetime | None [keyword-only]
+OrderResult.confirmation_number: str | None [keyword-only]
+class OrderType(Enum)
+OrderType.MARKET = 'market'
+OrderType.LIMIT = 'limit'

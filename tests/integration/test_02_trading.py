@@ -4,7 +4,7 @@ Trading integration tests.
 Tests trading functionality using the top-level FidelityAsyncClient methods.
 """
 
-from datetime import datetime
+import dataclasses
 from decimal import Decimal
 
 import pytest
@@ -13,8 +13,10 @@ from pyfidelity import (
     FidelityAsyncClient,
     Order,
     OrderAction,
+    OrderOutcome,
     OrderRejectedError,
     OrderRejection,
+    OrderResult,
     OrderType,
     SessionStateError,
     ValidationError,
@@ -23,33 +25,18 @@ from pyfidelity import (
 pytestmark = pytest.mark.integration
 
 
-def validate_order_data(order: Order) -> list[str]:
-    """Validate basic order data structure and return any errors."""
-    # Required fields exist and are not None
-    presence_checks = (
-        (not order.account_number, "account_number is missing or empty"),
-        (not order.symbol, "symbol is missing or empty"),
-        (order.quantity is None, "quantity is missing"),
-        (order.action is None, "action is missing"),
-        (order.order_type is None, "order_type is missing"),
-        (order.dry is None, "dry is missing"),
-    )
-    # Each field's value, the types it may have, and the error if it has none of them
-    type_checks: tuple[tuple[object, type[object] | tuple[type[object], ...], str], ...] = (
-        (order.account_number, str, "account_number should be string"),
-        (order.symbol, str, "symbol should be string"),
-        (order.quantity, Decimal, "quantity should be Decimal"),
-        (order.action, OrderAction, "action should be OrderAction enum"),
-        (order.order_type, OrderType, "order_type should be OrderType enum"),
-        (order.dry, bool, "dry should be boolean"),
-        (order.limit_price, (Decimal, type(None)), "limit_price should be Decimal if present"),
-        (order.executed, bool, "executed should be boolean"),
-        (order.created_at, (datetime, type(None)), "created_at should be datetime if present"),
-        (order.executed_at, (datetime, type(None)), "executed_at should be datetime if present"),
-    )
-    return [error for failed, error in presence_checks if failed] + [
-        error for value, expected, error in type_checks if not isinstance(value, expected)
-    ]
+def check_result(result: OrderResult, *, dry: bool) -> None:
+    """Check that a result says what a dry or a live order comes to."""
+    assert result.outcome is (OrderOutcome.PREVIEWED if dry else OrderOutcome.PLACED)
+    assert result.request.dry == dry
+    assert result.request.created_at is not None
+    if dry:
+        assert result.placed_at is None
+    else:
+        assert result.placed_at is not None
+        assert result.placed_at >= result.request.created_at
+    assert result.entered_order_type is result.request.order_type
+    assert (result.entered_limit_price is None) == (result.entered_order_type is OrderType.MARKET)
 
 
 @pytest.mark.trading
@@ -61,7 +48,7 @@ async def test_place_order_market_buy(
     dry_mode: bool,
 ):
     """Test placing a market buy order."""
-    order = await client.place_order(
+    result = await client.place_order(
         Order(
             account_number=test_account_number,
             symbol=test_ticker,
@@ -72,20 +59,15 @@ async def test_place_order_market_buy(
         )
     )
 
-    # Validate order structure
-    errors = validate_order_data(order)
-    assert not errors, f"Order validation errors: {', '.join(errors)}"
-
-    # Check order details
+    check_result(result, dry=dry_mode)
+    order = result.request
     assert order.account_number == test_account_number
     assert order.symbol == test_ticker
     assert order.quantity == Decimal(1)
     assert order.action == OrderAction.BUY
     assert order.order_type == OrderType.MARKET
     assert order.dry == dry_mode
-    assert order.executed is True  # Should be marked as executed
     assert order.created_at is not None
-    assert order.executed_at is not None
 
 
 @pytest.mark.trading
@@ -98,7 +80,7 @@ async def test_place_order_market_sell(
 ):
     """Test placing a market sell order."""
     try:
-        order = await client.place_order(
+        result = await client.place_order(
             Order(
                 account_number=test_account_number,
                 symbol=test_ticker,
@@ -119,20 +101,15 @@ async def test_place_order_market_sell(
             return
         raise
 
-    # Validate order structure
-    errors = validate_order_data(order)
-    assert not errors, f"Order validation errors: {', '.join(errors)}"
-
-    # Check order details
+    check_result(result, dry=dry_mode)
+    order = result.request
     assert order.account_number == test_account_number
     assert order.symbol == test_ticker
     assert order.quantity == Decimal(1)
     assert order.action == OrderAction.SELL
     assert order.order_type == OrderType.MARKET
     assert order.dry == dry_mode
-    assert order.executed is True
     assert order.created_at is not None
-    assert order.executed_at is not None
 
 
 @pytest.mark.trading
@@ -148,7 +125,7 @@ async def test_place_order_limit_buy(
     # Use current price - small increment for limit buy
     limit_price = test_ticker_price - Decimal("0.01")
 
-    order = await client.place_order(
+    result = await client.place_order(
         Order(
             account_number=test_account_number,
             symbol=test_ticker,
@@ -160,18 +137,14 @@ async def test_place_order_limit_buy(
         )
     )
 
-    # Validate order structure
-    errors = validate_order_data(order)
-    assert not errors, f"Order validation errors: {', '.join(errors)}"
-
-    # Check order details
+    check_result(result, dry=dry_mode)
+    order = result.request
     assert order.account_number == test_account_number
     assert order.symbol == test_ticker
     assert order.quantity == Decimal(1)
     assert order.action == OrderAction.BUY
     assert order.order_type == OrderType.LIMIT
     assert order.dry == dry_mode
-    assert order.executed is True
 
 
 @pytest.mark.trading
@@ -188,7 +161,7 @@ async def test_place_order_limit_sell(
     limit_price = test_ticker_price + Decimal("0.01")
 
     try:
-        order = await client.place_order(
+        result = await client.place_order(
             Order(
                 account_number=test_account_number,
                 symbol=test_ticker,
@@ -210,44 +183,14 @@ async def test_place_order_limit_sell(
             return
         raise
 
-    # Validate order structure
-    errors = validate_order_data(order)
-    assert not errors, f"Order validation errors: {', '.join(errors)}"
-
-    # Check order details
+    check_result(result, dry=dry_mode)
+    order = result.request
     assert order.account_number == test_account_number
     assert order.symbol == test_ticker
     assert order.quantity == Decimal(1)
     assert order.action == OrderAction.SELL
     assert order.order_type == OrderType.LIMIT
     assert order.dry == dry_mode
-    assert order.executed is True
-
-
-@pytest.mark.trading
-@pytest.mark.asyncio
-async def test_place_order_with_string_parameters(
-    client: FidelityAsyncClient, test_account_number: str, test_ticker: str
-):
-    """Test placing an order using string parameters for action and order_type. (Dry mode only)"""
-    # This test only runs in dry mode for safety
-    order = await client.place_order(
-        Order(
-            account_number=test_account_number,
-            symbol=test_ticker,
-            quantity=Decimal(1),
-            # Strings instead of enums: the validators normalize them at runtime.
-            action="buy",  # pyright: ignore[reportArgumentType]
-            order_type="market",  # pyright: ignore[reportArgumentType]
-            dry=True,
-        )
-    )
-
-    # Should convert strings to enums
-    assert order.action == OrderAction.BUY
-    assert order.order_type == OrderType.MARKET
-    assert order.dry is True
-    assert order.executed is True
 
 
 @pytest.mark.trading
@@ -284,37 +227,22 @@ async def test_place_order_penny_stock_market_order_is_refused(
 async def test_order_data_structure_validation(
     client: FidelityAsyncClient, test_account_number: str, test_ticker: str
 ):
-    """Test that returned order objects have proper data structure. (Dry mode only)"""
+    """Test that the result holds the order as it was asked. (Dry mode only)"""
     # This test only runs in dry mode for safety
-    order = await client.place_order(
-        Order(
-            account_number=test_account_number,
-            symbol=test_ticker,
-            quantity=Decimal(1),
-            action=OrderAction.BUY,
-            order_type=OrderType.MARKET,
-            dry=True,
-        )
+    order = Order(
+        account_number=test_account_number,
+        symbol=test_ticker,
+        quantity=Decimal(1),
+        action=OrderAction.BUY,
+        order_type=OrderType.MARKET,
+        dry=True,
     )
 
-    # Test account number format
-    assert order.account_number.replace("-", "").isalnum(), (
-        f"Invalid account number format: {order.account_number}"
-    )
+    result = await client.place_order(order)
 
-    # Test symbol format (should be uppercase)
-    assert order.symbol.isupper(), f"Symbol should be uppercase: {order.symbol}"
-    assert order.symbol.isalnum(), f"Invalid symbol format: {order.symbol}"
-
-    # Test quantity is positive
-    assert order.quantity > 0, f"Quantity should be positive: {order.quantity}"
-
-    # Test timestamps are recent (within reasonable time for execution)
-    if order.created_at and order.executed_at:
-        time_diff = (order.executed_at - order.created_at).total_seconds()
-        assert 0 <= time_diff <= 60, f"Execution time seems unreasonable: {time_diff} seconds"
-
-    assert order.dry is True
+    check_result(result, dry=True)
+    assert result.request == dataclasses.replace(order, created_at=result.request.created_at)
+    assert order.created_at is None
 
 
 @pytest.mark.trading
@@ -392,7 +320,7 @@ async def test_limit_order_requires_price(
 
     # Test limit order with price should work - use current price - small increment for buy
     limit_price = test_ticker_price - Decimal("0.01")
-    order = await client.place_order(
+    result = await client.place_order(
         Order(
             account_number=test_account_number,
             symbol=test_ticker,
@@ -404,9 +332,7 @@ async def test_limit_order_requires_price(
         )
     )
 
-    assert order.order_type == OrderType.LIMIT
-    assert order.dry is True
-    assert order.executed is True
+    check_result(result, dry=True)
 
 
 @pytest.mark.trading

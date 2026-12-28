@@ -10,28 +10,18 @@ from typing import Any
 
 import pytest
 
-from pyfidelity.exceptions import ValidationError
-from pyfidelity.utils.validators import (
-    validate_percentage,
-    validate_positive_number,
+from pyfidelity._utils.validators import (
     validate_price,
     validate_quantity,
-    validate_range,
 )
+from pyfidelity.exceptions import ValidationError
 
 pytestmark = pytest.mark.unit
-
-
-def validate_range_from_zero(value: Any) -> Decimal:
-    return validate_range(value, min_value=0)
 
 
 VALIDATORS: list[Callable[[Any], Decimal]] = [
     validate_quantity,
     validate_price,
-    validate_percentage,
-    validate_positive_number,
-    validate_range_from_zero,
 ]
 
 

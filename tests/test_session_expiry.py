@@ -18,13 +18,13 @@ from unittest.mock import Mock
 
 import pytest
 
+from pyfidelity._core.accounts import AsyncAccountModule
+from pyfidelity._core.auth import AsyncAuthModule
+from pyfidelity._core.trading import AsyncTradingModule
 from pyfidelity._pages import accounts as accounts_page
 from pyfidelity._pages import preview, session, ticket
 from pyfidelity._settings import ClientSettings
 from pyfidelity.async_client import FidelityAsyncClient
-from pyfidelity.core.accounts import AsyncAccountModule
-from pyfidelity.core.auth import AsyncAuthModule
-from pyfidelity.core.trading import AsyncTradingModule
 from pyfidelity.exceptions import (
     AccountError,
     BrowserError,
@@ -354,17 +354,15 @@ async def test_an_order_step_failing_on_login_reports_the_expired_session(
             url_after_failure=LOGIN_URL,
             old_ticket=old_ticket,
         )
-        order = limit_buy(dry=dry)
 
         with pytest.raises(SessionExpiredError) as excinfo:
-            await AsyncTradingModule(browser).place_order(order)
+            await AsyncTradingModule(browser).place_order(limit_buy(dry=dry))
 
         cause = excinfo.value.__cause__
         if step == PLACE_ORDER_WAIT:
             assert isinstance(cause, TicketMismatchError)
             cause = cause.__cause__
         assert cause is failure, step
-        assert not order.executed
         assert PLACE_ORDER_CLICK not in browser.steps
 
 
@@ -533,11 +531,11 @@ async def test_the_client_raises_and_changes_nothing_else(
     """No login, retry or browser close, and the client still counts as logged in."""
     browser: Any = FakeBrowser(login_from_navigation=1)
     client = FidelityAsyncClient()
-    client.browser = browser
-    client.auth = AsyncAuthModule(browser)
-    client.auth._session_data.is_authenticated = True
-    client.accounts = AsyncAccountModule(browser)
-    client.trading = AsyncTradingModule(browser)
+    client._browser = browser
+    client._auth = AsyncAuthModule(browser)
+    client._auth._session_data.is_authenticated = True
+    client._accounts = AsyncAccountModule(browser)
+    client._trading = AsyncTradingModule(browser)
 
     with pytest.raises(SessionExpiredError):
         await call(client)

@@ -1,0 +1,4 @@
+async FidelityAsyncClient.get_account_numbers(self) -> list[str]
+async FidelityAsyncClient.get_accounts(self, *, allow_unreadable_balances: bool = False) -> list[Account]
+async FidelityAsyncClient.get_positions(self) -> dict[str, list[Position]]
+async FidelityAsyncClient.get_simple_accounts(self, *, allow_unreadable_balances: bool = False) -> list[Account]

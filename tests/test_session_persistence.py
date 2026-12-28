@@ -5,13 +5,16 @@ keeps its persistent cookies when a session ends and keeps the ones Fidelity
 rotates during a visit, and it stays the same browser. These tests check the
 client does the same: a fresh login or a restore starts from the saved device
 cookies and Camoufox fingerprint, and close() saves the session, then forgets the
-login.
+login. They also check what the session and login methods return, and what a login does
+when its session can't be saved (#147).
 
 These tests run offline - mocked browser, no credentials. The auth module is mocked
 too, except where its own state is what a test checks.
 """
 
+import asyncio
 import json
+import logging
 import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -23,17 +26,15 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 
 from pyfidelity import FidelityAsyncClient, Order, OrderAction, OrderType
-from pyfidelity._pages import session
-from pyfidelity.core.auth import FINGERPRINT_METADATA_KEY, AsyncAuthModule
-from pyfidelity.core.browser import AsyncBrowserManager
+from pyfidelity._core.auth import FINGERPRINT_METADATA_KEY, AsyncAuthModule
+from pyfidelity._core.browser import AsyncBrowserManager
+from pyfidelity._core.session import SessionData
+from pyfidelity._pages import login, session
 from pyfidelity.exceptions import (
     AuthenticationError,
     BrowserError,
-    FidelityAPIError,
-    SessionExpiredError,
     SessionStateError,
 )
-from pyfidelity.models.session import SessionData
 
 NOW = time.time()
 DEVICE_COOKIE = {"name": "device_id", "domain": ".example.test", "expires": NOW + 1e6}
@@ -41,6 +42,39 @@ LOGIN_COOKIE = {"name": "login", "domain": ".example.test", "expires": -1}
 EXPIRED_COOKIE = {"name": "old", "domain": ".example.test", "expires": NOW - 1e6}
 ORIGINS = [{"origin": "https://example.test", "localStorage": [{"name": "k"}]}]
 FINGERPRINT = {"navigator": {"userAgent": "saved device"}}
+FC_COOKIE = {"name": "FC", "value": "session"}
+
+
+def fidelity_browser() -> AsyncMock:
+    """A mocked browser that Fidelity shows a signed-in summary page.
+
+    Like the real one, it has a context while it is open and can't be started twice.
+    """
+    browser = AsyncMock(url=session.SUMMARY_URL, context=None, fingerprint=FINGERPRINT)
+    browser.select.return_value = None
+    browser.is_visible.return_value = False
+    browser.get_cookies.return_value = [FC_COOKIE]
+    browser.get_state.return_value = {"cookies": [DEVICE_COOKIE], "origins": ORIGINS}
+
+    async def start(**_options: object) -> None:
+        if browser.context is not None:
+            raise BrowserError("A browser is already opened for this client")
+        browser.context = object()
+
+    async def close() -> None:
+        browser.context = None
+
+    browser.start.side_effect = start
+    browser.close.side_effect = close
+    return browser
+
+
+def client_on(browser: AsyncMock, session_file: Path | str | None) -> FidelityAsyncClient:
+    """A client with a real auth module, on a mocked browser."""
+    client = FidelityAsyncClient(session_file_path=session_file)
+    client._browser = browser
+    client._auth = AsyncAuthModule(browser)
+    return client
 
 
 def write_session_file(
@@ -54,9 +88,15 @@ def write_session_file(
 
 def client_with_mock_auth(session_file: Path) -> tuple[FidelityAsyncClient, Mock]:
     client = FidelityAsyncClient(session_file_path=session_file)
-    auth = Mock(login=AsyncMock())
-    client.auth = auth
+    auth = auth_that_can_save()
+    client._auth = auth
     return client, auth
+
+
+def auth_that_can_save() -> Mock:
+    """A mocked auth module; a login saves by default, so it has a session to capture."""
+    captured = session_data({"cookies": [], "origins": []})
+    return Mock(login=AsyncMock(), get_current_session_data=AsyncMock(return_value=captured))
 
 
 def login_browser_state(auth: Mock) -> Any:
@@ -102,8 +142,8 @@ async def test_str_session_path_works_like_path(
     session_file = tmp_path / "session.json"
     write_session_file(session_file, {"cookies": [DEVICE_COOKIE], "origins": []})
     client = await make_client(str(session_file))
-    auth = Mock(login=AsyncMock())
-    client.auth = auth
+    auth = auth_that_can_save()
+    client._auth = auth
 
     await client.login("user", "password")
 
@@ -124,16 +164,6 @@ async def test_empty_str_session_path_means_no_session_file(
     for use_session_file in (client.save_session, client.load_session, client.clear_session):
         with pytest.raises(SessionStateError, match="session_file_path not configured"):
             await use_session_file()
-
-
-@pytest.mark.unit
-@pytest.mark.auth
-@pytest.mark.asyncio
-async def test_loading_a_missing_session_file_raises_session_state(tmp_path: Path):
-    client = FidelityAsyncClient(session_file_path=tmp_path / "missing.json")
-
-    with pytest.raises(SessionStateError, match=r"not found: missing\.json"):
-        await client.load_session()
 
 
 ORDER = Order(
@@ -175,49 +205,6 @@ async def test_a_client_method_without_a_login_raises_session_state(
 async def test_there_is_no_session_data_to_capture_without_a_login():
     with pytest.raises(SessionStateError, match="not authenticated"):
         await AsyncAuthModule(Mock()).get_current_session_data()
-
-
-@pytest.mark.unit
-@pytest.mark.auth
-@pytest.mark.asyncio
-@pytest.mark.parametrize("cookies", [[], [{"name": "FC", "value": ""}]], ids=["missing", "empty"])
-async def test_a_session_without_its_cookie_has_expired(cookies: list[dict[str, str]]):
-    """Fidelity's session cookie is gone, so the login is forgotten."""
-    browser = Mock(
-        url=session.SUMMARY_URL, goto=AsyncMock(), get_cookies=AsyncMock(return_value=cookies)
-    )
-    auth = AsyncAuthModule(browser)
-    auth._session_data = session_data({"cookies": [], "origins": []})
-
-    with pytest.raises(SessionExpiredError):
-        await auth.validate_session()
-
-    assert not auth.is_authenticated
-
-
-@pytest.mark.unit
-@pytest.mark.auth
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("failure", "raised"),
-    [
-        (BrowserError("page crashed"), BrowserError),
-        (AuthenticationError("refused"), AuthenticationError),
-        (RuntimeError("boom"), AuthenticationError),
-    ],
-)
-async def test_an_unrelated_failure_keeps_the_login(
-    failure: Exception, raised: type[FidelityAPIError]
-):
-    """Only an expired session makes validate_session() forget the login."""
-    auth = AsyncAuthModule(Mock(goto=AsyncMock(side_effect=failure)))
-    auth._session_data = session_data({"cookies": [], "origins": []})
-
-    with pytest.raises(raised) as excinfo:
-        await auth.validate_session()
-
-    assert not isinstance(excinfo.value, SessionExpiredError)
-    assert auth.is_authenticated
 
 
 @pytest.mark.unit
@@ -297,13 +284,12 @@ async def test_login_without_saved_fingerprint_lets_browser_generate_one(tmp_pat
 @pytest.mark.asyncio
 async def test_restore_reuses_session_fingerprint():
     """Restoring a session starts the browser as the device that saved it."""
-    browser = Mock(start=AsyncMock())
+    browser = fidelity_browser()
     auth = AsyncAuthModule(browser)
     saved = session_data({"cookies": [DEVICE_COOKIE], "origins": []})
     saved.metadata[FINGERPRINT_METADATA_KEY] = FINGERPRINT
 
-    with patch.object(auth, "validate_session", AsyncMock(return_value=True)):
-        assert await auth.restore_from_session(saved)
+    assert await auth.restore_from_session(saved)
 
     browser.start.assert_awaited_once_with(
         browser_state=saved.browser_state, fingerprint=FINGERPRINT
@@ -349,8 +335,8 @@ def client_with_live_session(
         get_current_session_data=AsyncMock(return_value=session_data(browser_state)),
     )
     browser = Mock(context=object(), close=AsyncMock())
-    client.auth = auth
-    client.browser = browser
+    client._auth = auth
+    client._browser = browser
     return client, auth, browser
 
 
@@ -431,9 +417,9 @@ def logged_in_client(session_file: Path) -> tuple[FidelityAsyncClient, Mock]:
         get_state=AsyncMock(return_value={"cookies": [], "origins": []}),
         fingerprint=FINGERPRINT,
     )
-    client.browser = browser
-    client.auth = AsyncAuthModule(browser)
-    client.auth._session_data = session_data({"cookies": [], "origins": []})
+    client._browser = browser
+    client._auth = AsyncAuthModule(browser)
+    client._auth._session_data = session_data({"cookies": [], "origins": []})
     return client, browser
 
 
@@ -497,3 +483,301 @@ async def test_close_without_a_login_can_be_repeated():
     start.assert_not_awaited()
     assert client.is_authenticated is False
     assert client.username is None
+
+
+# --- What the session and login methods return, and a save that fails (#147) ---
+
+
+def pyfidelity_warnings(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    """What pyfidelity logged at WARNING or above."""
+    return [
+        record
+        for record in caplog.records
+        if record.name.startswith("pyfidelity") and record.levelno >= logging.WARNING
+    ]
+
+
+def write_restorable_session(path: Path) -> None:
+    now = datetime.now(UTC).isoformat()
+    saved = {
+        "username": "user",
+        "created_at": now,
+        "last_validated_at": now,
+        "browser_state": {"cookies": [DEVICE_COOKIE], "origins": ORIGINS},
+        "is_authenticated": True,
+        "expires_at": None,
+        "metadata": {FINGERPRINT_METADATA_KEY: FINGERPRINT},
+    }
+    path.write_text(json.dumps(saved))
+
+
+@pytest.mark.unit
+@pytest.mark.auth
+@pytest.mark.asyncio
+async def test_a_first_run_finds_no_session_and_can_log_in(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+):
+    """A missing file is normal: nothing starts, nothing is logged, login() is next."""
+    browser = fidelity_browser()
+    client = client_on(browser, tmp_path / "missing.json")
+
+    with caplog.at_level(logging.DEBUG, logger="pyfidelity"):
+        assert await client.load_session() is False
+
+    assert [r for r in caplog.records if r.name.startswith("pyfidelity")] == []
+    assert browser.mock_calls == []
+
+    await client.login("user", "password")
+    assert client.is_authenticated
+
+
+@pytest.mark.unit
+@pytest.mark.auth
+@pytest.mark.asyncio
+async def test_a_missing_file_leaves_a_logged_in_client_as_it_was(tmp_path: Path):
+    browser = fidelity_browser()
+    client = client_on(browser, tmp_path / "missing.json")
+    await client.login("user", "password", save_session=False)
+    browser.reset_mock()
+
+    assert await client.load_session() is False
+
+    assert browser.mock_calls == []
+    assert client.is_authenticated
+    assert client.username == "user"
+
+
+@pytest.mark.unit
+@pytest.mark.auth
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        {"url": login.LOGIN_URL},
+        {"get_cookies.return_value": []},
+        {"get_cookies.return_value": [{"name": "FC", "value": ""}]},
+    ],
+    ids=["login-page", "missing-cookie", "empty-cookie"],
+)
+async def test_a_refused_session_is_no_session_and_login_can_follow(
+    refusal: dict[str, object], tmp_path: Path, caplog: pytest.LogCaptureFixture
+):
+    """Fidelity ended the saved session: the client is ready for a new login."""
+    session_file = tmp_path / "session.json"
+    write_restorable_session(session_file)
+    browser = fidelity_browser()
+    browser.configure_mock(**refusal)
+    client = client_on(browser, session_file)
+
+    with caplog.at_level(logging.DEBUG, logger="pyfidelity"):
+        assert await client.load_session() is False
+
+    assert pyfidelity_warnings(caplog) == []
+    assert not client.is_authenticated
+    browser.close.assert_awaited_once()
+
+    browser.url = session.SUMMARY_URL
+    browser.get_cookies.return_value = [FC_COOKIE]
+    await client.login("user", "password")
+    assert client.is_authenticated
+
+
+@pytest.mark.unit
+@pytest.mark.auth
+@pytest.mark.asyncio
+async def test_an_accepted_session_is_restored(tmp_path: Path):
+    session_file = tmp_path / "session.json"
+    write_restorable_session(session_file)
+    browser = fidelity_browser()
+    client = client_on(browser, session_file)
+
+    assert await client.load_session() is True
+
+    assert client.is_authenticated
+    browser.close.assert_not_awaited()
+
+
+@pytest.mark.unit
+@pytest.mark.auth
+@pytest.mark.asyncio
+async def test_a_page_that_fails_during_a_restore_is_not_an_ended_session(tmp_path: Path):
+    """Fidelity being slow must not cost the caller a new login."""
+    session_file = tmp_path / "session.json"
+    write_restorable_session(session_file)
+    browser = fidelity_browser()
+    browser.goto.side_effect = BrowserError("page crashed")
+    client = client_on(browser, session_file)
+
+    with pytest.raises(BrowserError, match="page crashed"):
+        await client.load_session()
+
+    browser.close.assert_awaited_once()
+
+
+def not_json(folder: Path) -> Path:
+    file = folder / "session.json"
+    file.write_text("not json")
+    return file
+
+
+def a_directory(folder: Path) -> Path:
+    path = folder / "session.json"
+    path.mkdir()
+    return path
+
+
+def below_a_file(folder: Path) -> Path:
+    (folder / "file").write_text("")
+    return folder / "file" / "session.json"
+
+
+@pytest.mark.unit
+@pytest.mark.auth
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("make_path", "error"),
+    [
+        (not_json, json.JSONDecodeError),
+        (a_directory, IsADirectoryError),
+        (below_a_file, NotADirectoryError),
+    ],
+)
+async def test_an_unusable_session_file_is_not_reported_as_missing(
+    make_path: Callable[[Path], Path], error: type[Exception], tmp_path: Path
+):
+    browser = fidelity_browser()
+    client = client_on(browser, make_path(tmp_path))
+
+    with pytest.raises(error):
+        await client.load_session()
+
+    browser.start.assert_not_awaited()
+
+
+@pytest.mark.unit
+@pytest.mark.auth
+@pytest.mark.asyncio
+async def test_saving_and_clearing_return_nothing(tmp_path: Path):
+    session_file = tmp_path / "session.json"
+    client = client_on(fidelity_browser(), session_file)
+    await client.login("user", "password", save_session=False)
+
+    assert await client.save_session() is None
+    assert session_file.exists()
+    for _file_present in (True, False):
+        assert await client.clear_session() is None
+        assert not session_file.exists()
+
+
+# Each login method, as a caller finishes a login with it.
+FINISH_LOGIN: dict[str, tuple[object, ...]] = {
+    "login": ("user", "password"),
+    "confirm_2fa": (),
+    "submit_2fa": ("123456",),
+}
+each_login_method = pytest.mark.parametrize(("method", "args"), FINISH_LOGIN.items())
+
+
+@pytest.mark.unit
+@pytest.mark.auth
+@pytest.mark.asyncio
+@each_login_method
+@pytest.mark.parametrize("options", [{}, {"save_session": True}], ids=["default", "asked"])
+async def test_a_login_without_a_session_path_succeeds_and_saves_nothing(
+    method: str,
+    args: tuple[object, ...],
+    options: dict[str, bool],
+    caplog: pytest.LogCaptureFixture,
+):
+    client = client_on(fidelity_browser(), None)
+
+    with patch.object(client, "save_session", AsyncMock()) as save_session:
+        assert await getattr(client, method)(*args, **options) is None
+
+    assert client.is_authenticated
+    save_session.assert_not_called()
+    new_device = ["No session_file_path: this login presents a new device"]
+    warned = [
+        record.getMessage().partition(" to Fidelity")[0] for record in pyfidelity_warnings(caplog)
+    ]
+    assert warned == (new_device if method == "login" else [])
+
+
+@pytest.mark.unit
+@pytest.mark.auth
+@pytest.mark.asyncio
+@each_login_method
+@pytest.mark.parametrize(
+    ("options", "saved"), [({}, True), ({"save_session": False}, False)], ids=["default", "opt-out"]
+)
+async def test_a_login_saves_the_session_unless_told_not_to(
+    method: str, args: tuple[object, ...], options: dict[str, bool], saved: bool, tmp_path: Path
+):
+    session_file = tmp_path / "session.json"
+    client = client_on(fidelity_browser(), session_file)
+
+    assert await getattr(client, method)(*args, **options) is None
+
+    assert client.is_authenticated
+    assert session_file.exists() is saved
+
+
+PLANTED_TEXT = "cookie-value-sentinel"
+
+
+@pytest.mark.unit
+@pytest.mark.auth
+@pytest.mark.asyncio
+@each_login_method
+@pytest.mark.parametrize("failing", ["write", "capture"])
+async def test_a_login_whose_save_fails_stays_logged_in_and_warns_once(
+    method: str,
+    args: tuple[object, ...],
+    failing: str,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+):
+    """Fidelity accepted the login, so a local failure must not invite another one."""
+    session_file = tmp_path / "private-dir" / "session.json"
+    session_file.parent.mkdir()
+    write_restorable_session(session_file)
+    before = session_file.read_text()
+    browser = fidelity_browser()
+    client = client_on(browser, session_file)
+    failure = PermissionError(13, PLANTED_TEXT, str(session_file))
+    if failing == "capture":
+        browser.get_state.side_effect = failure
+        error, direct = "AuthenticationError", AuthenticationError
+    else:
+        error, direct = "PermissionError", PermissionError
+
+    with patch("tempfile.mkstemp", side_effect=failure):
+        assert await getattr(client, method)(*args) is None
+
+        assert client.is_authenticated
+        assert session_file.read_text() == before
+        warnings = [r for r in pyfidelity_warnings(caplog) if r.levelno == logging.WARNING]
+        (warning,) = warnings
+        assert error in warning.getMessage()
+        assert warning.exc_info is None
+        for private in (PLANTED_TEXT, "private-dir", "session.json"):
+            assert private not in warning.getMessage()
+
+        # A caller who must know asks for the save itself.
+        with pytest.raises(direct):
+            await client.save_session()
+
+
+@pytest.mark.unit
+@pytest.mark.auth
+@pytest.mark.asyncio
+@each_login_method
+async def test_a_cancelled_save_cancels_the_login_call(
+    method: str, args: tuple[object, ...], tmp_path: Path
+):
+    browser = fidelity_browser()
+    browser.get_state.side_effect = asyncio.CancelledError
+    client = client_on(browser, tmp_path / "session.json")
+
+    with pytest.raises(asyncio.CancelledError):
+        await getattr(client, method)(*args)

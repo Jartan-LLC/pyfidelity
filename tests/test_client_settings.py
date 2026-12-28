@@ -12,7 +12,6 @@ import os
 import subprocess
 import sys
 from collections.abc import Awaitable, Callable, Iterator
-from decimal import Decimal
 from pathlib import Path
 from typing import Any, NamedTuple
 from unittest.mock import AsyncMock, Mock, call, patch
@@ -21,17 +20,14 @@ import pytest
 
 from pyfidelity import (
     FidelityAsyncClient,
-    Order,
-    OrderAction,
-    OrderType,
     TOTPCodeRequiredError,
     ValidationError,
 )
+from pyfidelity._core import _page_fetch
+from pyfidelity._core.browser import AsyncBrowserManager
 from pyfidelity._pages import accounts as accounts_page
 from pyfidelity._pages import login, preview, session, ticket
 from pyfidelity._settings import ClientSettings
-from pyfidelity.core import _page_fetch
-from pyfidelity.core.browser import AsyncBrowserManager
 
 pytestmark = pytest.mark.unit
 
@@ -130,17 +126,17 @@ async def opened(**options: Any) -> Opened:
     options.setdefault("executable_path", "/opt/camoufox-bin")
     client = FidelityAsyncClient(**options)
     with (
-        patch("pyfidelity.core.browser.AsyncNewBrowser", launch),
-        patch("pyfidelity.core.browser.async_playwright", return_value=Mock(start=AsyncMock())),
+        patch("pyfidelity._core.browser.AsyncNewBrowser", launch),
+        patch("pyfidelity._core.browser.async_playwright", return_value=Mock(start=AsyncMock())),
     ):
-        await client.browser.start(fingerprint={"saved": True})
+        await client._browser.start(fingerprint={"saved": True})
     return Opened(client, launch, new_context, page, account_option)
 
 
 @pytest.fixture(autouse=True)
 def pause() -> Iterator[AsyncMock]:
     """Record the pauses after a page load instead of sitting them out."""
-    with patch("pyfidelity.core.browser.asyncio.sleep", AsyncMock()) as sleep:
+    with patch("pyfidelity._core.browser.asyncio.sleep", AsyncMock()) as sleep:
         yield sleep
 
 
@@ -150,13 +146,13 @@ async def test_two_open_clients_launch_and_wait_with_their_own_settings():
 
     # One step of each client in turn, so that a setting they shared would show.
     for each in clients:
-        await each.client.browser.goto(session.SUMMARY_URL)
+        await each.client._browser.goto(session.SUMMARY_URL)
     for each in clients:
-        await _page_fetch.fetch(each.client.browser, ticket.TRADE_CONTAINER_URL)
+        await _page_fetch.fetch(each.client._browser, ticket.TRADE_CONTAINER_URL)
     for each in clients:
-        await each.client.trading._select_account(ACCOUNT)
+        await each.client._trading._select_account(ACCOUNT)
     for each in clients:
-        await each.client.browser.wait_for_selector(ticket.SYMBOL_INPUT)
+        await each.client._browser.wait_for_selector(ticket.SYMBOL_INPUT)
 
     for each, options in zip(clients, (FIRST, SECOND), strict=True):
         page_load = options["page_load_timeout_ms"]
@@ -205,14 +201,14 @@ def test_every_option_is_keyword_only_with_the_same_default(create: Callable[...
 async def test_each_option_reaches_the_client(create: Create, tmp_path: Path):
     client = await create(**SECOND, session_file_path=tmp_path / "session.json")
 
-    assert client.browser.settings == ClientSettings(**SECOND)
+    assert client._browser.settings == ClientSettings(**SECOND)
     assert client.session_file_path == tmp_path / "session.json"
 
 
 @pytest.mark.asyncio
 async def test_a_client_created_without_options_has_the_default_settings():
-    assert FidelityAsyncClient().browser.settings == ClientSettings()
-    assert (await FidelityAsyncClient.open()).browser.settings == ClientSettings()
+    assert FidelityAsyncClient()._browser.settings == ClientSettings()
+    assert (await FidelityAsyncClient.open())._browser.settings == ClientSettings()
 
 
 @pytest.mark.parametrize("name", list(FIRST))
@@ -258,7 +254,7 @@ async def test_a_timeout_that_is_no_positive_whole_number_is_refused(
 async def test_a_timeout_of_one_millisecond_is_accepted(create: Create, name: str):
     client = await create(**{name: 1})
 
-    assert getattr(client.browser.settings, name) == 1
+    assert getattr(client._browser.settings, name) == 1
 
 
 def spinner_waits(timeout: int) -> list[Any]:
@@ -277,16 +273,7 @@ async def test_no_option_shortens_a_wait_from_the_place_order_click_on(
     """Giving up early there would report an order Fidelity received as failed, and a
     retry would place it twice."""
     client, *_, page, _ = await opened(**options)
-    order = Order(
-        account_number=ACCOUNT,
-        symbol="AAPL",
-        quantity=Decimal(1),
-        action=OrderAction.BUY,
-        order_type=OrderType.MARKET,
-        dry=False,
-    )
-
-    await client.trading._execute_order(order)
+    await client._trading._execute_order()
 
     page.click.assert_awaited_once_with(preview.PLACE_ORDER_BUTTON, timeout=element, force=False)
     page.wait_for_load_state.assert_awaited_once_with("load", timeout=page_load)
@@ -301,7 +288,7 @@ async def test_no_option_shortens_a_wait_from_the_place_order_click_on(
 async def test_the_waits_of_the_preview_follow_short_options():
     client, *_, page, _ = await opened(**SHORT)
 
-    await client.trading._preview_order()
+    await client._trading._preview_order()
 
     element = SHORT["element_timeout_ms"]
     page.click.assert_awaited_once_with(preview.PREVIEW_BUTTON, timeout=element, force=False)
@@ -313,7 +300,7 @@ async def test_the_waits_of_the_preview_follow_short_options():
 async def test_no_option_reaches_the_account_requests_wait():
     client, *_, page, _ = await opened(**SHORT)
 
-    await client.accounts.get_simple_accounts()
+    await client._accounts.get_simple_accounts()
 
     requests = [c.args[1] for c in page.evaluate.await_args_list]
     assert [(r["url"], r["timeoutMs"]) for r in requests] == [
@@ -328,7 +315,7 @@ async def test_no_option_reaches_the_2fa_widgets_wait():
     page.url = login.LOGIN_URL
 
     with pytest.raises(TOTPCodeRequiredError):
-        await client.auth._handle_2fa(save_device=False)
+        await client._auth._handle_2fa(save_device=False)
 
     page.wait_for_selector.assert_awaited_once_with(
         login.TWO_FACTOR_WIDGET, timeout=5000, state="visible"
@@ -343,10 +330,10 @@ from pyfidelity import FidelityAsyncClient
 launch = AsyncMock(return_value=Mock(new_context=AsyncMock()))
 client = FidelityAsyncClient(executable_path="/opt/camoufox-bin")
 with (
-    patch("pyfidelity.core.browser.AsyncNewBrowser", launch),
-    patch("pyfidelity.core.browser.async_playwright", return_value=Mock(start=AsyncMock())),
+    patch("pyfidelity._core.browser.AsyncNewBrowser", launch),
+    patch("pyfidelity._core.browser.async_playwright", return_value=Mock(start=AsyncMock())),
 ):
-    asyncio.run(client.browser.start(fingerprint={"saved": True}))
+    asyncio.run(client._browser.start(fingerprint={"saved": True}))
 print(launch.await_args.kwargs["headless"])
 """
 

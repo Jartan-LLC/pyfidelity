@@ -17,6 +17,7 @@ from typing import Any, Concatenate
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+from pyfidelity._utils.logging import get_logger
 from pyfidelity.exceptions import (
     AccountError,
     AuthenticationError,
@@ -25,7 +26,6 @@ from pyfidelity.exceptions import (
     FidelityAPIError,
     TradingError,
 )
-from pyfidelity.utils.logging import get_logger
 
 
 def _mark_logged(error: FidelityAPIError) -> None:

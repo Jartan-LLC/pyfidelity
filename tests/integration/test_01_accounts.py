@@ -37,8 +37,8 @@ def validate_account_data(account: Account) -> list[str]:
     # A balance is None when Fidelity reports no amount for it.
     if not isinstance(account.total_value, (Decimal, type(None))):
         errors.append("total_value should be Decimal or None")
-    if not isinstance(account.available_cash, (Decimal, type(None))):
-        errors.append("available_cash should be Decimal or None")
+    if not isinstance(account.cash_available_to_withdraw, (Decimal, type(None))):
+        errors.append("cash_available_to_withdraw should be Decimal or None")
 
     # Check that positions is a list
     if not isinstance(account.positions, list):
@@ -58,8 +58,8 @@ def validate_position_data(position: Position) -> list[str]:
         errors.append("account_name is missing or empty")
     if not position.symbol:
         errors.append("symbol is missing or empty")
-    if position.type is None:
-        errors.append("type is missing")
+    if position.position_type is None:
+        errors.append("position_type is missing")
 
     # Check field types
     if not isinstance(position.account_number, str):
@@ -68,8 +68,8 @@ def validate_position_data(position: Position) -> list[str]:
         errors.append("account_name should be string")
     if not isinstance(position.symbol, str):
         errors.append("symbol should be string")
-    if not isinstance(position.type, PositionType):
-        errors.append("type should be PositionType enum")
+    if not isinstance(position.position_type, PositionType):
+        errors.append("position_type should be PositionType enum")
 
     return errors
 
@@ -142,17 +142,19 @@ async def test_account_data_structure(client: FidelityAsyncClient):
             f"Invalid account number format: {account.account_number}"
         )
 
-        # Test that total_value and available_cash, where shown, are non-negative
+        # Test that total_value and cash_available_to_withdraw, where shown, are non-negative
         assert account.total_value is None or account.total_value >= 0, (
             f"Total value should be non-negative: {account.total_value}"
         )
-        assert account.available_cash is None or account.available_cash >= 0, (
-            f"Available cash should be non-negative: {account.available_cash}"
+        assert (
+            account.cash_available_to_withdraw is None or account.cash_available_to_withdraw >= 0
+        ), (
+            f"Cash available to withdraw should be non-negative: {account.cash_available_to_withdraw}"
         )
 
-        # Test that last_updated is set if present
-        if account.last_updated:
-            assert isinstance(account.last_updated, datetime), "last_updated should be datetime"
+        # Test that balances_as_of is set if present
+        if account.balances_as_of:
+            assert isinstance(account.balances_as_of, datetime), "balances_as_of should be datetime"
 
 
 @pytest.mark.accounts
@@ -170,14 +172,16 @@ async def test_position_data_structure(client: FidelityAsyncClient):
             )
 
             # Test position type is valid
-            assert position.type in PositionType, f"Invalid position type: {position.type}"
+            assert position.position_type in PositionType, (
+                f"Invalid position type: {position.position_type}"
+            )
 
             # Test numeric fields are Decimal if present
             numeric_fields = [
                 "quantity",
                 "last_price",
                 "current_value",
-                "cost_basis_total",
+                "total_cost_basis",
                 "average_cost_basis",
             ]
             for field_name in numeric_fields:
@@ -189,8 +193,8 @@ async def test_position_data_structure(client: FidelityAsyncClient):
 
             # Test percentage fields are Decimal if present
             percent_fields = [
-                "todays_gainloss_percent",
-                "total_gainloss_percent",
+                "todays_gain_loss_percent",
+                "total_gain_loss_percent",
                 "percent_of_account",
             ]
             for field_name in percent_fields:
@@ -221,6 +225,7 @@ async def test_accounts_have_positions(client: FidelityAsyncClient):
     for account in accounts:
         if account.account_number in positions:
             expected_positions = positions[account.account_number]
+            assert account.positions is not None, "get_accounts() should fill positions"
             assert len(account.positions) == len(expected_positions), (
                 f"Account {account.account_number} position count mismatch"
             )

@@ -11,8 +11,8 @@ A class nearer the bottom of the hierarchy says more: `SessionExpiredError` is a
 | What happened | Class to catch | What to do | Typed attributes |
 |---|---|---|---|
 | **Login and session** | | | |
-| Fidelity ended the session | `SessionExpiredError` | Log in again | |
-| There is no session to use or save: not logged in, no `session_file_path`, or no file there | `SessionStateError` | Log in, or set `session_file_path` | |
+| Fidelity ended the session; `load_session()` and `validate_session()` return `False` instead | `SessionExpiredError` | Log in again | |
+| There is no session to use or save: not logged in, or no `session_file_path` | `SessionStateError` | Log in, or set `session_file_path` | |
 | Wrong username or password | `InvalidCredentialsError` | Correct them before trying again | |
 | Fidelity is refusing logins | `RateLimitedError` | Stop; see [Rate Limiting](#rate-limiting) | |
 | Fidelity sent a code by SMS | `SMSCodeRequiredError` | Pass the code to `submit_2fa()` | |
@@ -50,31 +50,47 @@ pyfidelity writes: a chained Playwright exception, which a traceback shows, keep
 
 ## Logging in
 
+Restore the saved session first, and log in only when `load_session()` returns `False`:
+
 ```python
 from pyfidelity import (
     AppNotificationRequiredError,
+    FidelityAsyncClient,
     InvalidCredentialsError,
     RateLimitedError,
     SMSCodeRequiredError,
     TOTPCodeRequiredError,
 )
 
-try:
-    await client.login(username, password)
-except (SMSCodeRequiredError, TOTPCodeRequiredError):
-    await client.submit_2fa(input("Enter the code: "))
-except AppNotificationRequiredError:
-    input("Approve the notification on your device, then press Enter")
-    try:
-        await client.confirm_2fa()
-    except SMSCodeRequiredError:
-        # Not approved in time: Fidelity sent a code by SMS instead.
-        await client.submit_2fa(input("Enter the code: "))
-except InvalidCredentialsError:
-    print("Wrong username or password")
-except RateLimitedError:
-    print("Fidelity is refusing logins: stop, and try again by hand another day")
+async with FidelityAsyncClient(session_file_path="session.json") as client:
+    if not await client.load_session():
+        try:
+            await client.login(username, password)
+        except (SMSCodeRequiredError, TOTPCodeRequiredError):
+            await client.submit_2fa(input("Enter the code: "))
+        except AppNotificationRequiredError:
+            input("Approve the notification on your device, then press Enter")
+            try:
+                await client.confirm_2fa()
+            except SMSCodeRequiredError:
+                # Not approved in time: Fidelity sent a code by SMS instead.
+                await client.submit_2fa(input("Enter the code: "))
+        except InvalidCredentialsError:
+            print("Wrong username or password")
+        except RateLimitedError:
+            print("Fidelity is refusing logins: stop, and try again by hand another day")
 ```
+
+`load_session()` returns `False` when there is no session file, as on a first run, and when Fidelity
+no longer accepts the saved session. It raises for anything else, such as a file that can't be read
+or a page that fails to load. After an unreadable file, `login()` still works, and the session it
+saves replaces the file. After a page that fails to load, the saved session may still be good: try
+again before you log in.
+
+`login()`, `confirm_2fa()` and `submit_2fa()` save the session if the client has a
+`session_file_path`; pass `save_session=False` to keep them from writing. A save that fails after
+Fidelity accepted the login is logged as a warning and doesn't raise. If you must know, call
+`save_session()`, which does.
 
 ### Rate Limiting
 
@@ -84,20 +100,29 @@ from the same network meanwhile. Every attempt while blocked can extend it, so
 do not retry automatically.
 
 Keep the session file between runs and log in as rarely as possible: restore the
-saved session first, and log in only when that fails. A new login starts from
+saved session first, and log in only when there is none to use. A new login starts from
 the device cookies and browser fingerprint in the session file, and `close()`
 saves the cookies Fidelity rotated during the run, so the client stays a device
 Fidelity has seen before.
 
 ```python
-from pyfidelity import FidelityAsyncClient, SessionExpiredError, SessionStateError
+from pyfidelity import (
+    AppNotificationRequiredError,
+    FidelityAsyncClient,
+    SMSCodeRequiredError,
+    TOTPCodeRequiredError,
+)
 
 async with FidelityAsyncClient(session_file_path="session.json") as client:
-    try:
-        await client.load_session()
-    except (SessionExpiredError, SessionStateError):
-        # A 2FA or RateLimitedError from here reaches the caller.
-        await client.login(username, password, save_session=True)
+    if not await client.load_session():
+        try:
+            # One attempt: a RateLimitedError from here reaches the caller.
+            await client.login(username, password)
+        except AppNotificationRequiredError:
+            input("Approve the notification on your device, then press Enter")
+            await client.confirm_2fa()
+        except (SMSCodeRequiredError, TOTPCodeRequiredError):
+            await client.submit_2fa(input("Enter the code: "))
 ```
 
 ### Session Expiration
@@ -105,8 +130,11 @@ async with FidelityAsyncClient(session_file_path="session.json") as client:
 `get_accounts()`, `get_simple_accounts()`, `get_account_numbers()`, `get_positions()`,
 `get_current_price()` and `place_order()` raise `SessionExpiredError` when Fidelity sends the browser
 or a request to its login page. From `place_order()` it means that nothing was placed: a failure from
-the Place Order click on is never reported as an expired session. `load_session()` and
-`validate_session()` raise it when Fidelity no longer accepts the session.
+the Place Order click on is never reported as an expired session. `login()`, `confirm_2fa()` and
+`submit_2fa()` raise it when the login doesn't give a valid session.
+
+`load_session()` and `validate_session()` return `False` when Fidelity no longer accepts the session.
+`validate_session()` also does when the client has no open browser.
 
 An HTTP error, 401 and 403 included, is an `AccountError` or a `TradingError` instead.
 
@@ -168,6 +196,10 @@ is a `BrowserError`, as one before it is, and the order may have been placed: ch
 Fidelity's site before you place it again. After a `ValidationError`, a `SessionExpiredError`, an
 `OrderRejectedError` or a `TicketMismatchError`, nothing was placed.
 
+A `quantity`, `action`, `order_type` or `limit_price` of the wrong type raises `ValidationError` when
+the `Order` is built, before `place_order()` is called: pass a `Decimal` or the enums, not a string,
+an int or a float. `place_order()` checks the types again, and the values.
+
 ```python
 from decimal import Decimal
 
@@ -193,7 +225,7 @@ order = Order(
 )
 
 try:
-    await client.place_order(order)
+    result = await client.place_order(order)
 except ValidationError as e:
     print(f"Fix the order: {e}")
 except SessionExpiredError:
@@ -208,6 +240,8 @@ except TicketMismatchError as e:
 except BrowserError:
     print("Check your orders on Fidelity's site before placing this one again")
     raise
+else:
+    print(f"Order {result.outcome.value}")  # previewed, or placed with dry=False
 ```
 
 `reason` is one of `INSUFFICIENT_FUNDS`, `POSITION_NOT_OWNED`, `CONFLICTING_ORDER`,

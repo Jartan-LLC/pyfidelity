@@ -3,83 +3,12 @@
 `docs/exceptions.md` lists which class to catch for what.
 """
 
-import re
 from datetime import UTC, datetime
 from enum import Enum
-from typing import Any, cast
-from urllib.parse import urlsplit, urlunsplit
+from typing import Any
 
-# How many trailing characters of an account number a message may show.
-ACCOUNT_SUFFIX_LENGTH = 4
-
-
-def mask_account(account_number: str) -> str:
-    """Return an account number as messages and logs may show it: its last four characters.
-
-    >>> mask_account("Z12345678")
-    '***5678'
-    >>> mask_account("5678")
-    '5678'
-    """
-    if len(account_number) > ACCOUNT_SUFFIX_LENGTH:
-        return f"***{account_number[-ACCOUNT_SUFFIX_LENGTH:]}"
-    return account_number
-
-
-def url_without_query(url: str) -> str:
-    """Return a URL as messages and logs may show it: without its query or fragment.
-
-    >>> url_without_query("https://digital.fidelity.com/ftgw/portfolio?account=Z12345678#top")
-    'https://digital.fidelity.com/ftgw/portfolio'
-    """
-    try:
-        scheme, netloc, path, _query, _fragment = urlsplit(url)
-    except ValueError:
-        # An unparsable netloc ("http://[abc"). This runs inside __str__ and except
-        # blocks, where raising would replace the error being reported.
-        return url.split("?", 1)[0].split("#", 1)[0]
-    return urlunsplit((scheme, netloc, path, "", ""))
-
-
-# Fidelity's message code is six digits in the one example captured. A longer number in its
-# place could be an account number.
-_LEADING_MESSAGE_CODE = re.compile(r"\s*\(\d{1,6}\)")
-_WORD_WITH_DIGIT = re.compile(r"\S*\d\S*")
-
-
-def dialog_text_without_numbers(text: str) -> str:
-    """Return a Fidelity dialog's text as errors may show it: without its numbers.
-
-    The text can name an account or a balance, so every word that holds a digit becomes
-    "#". The message code in parentheses at the start stays.
-
-    >>> dialog_text_without_numbers("(011999) Account Z12345678 has $1,234.56 available")
-    '(011999) Account # has # available'
-    """
-    code = _LEADING_MESSAGE_CODE.match(text)
-    code_end = code.end() if code else 0
-    return text[:code_end] + _WORD_WITH_DIGIT.sub("#", text[code_end:])
-
-
-def _cleaned(context: dict[str, Any]) -> dict[str, Any]:
-    """Return a copy of an error context without full account numbers or URL queries.
-
-    A "url" or "*_url" value loses its query and an "*account_number" value shows only
-    its last four characters, in nested dicts too (an argument's to_safe_dict()) but
-    not in lists.
-    """
-    cleaned: dict[str, Any] = {}
-    for key, value in context.items():
-        name = key.lower()
-        if isinstance(value, dict):
-            cleaned[key] = _cleaned(cast(dict[str, Any], value))
-        elif isinstance(value, str) and (name == "url" or name.endswith("_url")):
-            cleaned[key] = url_without_query(value)
-        elif isinstance(value, str) and name.endswith("account_number"):
-            cleaned[key] = mask_account(value)
-        else:
-            cleaned[key] = value
-    return cleaned
+# The module, not its names: callers would import them from here.
+from pyfidelity import _redaction
 
 
 class FidelityAPIError(Exception):
@@ -97,7 +26,7 @@ class FidelityAPIError(Exception):
         timestamp: When the exception was created, in UTC.
     """
 
-    # Whether a decorator in pyfidelity.utils.exception_handlers created this exception
+    # Whether a decorator in pyfidelity._utils.exception_handlers created this exception
     # and logged it, so an outer decorator doesn't log it again.
     _decorator_wrapped: bool = False
 
@@ -119,8 +48,8 @@ class FidelityAPIError(Exception):
         super().__init__(message)
         self.message = message
         self.operation = operation
-        self.context = _cleaned(context or {})
-        self.timestamp = datetime.now(UTC)
+        self.context: dict[str, Any] = _redaction.cleaned_context(context or {})
+        self.timestamp: datetime = datetime.now(UTC)
 
     def __str__(self) -> str:
         """Return the message, with the details a subclass adds."""
@@ -207,7 +136,7 @@ class AccountError(FidelityAPIError):
         """Return the message, with the masked account when the error names one."""
         msg = self.message
         if self.context.get("account_number"):
-            msg += f" (Account: {mask_account(self.context['account_number'])})"
+            msg += f" (Account: {_redaction.mask_account(self.context['account_number'])})"
         return msg
 
 
@@ -265,8 +194,10 @@ class OrderRejectedError(TradingError):
         """
         super().__init__(message, operation=operation, context=context)
         self.reason = reason
-        self.fidelity_message = (
-            None if fidelity_message is None else dialog_text_without_numbers(fidelity_message)
+        self.fidelity_message: str | None = (
+            None
+            if fidelity_message is None
+            else _redaction.dialog_text_without_numbers(fidelity_message)
         )
 
 
@@ -340,7 +271,7 @@ class OrderMayBePlacedError(FidelityAPIError):
             context: Details for logs and bug reports.
         """
         super().__init__(message, operation=operation, context=context)
-        self.order_details: dict[str, object] = _cleaned(order_details or {})
+        self.order_details: dict[str, object] = _redaction.cleaned_context(order_details or {})
         self.confirmation_number = confirmation_number
 
 
@@ -377,9 +308,9 @@ class BrowserError(FidelityAPIError):
         """Return the message, with the page, target, selector and Playwright error if known."""
         msg = self.message
         if self.context.get("url"):
-            msg += f" (URL: {url_without_query(self.context['url'])})"
+            msg += f" (URL: {_redaction.url_without_query(self.context['url'])})"
         if self.context.get("target_url"):
-            msg += f" (Target URL: {url_without_query(self.context['target_url'])})"
+            msg += f" (Target URL: {_redaction.url_without_query(self.context['target_url'])})"
         if self.context.get("selector"):
             msg += f" (Selector: {self.context['selector']})"
         if self.context.get("playwright_error"):

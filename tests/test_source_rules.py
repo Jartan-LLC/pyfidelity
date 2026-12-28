@@ -1,7 +1,7 @@
 """Rules the package's source keeps, checked by reading it.
 
 Page knowledge (URLs, paths and selectors) belongs in pyfidelity._pages, so no module
-of pyfidelity.core holds a literal shaped like one. Settings come from the caller, so
+of pyfidelity._core holds a literal shaped like one. Settings come from the caller, so
 no module of the package reads an environment variable (#225).
 """
 
@@ -17,7 +17,7 @@ import pyfidelity
 pytestmark = pytest.mark.unit
 
 PACKAGE = Path(pyfidelity.__file__).parent
-CORE = PACKAGE / "core"
+CORE = PACKAGE / "_core"
 
 # What an f-string's replaced parts read as, so that the text around them is seen whole.
 PLACEHOLDER = "{}"

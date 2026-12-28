@@ -14,16 +14,16 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import NamedTuple, cast
 
+from pyfidelity._core import _page_fetch
+from pyfidelity._core.browser import AsyncBrowserManager
 from pyfidelity._pages import accounts as accounts_page
 from pyfidelity._pages import session
-from pyfidelity.core import _page_fetch
-from pyfidelity.core.browser import AsyncBrowserManager
+from pyfidelity._utils._json_values import at_least_two_places, object_or_empty
+from pyfidelity._utils.exception_handlers import account_operation
+from pyfidelity._utils.logging import get_logger
 from pyfidelity.exceptions import AccountError, AccountPageChangedError, BrowserTimeoutError
 from pyfidelity.models.account import Account
 from pyfidelity.models.position import Position, PositionType
-from pyfidelity.utils._json_values import at_least_two_places, object_or_empty
-from pyfidelity.utils.exception_handlers import account_operation
-from pyfidelity.utils.logging import get_logger
 
 logger = get_logger(__name__)
 
@@ -82,7 +82,7 @@ _GET_SIMPLE_ACCOUNTS = "get_simple_accounts"
 # Account balance field -> its key in the response's balanceDetail.
 _BALANCE_KEYS = (
     ("total_value", "totalAcctVal"),
-    ("available_cash", "totalAcctCashToWithdraw"),
+    ("cash_available_to_withdraw", "totalAcctCashToWithdraw"),
 )
 
 
@@ -90,7 +90,7 @@ class _Balances(NamedTuple):
     """An account's balances, by the Account field each fills."""
 
     total_value: Decimal | None
-    available_cash: Decimal | None
+    cash_available_to_withdraw: Decimal | None
 
 
 class _UnreadableDetail(NamedTuple):
@@ -238,7 +238,7 @@ def _read_balance_field(
     Args:
         account: The account, as the response lists it.
         field: Name of the balance, for the error ("total_value" or
-            "available_cash").
+            "cash_available_to_withdraw").
         key: The balance's key in the account's balanceDetail.
         operation: Name of the calling operation, for logs and errors.
 
@@ -668,7 +668,7 @@ class AsyncAccountModule:
             account_number=row["Account Number"].strip().upper(),
             account_name=row["Account Name"].strip().upper(),
             symbol=symbol,
-            type=(
+            position_type=(
                 PositionType.CASH
                 if symbol.removesuffix("**") in CASH_SYMBOLS
                 else PositionType.LONG
@@ -678,15 +678,14 @@ class AsyncAccountModule:
             last_price=amount("Last Price"),
             last_price_change=amount("Last Price Change"),
             current_value=amount("Current Value"),
-            todays_gainloss_dollar=amount("Today's Gain/Loss Dollar"),
-            todays_gainloss_percent=percent("Today's Gain/Loss Percent"),
-            total_gainloss_dollar=amount("Total Gain/Loss Dollar"),
-            total_gainloss_percent=percent("Total Gain/Loss Percent"),
+            todays_gain_loss=amount("Today's Gain/Loss Dollar"),
+            todays_gain_loss_percent=percent("Today's Gain/Loss Percent"),
+            total_gain_loss=amount("Total Gain/Loss Dollar"),
+            total_gain_loss_percent=percent("Total Gain/Loss Percent"),
             percent_of_account=percent("Percent Of Account"),
-            cost_basis_total=amount("Cost Basis Total"),
+            total_cost_basis=amount("Cost Basis Total"),
             average_cost_basis=amount("Average Cost Basis"),
-            # TODO convert to using the timestamp provided by CSV. Use datetime as fallback.
-            last_updated=datetime.now(UTC),
+            downloaded_at=datetime.now(UTC),
         )
 
     @account_operation("get_positions")
@@ -832,8 +831,8 @@ class AsyncAccountModule:
     ) -> list[Account]:
         """Get list of all accounts with basic information only.
 
-        Retrieves account list with account numbers, names, types, total values,
-        and available cash, but without detailed position information. More
+        Retrieves account list with account numbers, names, total values, and
+        cash available to withdraw, but without detailed position information. More
         efficient than get_accounts() when position data is not needed. One
         request to Fidelity returns every account and its balances.
 
@@ -849,7 +848,7 @@ class AsyncAccountModule:
 
         Returns:
             List of Account objects with basic account information and balances,
-            in no guaranteed order.
+            in no guaranteed order. Their positions are None: they were not read.
             A balance is None when Fidelity reports no amount for it; the
             account is still listed and its balance_errors does not name the
             field.
@@ -860,7 +859,8 @@ class AsyncAccountModule:
                 longer has the shape pyfidelity reads: among others, when no
                 account has a balance field, or, unless
                 allow_unreadable_balances is True, when any account's total
-                value or available cash is something other than a finite amount.
+                value or cash available to withdraw is something other than a
+                finite amount.
             AccountError: If account data cannot be retrieved in another way,
                 as on an HTTP error.
             BrowserError: If browser operations fail; BrowserTimeoutError when
@@ -881,8 +881,7 @@ class AsyncAccountModule:
                     account_number=listed_account.number,
                     account_name=listed_account.name,
                     total_value=balances.total_value,
-                    available_cash=balances.available_cash,
-                    last_updated=datetime.now(UTC),
+                    cash_available_to_withdraw=balances.cash_available_to_withdraw,
                     balance_errors=balance_errors,
                 )
             )
@@ -902,7 +901,8 @@ class AsyncAccountModule:
 
         Returns:
             List of Account objects with complete account and position information,
-            in no guaranteed order.
+            in no guaranteed order. An account the download does not list has an
+            empty list of positions.
             Balances are as get_simple_accounts() reports them.
 
         Raises:
@@ -927,7 +927,6 @@ class AsyncAccountModule:
 
         # Merge position objects into account objects
         for account in accounts:
-            if account.account_number in positions:  # Handles accounts with no positions
-                account.positions = positions[account.account_number]
+            account.positions = positions.get(account.account_number, [])
 
         return accounts

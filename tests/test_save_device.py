@@ -13,9 +13,9 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
+from pyfidelity._core.auth import AsyncAuthModule
+from pyfidelity._core.browser import AsyncBrowserManager
 from pyfidelity._settings import ClientSettings
-from pyfidelity.core.auth import AsyncAuthModule
-from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import BrowserError
 from tests import skip_if_camoufox_not_fetched
 
@@ -35,7 +35,7 @@ def auth_with_checkbox(visible: bool, checked_states: list[bool]) -> tuple[Async
 async def test_ticks_unchecked_box_once():
     auth, browser = auth_with_checkbox(visible=True, checked_states=[False, True])
 
-    with patch("pyfidelity.core.auth.logger") as logger:
+    with patch("pyfidelity._core.auth.logger") as logger:
         await auth._save_device()
 
     browser.click.assert_awaited_once()
@@ -72,7 +72,7 @@ async def test_does_nothing_without_checkbox():
 async def test_warns_when_tick_does_not_hold():
     auth, _ = auth_with_checkbox(visible=True, checked_states=[False, False])
 
-    with patch("pyfidelity.core.auth.logger") as logger:
+    with patch("pyfidelity._core.auth.logger") as logger:
         await auth._save_device()
 
     logger.warning.assert_called_once()

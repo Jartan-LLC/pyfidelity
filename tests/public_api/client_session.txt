@@ -1,0 +1,16 @@
+class FidelityAsyncClient
+async FidelityAsyncClient.__aenter__(self) -> Self
+async FidelityAsyncClient.__aexit__(self, exc_type: type[BaseException] | None, exc_val: BaseException | None, exc_tb: TracebackType | None) -> None
+FidelityAsyncClient.__init__(self, *, headless: bool = True, timezone_id: str | None = None, executable_path: str | Path | None = None, page_load_timeout_ms: int = 60000, element_timeout_ms: int = 10000, session_file_path: str | Path | None = None)
+async FidelityAsyncClient.clear_session(self) -> None
+async FidelityAsyncClient.close(self) -> None
+async FidelityAsyncClient.confirm_2fa(self, *, save_session: bool = True) -> None
+property FidelityAsyncClient.is_authenticated(self) -> bool
+async FidelityAsyncClient.load_session(self) -> bool
+async FidelityAsyncClient.login(self, username: str, password: str, *, save_device: bool = True, save_session: bool = True) -> None
+classmethod async FidelityAsyncClient.open(cls, *, headless: bool = True, timezone_id: str | None = None, executable_path: str | Path | None = None, page_load_timeout_ms: int = 60000, element_timeout_ms: int = 10000, session_file_path: str | Path | None = None) -> 'FidelityAsyncClient'
+async FidelityAsyncClient.save_session(self) -> None
+property FidelityAsyncClient.session_file_path(self) -> Path | None
+async FidelityAsyncClient.submit_2fa(self, code: str, *, save_device: bool = True, save_session: bool = True) -> None
+property FidelityAsyncClient.username(self) -> str | None
+async FidelityAsyncClient.validate_session(self) -> bool

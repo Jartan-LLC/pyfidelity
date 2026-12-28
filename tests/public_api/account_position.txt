@@ -1,0 +1,31 @@
+@dataclass(kw_only=True) class Account
+Account.account_number: str [keyword-only]
+Account.account_name: str [keyword-only]
+Account.total_value: Decimal | None [keyword-only]
+Account.cash_available_to_withdraw: Decimal | None [keyword-only]
+Account.balances_as_of: datetime | None = None [keyword-only]
+Account.positions: list[Position] | None = None [keyword-only]
+Account.balance_errors: dict[str, AccountError] = <a new {}> [keyword-only]
+@dataclass(kw_only=True) class Position
+Position.account_number: str [keyword-only]
+Position.account_name: str [keyword-only]
+Position.symbol: str [keyword-only]
+Position.position_type: PositionType [keyword-only]
+Position.description: str | None = None [keyword-only]
+Position.quantity: Decimal | None = None [keyword-only]
+Position.last_price: Decimal | None = None [keyword-only]
+Position.last_price_change: Decimal | None = None [keyword-only]
+Position.current_value: Decimal | None = None [keyword-only]
+Position.todays_gain_loss: Decimal | None = None [keyword-only]
+Position.todays_gain_loss_percent: Decimal | None = None [keyword-only]
+Position.total_gain_loss: Decimal | None = None [keyword-only]
+Position.total_gain_loss_percent: Decimal | None = None [keyword-only]
+Position.percent_of_account: Decimal | None = None [keyword-only]
+Position.total_cost_basis: Decimal | None = None [keyword-only]
+Position.average_cost_basis: Decimal | None = None [keyword-only]
+Position.downloaded_at: datetime [keyword-only]
+Position.unparsed_fields: dict[str, str] = <a new {}> [keyword-only]
+class PositionType(Enum)
+PositionType.LONG = 'long'
+PositionType.CASH = 'cash'
+PositionType.SHORT = 'short'

@@ -15,8 +15,6 @@ from pyfidelity import (
     AuthenticationError,
     FidelityAsyncClient,
     RateLimitedError,
-    SessionExpiredError,
-    SessionStateError,
     SMSCodeRequiredError,
     TOTPCodeRequiredError,
 )
@@ -28,19 +26,14 @@ pytestmark = pytest.mark.integration
 
 async def _restore_session(headless: bool) -> bool:
     """Whether the saved session loads; False when it is missing or no longer valid."""
-    try:
-        async with FidelityAsyncClient(headless=headless, session_file_path=SESSION_PATH) as client:
-            return await client.load_session()
-    except (SessionExpiredError, SessionStateError):
-        return False
+    async with FidelityAsyncClient(headless=headless, session_file_path=SESSION_PATH) as client:
+        return await client.load_session()
 
 
-async def _submit_sms_code(client: FidelityAsyncClient, failure: str) -> None:
-    """Prompt for the SMS code and submit it, raising failure if it is refused."""
+async def _submit_sms_code(client: FidelityAsyncClient) -> None:
+    """Prompt for the SMS code and submit it."""
     code = (await asyncio.to_thread(input, "Enter SMS code: ")).strip()
-    success = await client.submit_2fa(code, save_device=True, save_session=True)
-    if not success:
-        raise AuthenticationError(failure) from None
+    await client.submit_2fa(code)
 
 
 async def _confirm_app_notification(client: FidelityAsyncClient) -> None:
@@ -49,11 +42,9 @@ async def _confirm_app_notification(client: FidelityAsyncClient) -> None:
         input, "Please accept the app notification and press Enter to continue..."
     )
     try:
-        success = await client.confirm_2fa(save_session=True)
-        if not success:
-            raise AuthenticationError("Async login with Notif 2FA failed")
+        await client.confirm_2fa()
     except SMSCodeRequiredError:
-        await _submit_sms_code(client, "Async login with Notif & SMS 2FA failed")
+        await _submit_sms_code(client)
 
 
 async def _submit_totp_code(client: FidelityAsyncClient, totp_secret: str | None) -> None:
@@ -61,9 +52,7 @@ async def _submit_totp_code(client: FidelityAsyncClient, totp_secret: str | None
     if not totp_secret:
         raise AuthenticationError("TOTP secret not available for TOTP 2FA") from None
     totp_code = pyotp.TOTP(totp_secret).now()
-    success = await client.submit_2fa(totp_code, save_device=True, save_session=True)
-    if not success:
-        raise AuthenticationError("Async login with TOTP 2FA failed") from None
+    await client.submit_2fa(totp_code)
 
 
 @pytest.mark.auth
@@ -99,11 +88,11 @@ async def test_establish_async_authentication_session(request: pytest.FixtureReq
     # Then proceed to normal login procedure
     async with FidelityAsyncClient(headless=headless, session_file_path=SESSION_PATH) as client:
         try:
-            await client.login(credentials.username, credentials.password, save_session=True)
+            await client.login(credentials.username, credentials.password)
         except AppNotificationRequiredError:
             await _confirm_app_notification(client)
         except SMSCodeRequiredError:
-            await _submit_sms_code(client, "Async login with SMS 2FA failed")
+            await _submit_sms_code(client)
         except TOTPCodeRequiredError:
             await _submit_totp_code(client, credentials.totp_secret)
         except RateLimitedError:
@@ -120,4 +109,4 @@ async def test_verify_async_session_restoration(client: FidelityAsyncClient):
     the shared session created by the previous authentication test.
     """
 
-    await client.validate_session()
+    assert await client.validate_session()

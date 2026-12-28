@@ -10,6 +10,7 @@ These tests run offline - the page's fetch() is mocked, no credentials. Account
 numbers and amounts are made up.
 """
 
+import dataclasses
 import logging
 from decimal import Decimal
 from typing import Any
@@ -17,12 +18,12 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from pyfidelity._core import accounts as accounts_module
+from pyfidelity._core.accounts import AsyncAccountModule
 from pyfidelity._pages import accounts as accounts_page
 from pyfidelity._pages import session
 from pyfidelity._settings import ClientSettings
 from pyfidelity.async_client import FidelityAsyncClient
-from pyfidelity.core import accounts as accounts_module
-from pyfidelity.core.accounts import AsyncAccountModule
 from pyfidelity.exceptions import (
     AccountError,
     AccountPageChangedError,
@@ -152,7 +153,7 @@ async def test_balances_keep_the_exact_amount_sent(
 
     assert account.account_number == "Z12345678"
     assert str(account.total_value) == expected_total
-    assert str(account.available_cash) == expected_cash
+    assert str(account.cash_available_to_withdraw) == expected_cash
     assert account.balance_errors == {}
 
 
@@ -222,7 +223,7 @@ async def test_a_balance_without_an_amount_is_none(account: str, caplog: pytest.
         (account_read,) = await module.get_simple_accounts()
 
     assert account_read.total_value is None
-    assert account_read.available_cash == Decimal("10.00")
+    assert account_read.cash_available_to_withdraw == Decimal("10.00")
     assert account_read.balance_errors == {}
     (record,) = [r for r in caplog.records if r.name == accounts_module.__name__]
     assert record.levelno == logging.WARNING
@@ -243,7 +244,7 @@ async def test_an_account_without_balance_detail_has_none_balances(detail: str):
 
     account = by_number(await module.get_simple_accounts())["Z12345678"]
 
-    assert (account.total_value, account.available_cash) == (None, None)
+    assert (account.total_value, account.cash_available_to_withdraw) == (None, None)
     assert account.balance_errors == {}
 
 
@@ -276,10 +277,10 @@ async def test_a_balance_detail_that_is_not_an_object_is_unreadable(detail: str,
     account = by_number(await module.get_simple_accounts(allow_unreadable_balances=True))[
         "Z12345678"
     ]
-    assert (account.total_value, account.available_cash) == (None, None)
+    assert (account.total_value, account.cash_available_to_withdraw) == (None, None)
     assert {name: e.context["value_type"] for name, e in account.balance_errors.items()} == {
         "total_value": value_type,
-        "available_cash": value_type,
+        "cash_available_to_withdraw": value_type,
     }
 
     module, _ = transfer_page(body(unreadable))
@@ -339,7 +340,10 @@ async def test_null_balances_in_every_account_do_not_raise():
 
     accounts = await module.get_simple_accounts()
 
-    assert [(a.total_value, a.available_cash) for a in accounts] == [(None, None), (None, None)]
+    assert [(a.total_value, a.cash_available_to_withdraw) for a in accounts] == [
+        (None, None),
+        (None, None),
+    ]
     assert all(a.balance_errors == {} for a in accounts)
 
 
@@ -358,7 +362,7 @@ async def test_an_account_without_balances_keeps_the_others():
 
     accounts = by_number(await module.get_simple_accounts())
 
-    assert {n: (a.total_value, a.available_cash) for n, a in accounts.items()} == {
+    assert {n: (a.total_value, a.cash_available_to_withdraw) for n, a in accounts.items()} == {
         "Z11111111": (Decimal("100.00"), Decimal("10.00")),
         "222222222": (None, None),
         "Z33333333": (Decimal("300.00"), Decimal("30.00")),
@@ -369,7 +373,7 @@ async def test_an_account_without_balances_keeps_the_others():
 @pytest.mark.accounts
 @pytest.mark.asyncio
 @pytest.mark.parametrize("value", UNREADABLE)
-@pytest.mark.parametrize("field", ["total_value", "available_cash"])
+@pytest.mark.parametrize("field", ["total_value", "cash_available_to_withdraw"])
 async def test_a_balance_that_is_not_an_amount_raises(field: str, value: str):
     """A string, a boolean, NaN, Infinity or a container raises instead of reading as $0."""
     if field == "total_value":
@@ -450,7 +454,7 @@ async def test_get_accounts_reports_a_balance_without_an_amount_as_none():
     (account,) = await module.get_accounts()
 
     assert account.total_value is None
-    assert account.available_cash == Decimal("500.00")
+    assert account.cash_available_to_withdraw == Decimal("500.00")
     assert account.positions == positions
 
 
@@ -521,7 +525,7 @@ async def test_allowed_unreadable_balance_keeps_every_account(caplog: pytest.Log
     with caplog.at_level(logging.WARNING, logger=accounts_module.__name__):
         accounts = by_number(await module.get_simple_accounts(allow_unreadable_balances=True))
 
-    assert {n: (a.total_value, a.available_cash) for n, a in accounts.items()} == {
+    assert {n: (a.total_value, a.cash_available_to_withdraw) for n, a in accounts.items()} == {
         "Z11111111": (Decimal("100.00"), Decimal("10.00")),
         "Z22222222": (None, Decimal("20.00")),
         "Z33333333": (Decimal("300.00"), Decimal("30.00")),
@@ -550,10 +554,10 @@ async def test_allowed_unreadable_balances_are_both_recorded():
     (account,) = await module.get_simple_accounts(allow_unreadable_balances=True)
 
     assert account.total_value is None
-    assert account.available_cash is None
+    assert account.cash_available_to_withdraw is None
     assert {name: e.context["value_type"] for name, e in account.balance_errors.items()} == {
         "total_value": "bool",
-        "available_cash": "Decimal",
+        "cash_available_to_withdraw": "Decimal",
     }
 
 
@@ -567,9 +571,9 @@ async def test_allowed_unreadable_balances_tell_a_missing_amount_apart():
     (account,) = await module.get_simple_accounts(allow_unreadable_balances=True)
 
     assert account.total_value is None
-    assert account.available_cash is None
+    assert account.cash_available_to_withdraw is None
     assert "total_value" not in account.balance_errors
-    assert "available_cash" in account.balance_errors
+    assert "cash_available_to_withdraw" in account.balance_errors
 
 
 @pytest.mark.unit
@@ -591,6 +595,58 @@ async def test_get_accounts_with_unreadable_balances_allowed_keeps_positions():
     }
     assert accounts["Z22222222"].total_value is None
     assert list(accounts["Z22222222"].balance_errors) == ["total_value"]
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+async def test_an_unreadable_amount_to_withdraw_is_reported_under_its_field_name():
+    module, _ = one_account("100.00", "true")
+
+    (account,) = await module.get_simple_accounts(allow_unreadable_balances=True)
+
+    (field, error), *others = account.balance_errors.items()
+    assert not others
+    assert field == "cash_available_to_withdraw"
+    assert field in error.message
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+async def test_every_balance_error_key_is_an_account_field():
+    module, _ = one_account("true", "true")
+
+    (account,) = await module.get_simple_accounts(allow_unreadable_balances=True)
+
+    assert len(account.balance_errors) == 2
+    assert account.balance_errors.keys() <= {f.name for f in dataclasses.fields(Account)}
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+async def test_simple_accounts_say_positions_were_not_read():
+    module, _ = one_account("1.00", "1.00")
+
+    (account,) = await module.get_simple_accounts()
+
+    assert account.positions is None
+    assert account.balances_as_of is None
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+async def test_accounts_have_a_list_of_positions_even_when_the_download_lists_none():
+    module, _ = transfer_page(body(entry("Z11111111"), entry("Z22222222")))
+    held = [Mock()]
+    module.get_positions = AsyncMock(return_value={"Z11111111": held})
+
+    accounts = by_number(await module.get_accounts())
+
+    assert {n: a.positions for n, a in accounts.items()} == {"Z11111111": held, "Z22222222": []}
+    assert {a.balances_as_of for a in accounts.values()} == {None}
 
 
 # A failed request or an unusable response fails every account read, with or
@@ -893,8 +949,8 @@ async def test_a_failed_response_body_is_never_logged_or_raised(
 def signed_in_client(module: AsyncAccountModule) -> FidelityAsyncClient:
     """A client that counts as signed in and reads accounts from module."""
     client = FidelityAsyncClient()
-    client.auth = Mock(is_authenticated=True)
-    client.accounts = module
+    client._auth = Mock(is_authenticated=True)
+    client._accounts = module
     return client
 
 
@@ -946,8 +1002,8 @@ async def test_client_get_account_numbers_requires_authentication():
     """Without a session the client raises before touching the page."""
     module, browser = one_account("1.00", "1.00")
     client = FidelityAsyncClient()
-    client.auth = Mock(is_authenticated=False)
-    client.accounts = module
+    client._auth = Mock(is_authenticated=False)
+    client._accounts = module
 
     with pytest.raises(SessionStateError):
         await client.get_account_numbers()
@@ -964,7 +1020,7 @@ def test_an_account_built_without_balance_errors_has_none():
         account_number="Z12345678",
         account_name="Individual",
         total_value=Decimal(1),
-        available_cash=None,
+        cash_available_to_withdraw=None,
     )
 
     assert account.balance_errors == {}

@@ -10,11 +10,11 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from pyfidelity._core.trading import AsyncTradingModule
 from pyfidelity._pages import accounts as accounts_page
 from pyfidelity._pages import session, ticket
 from pyfidelity._settings import ClientSettings
 from pyfidelity.async_client import FidelityAsyncClient
-from pyfidelity.core.trading import AsyncTradingModule
 from pyfidelity.exceptions import (
     PageChangedError,
     SessionExpiredError,
@@ -338,23 +338,23 @@ async def test_an_invalid_symbol_raises_before_any_request(symbol: str):
 async def test_the_client_quotes_without_an_account():
     """The client lists no account and selects none: it passes only the symbol on."""
     client = FidelityAsyncClient()
-    client.auth = Mock(is_authenticated=True)
-    client.accounts = Mock(get_account_numbers=AsyncMock())
-    client.trading = Mock(get_current_price=AsyncMock(return_value=Decimal("1.23")))
+    client._auth = Mock(is_authenticated=True)
+    client._accounts = Mock(get_account_numbers=AsyncMock())
+    client._trading = Mock(get_current_price=AsyncMock(return_value=Decimal("1.23")))
 
     assert await client.get_current_price("AAPL") == Decimal("1.23")
 
-    client.trading.get_current_price.assert_awaited_once_with("AAPL")
-    client.accounts.get_account_numbers.assert_not_awaited()
+    client._trading.get_current_price.assert_awaited_once_with("AAPL")
+    client._accounts.get_account_numbers.assert_not_awaited()
 
 
 async def test_the_client_requires_authentication():
     """Without a session the client raises before quoting."""
     client = FidelityAsyncClient()
-    client.auth = Mock(is_authenticated=False)
-    client.trading = Mock(get_current_price=AsyncMock())
+    client._auth = Mock(is_authenticated=False)
+    client._trading = Mock(get_current_price=AsyncMock())
 
     with pytest.raises(SessionStateError):
         await client.get_current_price("AAPL")
 
-    client.trading.get_current_price.assert_not_awaited()
+    client._trading.get_current_price.assert_not_awaited()

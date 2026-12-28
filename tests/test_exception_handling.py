@@ -10,6 +10,7 @@ import inspect
 import logging
 import pickle
 from decimal import Decimal
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -18,10 +19,16 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 import pyfidelity
 import pyfidelity.exceptions
+from pyfidelity._core.browser import AsyncBrowserManager
+from pyfidelity._core.trading import AsyncTradingModule
 from pyfidelity._pages import session
 from pyfidelity._settings import ClientSettings
-from pyfidelity.core.browser import AsyncBrowserManager
-from pyfidelity.core.trading import AsyncTradingModule
+from pyfidelity._utils.exception_handlers import (
+    account_operation,
+    auth_operation,
+    trading_operation,
+    wrap_exceptions,
+)
 from pyfidelity.exceptions import (
     AccountError,
     AccountPageChangedError,
@@ -50,12 +57,6 @@ from pyfidelity.exceptions import (
     ValidationError,
 )
 from pyfidelity.models.order import Order, OrderAction, OrderType
-from pyfidelity.utils.exception_handlers import (
-    account_operation,
-    auth_operation,
-    trading_operation,
-    wrap_exceptions,
-)
 
 # Every exception class's parents, as the error contract (#152) gives them.
 PARENTS: dict[type[Exception], set[type[Exception]]] = {
@@ -235,7 +236,6 @@ class TestOrderSanitization:
             order_type=OrderType.LIMIT,
             limit_price=Decimal("150.25"),
             dry=False,
-            executed=True,
         )
 
         assert order.to_safe_dict() == {
@@ -246,7 +246,68 @@ class TestOrderSanitization:
             "account_suffix": "***9012",
             "dry": False,
             "limit_price": "150.25",
-            "executed": True,
+        }
+
+    @pytest.mark.parametrize("action", OrderAction)
+    @pytest.mark.parametrize("order_type", OrderType)
+    @pytest.mark.parametrize(
+        ("limit_price", "shown_price"),
+        [
+            (None, None),
+            (Decimal("0.0500"), "0.0500"),
+            (Decimal(0), "0"),
+            (Decimal("NaN"), "NaN"),
+            (Decimal("sNaN"), "sNaN"),
+        ],
+        ids=str,
+    )
+    @pytest.mark.parametrize("quantity", ["1", "0", "NaN", "Infinity"])
+    def test_every_order_that_can_be_built_has_a_safe_dict(
+        self,
+        action: OrderAction,
+        order_type: OrderType,
+        limit_price: Decimal | None,
+        shown_price: str | None,
+        quantity: str,
+    ):
+        order = Order(
+            account_number="Z12345678",
+            symbol="AAPL",
+            quantity=Decimal(quantity),
+            action=action,
+            order_type=order_type,
+            limit_price=limit_price,
+        )
+
+        assert order.to_safe_dict() == {
+            "symbol": "AAPL",
+            "quantity": quantity,
+            "action": {OrderAction.BUY: "buy", OrderAction.SELL: "sell"}[action],
+            "order_type": {OrderType.MARKET: "market", OrderType.LIMIT: "limit"}[order_type],
+            "account_suffix": "***5678",
+            "dry": True,
+            "limit_price": shown_price,
+        }
+
+    @pytest.mark.parametrize("account_number", [12345678, ["Z12345678"], None], ids=repr)
+    def test_an_account_number_that_is_no_string_is_left_out(self, account_number: Any):
+        """The type check covers four fields, and the account number isn't one of them."""
+        order = Order(
+            account_number=account_number,
+            symbol="AAPL",
+            quantity=Decimal(1),
+            action=OrderAction.BUY,
+            order_type=OrderType.MARKET,
+        )
+
+        assert order.to_safe_dict() == {
+            "symbol": "AAPL",
+            "quantity": "1",
+            "action": "buy",
+            "order_type": "market",
+            "account_suffix": None,
+            "dry": True,
+            "limit_price": None,
         }
 
     def test_order_to_safe_dict_short_account(self):
