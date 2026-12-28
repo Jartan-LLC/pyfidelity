@@ -1,11 +1,5 @@
 # Link patterns lychee skips (regex). Read by the pre-commit hook and external-link-check.yml.
 
-# This repository is private, so its URLs answer an unauthenticated link check with 404.
-^https://github\.com/Jartan-LLC/pyfidelity
-
-# The advisory form answers a link check with 404 on a private repository.
-^https://github\.com/[^/]+/[^/]+/security/advisories/new$
-
 # The project's pages on PyPI and TestPyPI don't exist before its first upload to each.
 ^https://(test\.)?pypi\.org/project/pyfidelity/
 
