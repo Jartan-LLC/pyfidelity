@@ -79,7 +79,7 @@ The PyFidelity library is structured as an async-first client library for intera
 | New, or after `close()` | none |
 | Logged in | open |
 | 2FA wanted | open, on the 2FA page |
-| Session found expired by a data call or `validate_session()` | open: it still holds the device |
+| Session found expired by a data call or `validate_session()` | open: it still holds the device; the client is logged out |
 | `login()` failed with anything but a 2FA request | none; refused input leaves it as it was |
 | `load_session()` returned False for a refused session, or raised after its file was read | none |
 | `load_session()` found no file or an unusable one | as it was |
@@ -532,7 +532,7 @@ FidelityAsyncClient.get_accounts()
 └── Return List[Account] with positions
 ```
 
-If the browser is on the login page after a navigation, or when a step up to saving the file fails, `download_positions_csv()` raises SessionExpiredError.
+If the browser is on the login page after a navigation, or when a step up to saving the file fails, `download_positions_csv()` raises SessionExpiredError. The client then clears its authentication state, so a later call, save or close doesn't treat the session as live.
 
 ### Order Flow
 
@@ -567,7 +567,7 @@ FidelityAsyncClient.place_order()
         └── Log a WARNING and let the CancelledError through [the call was cancelled]
 ```
 
-If the browser is on the login page after a navigation, or when a step above the line fails, `place_order()` raises SessionExpiredError: nothing was placed. A failure below the line raises OrderMayBePlacedError, on the login page too, because the order may have been placed.
+If the browser is on the login page after a navigation, or when a step above the line fails, `place_order()` raises SessionExpiredError: nothing was placed. The client then clears its authentication state. A failure below the line raises OrderMayBePlacedError, on the login page too, because the order may have been placed.
 
 ### Session Validation Flow
 

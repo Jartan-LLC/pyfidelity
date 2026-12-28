@@ -208,6 +208,10 @@ or a request to its login page. From `place_order()` it means that nothing was p
 the Place Order click on is never reported as an expired session. `login()`, `confirm_2fa()` and
 `submit_2fa()` raise it when the login doesn't give a valid session.
 
+The client is then logged out: `is_authenticated` is false and `username` is `None`. Until you log
+in again, those calls and `save_session()` raise `SessionStateError`, and neither `close()` nor the
+next `login()` saves the ended session over the session file.
+
 One `login()` call logs in again. It works on a client in any state, a failed 2FA included, so
 there is nothing to close first:
 
