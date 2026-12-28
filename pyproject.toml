@@ -171,5 +171,3 @@ reportUnnecessaryComparison = false
 # Skip generated/legal/vendored text. Add false positives via:
 #   ignore-words-list = "word1,word2"
 skip = "./.git,./.venv,./node_modules,./dist,./build,./docs/_build,*.egg-info,*.lock,*-lock.json,LICENSE*"
-# HSA is the health savings account type, not a typo of "has".
-ignore-words-list = "hsa"

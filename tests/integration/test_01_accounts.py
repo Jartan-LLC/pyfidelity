@@ -11,7 +11,6 @@ import pytest
 
 from pyfidelity import (
     Account,
-    AccountType,
     FidelityAsyncClient,
     Position,
     PositionType,
@@ -29,16 +28,12 @@ def validate_account_data(account: Account) -> list[str]:
         errors.append("account_number is missing or empty")
     if not account.account_name:
         errors.append("account_name is missing or empty")
-    if account.account_type is None:
-        errors.append("account_type is missing")
 
     # Check field types
     if not isinstance(account.account_number, str):
         errors.append("account_number should be string")
     if not isinstance(account.account_name, str):
         errors.append("account_name should be string")
-    if not isinstance(account.account_type, AccountType):
-        errors.append("account_type should be AccountType enum")
     # A balance is None when Fidelity reports no amount for it.
     if not isinstance(account.total_value, (Decimal, type(None))):
         errors.append("total_value should be Decimal or None")
@@ -65,8 +60,6 @@ def validate_position_data(position: Position) -> list[str]:
         errors.append("symbol is missing or empty")
     if position.type is None:
         errors.append("type is missing")
-    if position.margin is None:
-        errors.append("margin is missing")
 
     # Check field types
     if not isinstance(position.account_number, str):
@@ -77,8 +70,6 @@ def validate_position_data(position: Position) -> list[str]:
         errors.append("symbol should be string")
     if not isinstance(position.type, PositionType):
         errors.append("type should be PositionType enum")
-    if not isinstance(position.margin, bool):
-        errors.append("margin should be boolean")
 
     return errors
 
@@ -158,9 +149,6 @@ async def test_account_data_structure(client: FidelityAsyncClient):
         assert account.available_cash is None or account.available_cash >= 0, (
             f"Available cash should be non-negative: {account.available_cash}"
         )
-
-        # Test that account_type is a valid enum value
-        assert account.account_type in AccountType, f"Invalid account type: {account.account_type}"
 
         # Test that last_updated is set if present
         if account.last_updated:
@@ -265,12 +253,9 @@ async def test_account_consistency(client: FidelityAsyncClient):
     account_numbers2 = {acc.account_number for acc in accounts2}
     assert account_numbers1 == account_numbers2, "Account numbers should be consistent"
 
-    # Account types should be the same
+    # Account names should be the same
     for acc1 in accounts1:
         acc2 = next(acc for acc in accounts2 if acc.account_number == acc1.account_number)
-        assert acc1.account_type == acc2.account_type, (
-            f"Account type changed for {acc1.account_number}"
-        )
         assert acc1.account_name == acc2.account_name, (
             f"Account name changed for {acc1.account_number}"
         )

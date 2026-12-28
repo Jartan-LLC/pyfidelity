@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 
 from playwright.async_api import Error as PlaywrightError
 
-from pyfidelity.config import config
+from pyfidelity._pages import session
 from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import AuthenticationError, BrowserError, FidelityAPIError
 
@@ -110,7 +110,7 @@ async def fetch(
         headers: Request headers.
         body: Request body, sent with POST; without one the call is a GET.
         timeout_ms: How long the call and reading its body may take, in
-            milliseconds. Uses config.timeouts.element_wait if None.
+            milliseconds. Uses the browser's element timeout if None.
 
     Returns:
         The response, whatever its status.
@@ -132,7 +132,7 @@ async def fetch(
             context={"url": url, "page_origin": _origin(browser.url), "off_origin": True},
         )
     if timeout_ms is None:
-        timeout_ms = config.timeouts.element_wait
+        timeout_ms = browser.settings.element_timeout_ms
     result = await _evaluate(
         browser,
         _FETCH_JS,
@@ -186,18 +186,6 @@ def same_origin(url: str, other: str) -> bool:
     return _origin(url) == _origin(other)
 
 
-def is_login_url(url: str) -> bool:
-    """Whether `url` is one of Fidelity's login pages, where it sends a signed-out session.
-
-    >>> is_login_url("https://digital.fidelity.com/prgw/digital/login/full-page")
-    True
-    >>> is_login_url("https://digital.fidelity.com/ftgw/digital/transfer/?quicktransfer=cash-shares")
-    False
-    """
-    path = urlsplit(url).path.lower()
-    return "/login" in path or "/signin" in path
-
-
 def check_signed_in(url: str, *, operation: str, status_code: int | None = None) -> None:
     """Raise AuthenticationError if Fidelity sent a page or a call to its login page.
 
@@ -205,7 +193,7 @@ def check_signed_in(url: str, *, operation: str, status_code: int | None = None)
         AuthenticationError: If `url` is a login page (context:
             session_validation_error, reason, url, and status_code if given).
     """
-    if not is_login_url(url):
+    if not session.is_login_url(url):
         return
     context: dict[str, Any] = {
         "session_validation_error": True,

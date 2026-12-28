@@ -15,7 +15,7 @@ from decimal import Decimal
 import pytest
 
 from pyfidelity import Order, OrderAction, OrderType, TradingError
-from pyfidelity.config import config
+from pyfidelity._settings import ClientSettings
 from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.core.trading import AsyncTradingModule
 from pyfidelity.exceptions import BrowserError
@@ -60,8 +60,9 @@ def sell_order() -> Order:
 
 @asynccontextmanager
 async def preview_page(html: str) -> AsyncGenerator[AsyncTradingModule]:
-    """Yield a trading module whose browser shows `html` as the order preview."""
-    browser = AsyncBrowserManager(headless=True)
+    """Yield a trading module whose browser shows `html` as the order preview, and
+    waits 2 s for the "Place order" button instead of the default 10 s."""
+    browser = AsyncBrowserManager(ClientSettings(element_timeout_ms=2000))
     try:
         await browser.start()
     except BrowserError as e:
@@ -73,12 +74,6 @@ async def preview_page(html: str) -> AsyncGenerator[AsyncTradingModule]:
         yield AsyncTradingModule(browser)
     finally:
         await browser.close()
-
-
-@pytest.fixture(autouse=True)
-def short_element_wait(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Wait 2 s for the "Place order" button instead of the default 10 s."""
-    monkeypatch.setattr(config.timeouts, "element_wait", 2000)
 
 
 @pytest.mark.unit

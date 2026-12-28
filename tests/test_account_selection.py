@@ -11,7 +11,8 @@ from unittest.mock import AsyncMock, Mock, call
 import pytest
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
-from pyfidelity.config import config
+from pyfidelity._pages import ticket
+from pyfidelity._settings import ClientSettings
 from pyfidelity.core.trading import AsyncTradingModule
 from pyfidelity.exceptions import TradingError
 from pyfidelity.models.order import Order, OrderAction, OrderType
@@ -19,9 +20,10 @@ from pyfidelity.models.order import Order, OrderAction, OrderType
 pytestmark = [pytest.mark.unit, pytest.mark.trading, pytest.mark.asyncio]
 
 ACCOUNT = "Z12345678"
-DROPDOWN = config.SELECTORS["account_dropdown"]
-OPTIONS = config.SELECTORS["account_options"]
-WAIT = config.timeouts.element_wait
+DROPDOWN = ticket.ACCOUNT_DROPDOWN
+OPTIONS = ticket.ACCOUNT_OPTIONS
+SETTINGS = ClientSettings()
+WAIT = SETTINGS.element_timeout_ms
 
 
 def browser_with_option(*, showing: bool, appears_after_reload: bool = True) -> tuple[Mock, Mock]:
@@ -40,6 +42,7 @@ def browser_with_option(*, showing: bool, appears_after_reload: bool = True) -> 
     options = Mock()
     options.filter.return_value.first = option
     browser = Mock(
+        settings=SETTINGS,
         goto=AsyncMock(),
         click=AsyncMock(),
         reload_page=AsyncMock(),

@@ -21,8 +21,9 @@ import pytest
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 import pyfidelity
+from pyfidelity._pages import preview
+from pyfidelity._settings import ClientSettings
 from pyfidelity.async_client import FidelityAsyncClient
-from pyfidelity.config import config
 from pyfidelity.core.auth import AsyncAuthModule
 from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.core.trading import AsyncTradingModule
@@ -75,7 +76,7 @@ def test_unparsable_url_still_loses_its_query():
 @pytest.mark.trading
 @pytest.mark.asyncio
 async def test_preview_error_text_masks_the_account():
-    restricted = config.SELECTORS["account_restricted_error"]
+    restricted = preview.ACCOUNT_RESTRICTED_ERROR
 
     def shows(selector: str) -> bool:
         return selector == restricted
@@ -103,7 +104,7 @@ async def test_preview_error_text_masks_the_account():
 async def test_failed_account_option_click_leaves_the_account_out(
     caplog: pytest.LogCaptureFixture, showing: bool
 ):
-    browser = AsyncBrowserManager()
+    browser = AsyncBrowserManager(ClientSettings())
     # Playwright's own text names the locator, account filter included; it reaches
     # only the record's traceback.
     timeout = PlaywrightTimeoutError(f"Locator.click: Timeout, filter(has_text='{ACCOUNT}')")
@@ -478,7 +479,7 @@ def test_loggable_cleans_nested_and_suffixed_keys():
 async def test_logged_browser_error_context_shows_the_url_without_its_query(
     caplog: pytest.LogCaptureFixture,
 ):
-    browser = AsyncBrowserManager()
+    browser = AsyncBrowserManager(ClientSettings())
 
     with patch.object(browser, "page") as page:
         page.goto = AsyncMock(side_effect=PlaywrightTimeoutError("Timeout"))
@@ -496,7 +497,7 @@ async def test_logged_browser_error_context_shows_the_url_without_its_query(
 async def test_failed_goto_shows_its_target_url_without_its_query(
     caplog: pytest.LogCaptureFixture, by_keyword: bool
 ):
-    browser = AsyncBrowserManager()
+    browser = AsyncBrowserManager(ClientSettings())
 
     with patch.object(browser, "page") as page:
         page.goto = AsyncMock(side_effect=PlaywrightTimeoutError("Timeout"))

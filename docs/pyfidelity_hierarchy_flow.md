@@ -32,7 +32,8 @@ The PyFidelity library is structured as an async-first client library for intera
 
 ### 5. Configuration Layer
 
-- **FidelityConfig** (`config.py`) - Centralized configuration management
+- **ClientSettings** (`_settings.py`, private) - One client's launch options and timeouts
+- **Page knowledge** (`_pages/`, private) - Fidelity's URLs, selectors and page text, one module per area
 
 ## Detailed Component Analysis
 
@@ -60,7 +61,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - `get_simple_accounts()` - Get accounts without positions (faster)
 - `get_account_numbers()` - Get account numbers only, reading no balance
 - `get_positions()` - Get position data for accounts
-- `close()` - Clean up resources
+- `close()` - Save the session if its file is in use, close the browser and forget the login; does not log out on Fidelity's site
 
 **Dependencies**:
 
@@ -96,13 +97,13 @@ The PyFidelity library is structured as an async-first client library for intera
 - `validate_session()` - Check session validity via the FC cookie
 - `get_current_session_data()` - Extract session state for persistence
 - `restore_from_session()` - Restore authentication from session data
-- `logout()` - Clear authentication state and close the browser; does not log out on Fidelity's site
+- `clear_authentication()` - Forget the login; does not touch the browser or log out on Fidelity's site
 
 **Dependencies**:
 
 - `core.browser.AsyncBrowserManager` - For web automation
 - `models.session.SessionData` - For session state persistence
-- `config.FidelityConfig` - For selectors and URLs
+- `_pages.login`, `_pages.session` - For selectors and URLs
 - `utils.validators.validate_non_empty_string` - For input validation
 - `utils.exception_handlers.auth_operation` - For wrapping errors as AuthenticationError
 - `exceptions` - For authentication-specific errors
@@ -133,7 +134,8 @@ The PyFidelity library is structured as an async-first client library for intera
 
 - `playwright` - Browser automation framework
 - `camoufox` - Firefox build that hides automation inside the browser; its fingerprint is saved with the session
-- `config.FidelityConfig` - For browser settings and selectors
+- `_settings.ClientSettings` - For the launch options and timeouts of the client it belongs to
+- `_pages.session` - For the loading spinners' selectors
 - `utils.exception_handlers.browser_operation` - For wrapping Playwright errors as BrowserError
 - `exceptions` - For browser-specific errors
 
@@ -157,7 +159,6 @@ The PyFidelity library is structured as an async-first client library for intera
 - `download_positions_csv()` - Download positions data
 - `_parse_positions_csv()` - Parse CSV into Position objects
 - `_fetch_transfer_accounts()` - Fetch every account and its balances from the transfer page's account request
-- `_determine_account_type()` - Classify account types from names
 
 **Dependencies**:
 
@@ -166,7 +167,7 @@ The PyFidelity library is structured as an async-first client library for intera
 - `utils._json_values` - For the response's objects and balances
 - `models.account.Account` - For account data structure
 - `models.position.Position` - For position data structure
-- `config.FidelityConfig` - For URLs and selectors
+- `_pages.accounts`, `_pages.session` - For URLs and selectors
 - `utils.exception_handlers.account_operation` - For wrapping errors as AccountError
 - `exceptions` - For account-specific errors
 
@@ -179,14 +180,12 @@ The PyFidelity library is structured as an async-first client library for intera
 **Primary Responsibilities**:
 
 - Account data structure definition with required fields
-- Account type enumeration (IRA, Individual, Joint, etc.)
 - Container for position data
 
 **Key Components**:
 
-- `AccountType` enum - Account type classifications
 - `Account` dataclass - Account data structure with positions list
-- Required fields: account_number, account_name, account_type, total_value, available_cash (total_value and available_cash may be None)
+- Required fields: account_number, account_name, total_value, available_cash (total_value and available_cash may be None)
 - `balance_errors` - field name -> `AccountError` for each balance that could not be read; filled only with `allow_unreadable_balances=True`
 
 #### Position Model
@@ -260,21 +259,32 @@ The [Exception Handling Development Guide](development/exception_handling.md) co
 
 ### Configuration Layer
 
-#### FidelityConfig
+#### ClientSettings
 
-**File**: `src/pyfidelity/config.py`
+**File**: `src/pyfidelity/_settings.py` (private)
 
 **Primary Responsibilities**:
 
-- Centralized URL and selector management
-- Browser and timeout configuration
-- Environment variable integration
+- Hold what the client's options set, except the session file's path: how to launch the browser, and how long to wait for a page load and for something on a page
+- Hold the two timeouts' defaults
 
-**Key Components**:
+`FidelityAsyncClient` checks the timeouts, builds one immutable `ClientSettings` and gives it to its `AsyncBrowserManager`. The feature modules and `_page_fetch` read their waits from that manager, so two clients in one process can differ. A wait no option sets is a constant beside its use. From the Place Order click on, a timeout below its default counts as the default. pyfidelity reads no environment variable.
 
-- URL constants for Fidelity pages
-- CSS/XPath selectors for elements
-- Configuration dataclasses for different concerns
+#### Page Knowledge
+
+**Files**: `src/pyfidelity/_pages/` (private)
+
+**Primary Responsibilities**:
+
+- Hold every URL, selector and page text the core modules use; `core/` holds none of its own
+
+**Areas**:
+
+- `login` - The login URL, credential fields, login errors and 2FA pages
+- `session` - The base and summary URLs, how login and summary pages are recognised by URL, and the loading spinners
+- `accounts` - The positions and transfer URLs, the account request URL, the download controls and the CSRF token's `<meta>` tag
+- `ticket` - The trade ticket's URLs, account list, symbol entry, quote panel and order fields
+- `preview` - The Preview and Place Order buttons, the preview's warnings and errors, and the order confirmation
 
 ## Call Flow Hierarchies
 
@@ -337,7 +347,8 @@ FidelityAsyncClient.load_session()
 
 FidelityAsyncClient.close()
 ├── FidelityAsyncClient.save_session() [if this client loaded or saved the session file and is authenticated]
-└── AsyncBrowserManager.close()
+├── AsyncBrowserManager.close()
+└── AsyncAuthModule.clear_authentication() [even when closing the browser fails]
 ```
 
 ### Account Data Retrieval Flow
@@ -349,7 +360,6 @@ FidelityAsyncClient.get_accounts()
 │   │   ├── fetch() in the page: GET TRANSFER_URL [its HTML holds the CSRF token]
 │   │   │   └── AsyncBrowserManager.goto(TRANSFER_URL) [only off Fidelity's origin, or no token in the HTML]
 │   │   ├── fetch() in the page: POST TRANSFER_ELIGIBILITY_FROM_URL [every account and its balances]
-│   │   ├── Determine account types from names
 │   │   └── Map each account's balances to Decimal or None
 │   ├── AsyncAccountModule.get_positions()
 │   │   ├── AsyncAccountModule.download_positions_csv()
@@ -444,6 +454,7 @@ pyfidelity/__init__.py
 └── utils.validators.*
 
 async_client.py
+├── _settings
 ├── core.browser.AsyncBrowserManager
 ├── core.auth.AsyncAuthModule
 ├── core.accounts.AsyncAccountModule
@@ -455,14 +466,15 @@ async_client.py
 core/auth.py
 ├── core.browser.AsyncBrowserManager
 ├── models.session.SessionData
-├── config
+├── _pages [login, session]
 ├── exceptions.*
 ├── utils.exception_handlers
 ├── utils.logging
 └── utils.validators
 
 core/browser.py
-├── config
+├── _pages.session
+├── _settings.ClientSettings
 ├── exceptions.*
 ├── utils.exception_handlers
 └── utils.logging
@@ -472,7 +484,7 @@ core/accounts.py
 ├── core.browser.AsyncBrowserManager
 ├── models.account.*
 ├── models.position.*
-├── config
+├── _pages [accounts, session]
 ├── exceptions.*
 ├── utils._json_values
 ├── utils.exception_handlers
@@ -480,7 +492,7 @@ core/accounts.py
 
 core/_page_fetch.py
 ├── core.browser.AsyncBrowserManager
-├── config
+├── _pages.session
 └── exceptions.*
 
 models/account.py

@@ -16,11 +16,16 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 
+from pyfidelity._settings import (
+    DEFAULT_ELEMENT_TIMEOUT_MS,
+    DEFAULT_PAGE_LOAD_TIMEOUT_MS,
+    ClientSettings,
+)
 from pyfidelity.core.accounts import AsyncAccountModule
 from pyfidelity.core.auth import FINGERPRINT_METADATA_KEY, AsyncAuthModule
 from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.core.trading import AsyncTradingModule
-from pyfidelity.exceptions import AuthenticationError
+from pyfidelity.exceptions import AuthenticationError, ValidationError
 from pyfidelity.models.account import Account
 from pyfidelity.models.order import Order
 from pyfidelity.models.position import Position
@@ -28,6 +33,12 @@ from pyfidelity.models.session import SessionData
 from pyfidelity.utils.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+def _require_positive_whole_number(option: str, value: object) -> None:
+    # bool is a subclass of int, so True would pass as 1.
+    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+        raise ValidationError(f"{option} must be a positive whole number, not {value!r}")
 
 
 class FidelityAsyncClient:
@@ -40,11 +51,15 @@ class FidelityAsyncClient:
 
     Args:
         headless: Whether to run browser in headless mode for automation.
-        session_file_path: Optional path to save/load session data for persistence.
-            A str is converted to a Path; an empty string means no session file.
         timezone_id: IANA time zone the browser reports, such as "America/New_York".
         executable_path: Camoufox executable to launch instead of the one in
             Camoufox's cache folder.
+        page_load_timeout_ms: Longest one page load may take, in milliseconds;
+            see __init__.
+        element_timeout_ms: Longest one wait for something on a page may take, in
+            milliseconds; see __init__.
+        session_file_path: Optional path to save/load session data for persistence.
+            A str is converted to a Path; an empty string means no session file.
 
     Attributes:
         browser: AsyncBrowserManager instance for browser operations
@@ -68,30 +83,56 @@ class FidelityAsyncClient:
                 await client.login("username", "password", save_session=True)
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 -- keyword-only, one per option a caller can set
         self,
+        *,
         headless: bool = True,
-        session_file_path: str | Path | None = None,
         timezone_id: str | None = None,
         executable_path: str | Path | None = None,
+        page_load_timeout_ms: int = DEFAULT_PAGE_LOAD_TIMEOUT_MS,
+        element_timeout_ms: int = DEFAULT_ELEMENT_TIMEOUT_MS,
+        session_file_path: str | Path | None = None,
     ):
         """Initialize the async client with browser and module configuration.
 
         Args:
             headless: Whether to run browser in headless mode for automation.
-            session_file_path: Optional path to save/load session data (JSON file).
-                A str is converted to a Path; an empty string means no session
-                file.
             timezone_id: IANA time zone the browser reports, such as
                 "America/New_York". None leaves the host's, which is UTC in
                 most containers. The session file does not keep it: pass the
                 same zone on every run so the device does not appear to move.
             executable_path: Camoufox executable to launch, for a build kept
                 outside Camoufox's cache folder, such as one an application
-                bundles. AsyncBrowserManager.__init__ says which build None
-                launches, and when starting the browser then raises
-                BrowserError rather than downloading one.
+                bundles. Camoufox reads the build's other files from beside it,
+                or on macOS from the app bundle's Contents/Resources. None, or
+                a blank string, launches the one `python -m camoufox fetch`
+                installed; when none was fetched or the fetched one is
+                outdated, starting the browser raises BrowserError rather than
+                letting Camoufox download one.
+            page_load_timeout_ms: Longest one page load may take, in
+                milliseconds: a positive whole number, 60000 by default.
+                Reloading the trade ticket keeps its own limit of 30 seconds.
+            element_timeout_ms: Longest one wait for something on a page may
+                take, in milliseconds: a positive whole number, 10000 by
+                default. It also limits a request made from inside the page.
+                These keep their own limits: the request for the accounts and
+                their balances, the positions download, reading whether a box
+                is ticked and one click on the trade ticket's limit price
+                (30 seconds each), the 2FA page's first appearance (5 seconds)
+                and an order's confirmation (45 seconds).
+            session_file_path: Optional path to save/load session data (JSON file).
+                A str is converted to a Path; an empty string means no session
+                file.
+
+        Neither timeout shortens a wait after an order is submitted: from the
+        click that places it, a value below the default counts as the default.
+
+        Raises:
+            ValidationError: If a timeout is not a positive whole number.
         """
+        _require_positive_whole_number("page_load_timeout_ms", page_load_timeout_ms)
+        _require_positive_whole_number("element_timeout_ms", element_timeout_ms)
+
         # Store session file path for centralized session management
         if isinstance(session_file_path, str):
             # Path("") is the working directory, so "" means no session file.
@@ -103,9 +144,13 @@ class FidelityAsyncClient:
 
         # Initialize browser
         self.browser = AsyncBrowserManager(
-            headless=headless,
-            timezone_id=timezone_id,
-            executable_path=executable_path,
+            ClientSettings(
+                headless=headless,
+                timezone_id=timezone_id,
+                executable_path=executable_path,
+                page_load_timeout_ms=page_load_timeout_ms,
+                element_timeout_ms=element_timeout_ms,
+            )
         )
         self.auth = AsyncAuthModule(self.browser)
         self.accounts = AsyncAccountModule(self.browser)
@@ -135,12 +180,15 @@ class FidelityAsyncClient:
         await self.close()
 
     @classmethod
-    async def open(
+    async def open(  # noqa: PLR0913 -- takes every option __init__ takes
         cls,
+        *,
         headless: bool = True,
-        session_file_path: str | Path | None = None,
         timezone_id: str | None = None,
         executable_path: str | Path | None = None,
+        page_load_timeout_ms: int = DEFAULT_PAGE_LOAD_TIMEOUT_MS,
+        element_timeout_ms: int = DEFAULT_ELEMENT_TIMEOUT_MS,
+        session_file_path: str | Path | None = None,
     ) -> "FidelityAsyncClient":
         """Async factory method to create and initialize the client.
 
@@ -149,34 +197,48 @@ class FidelityAsyncClient:
 
         Args:
             headless: Whether to run browser in headless mode.
+            timezone_id: IANA time zone the browser reports; see __init__.
+            executable_path: Camoufox executable to launch; see __init__.
+            page_load_timeout_ms: Longest one page load may take, in
+                milliseconds; see __init__.
+            element_timeout_ms: Longest one wait for something on a page may
+                take, in milliseconds; see __init__.
             session_file_path: Optional path to save/load session data (JSON file).
                 A str is converted to a Path; an empty string means no session
                 file.
-            timezone_id: IANA time zone the browser reports; see __init__.
-            executable_path: Camoufox executable to launch; see __init__.
 
         Returns:
             Initialized FidelityAsyncClient ready for login or session restoration.
+
+        Raises:
+            ValidationError: If a timeout is not a positive whole number.
         """
         client = cls(
             headless=headless,
-            session_file_path=session_file_path,
             timezone_id=timezone_id,
             executable_path=executable_path,
+            page_load_timeout_ms=page_load_timeout_ms,
+            element_timeout_ms=element_timeout_ms,
+            session_file_path=session_file_path,
         )
         await client.__aenter__()
         return client
 
     async def close(self) -> None:
-        """Close the client and cleanup all resources.
+        """Close the browser and forget the login.
 
-        Closes browser instances and cleans up all allocated resources.
-        Safe to call multiple times.
+        Afterwards the client is logged out, even when closing the browser
+        fails: is_authenticated is False and username is None. Fidelity is not
+        told, so the session may stay valid on its side. Safe to call multiple
+        times, and on a client that never logged in.
 
         If this client loaded or saved its session file and is still
         authenticated, saves the session first. Fidelity rotates device and
         bot-check cookies during a visit; a real browser keeps the new ones,
         and reusing stale ones makes the next login look less familiar.
+
+        Raises:
+            BrowserError: If closing the browser fails.
         """
         if self._session_file_in_use and self.browser.context is not None and self.is_authenticated:
             try:
@@ -186,7 +248,10 @@ class FidelityAsyncClient:
                 # or replace an exception the caller is already handling.
                 logger.warning("Could not save session on close: %s", type(e).__name__)
 
-        await self.browser.close()
+        try:
+            await self.browser.close()
+        finally:
+            self.auth.clear_authentication()
 
     # Authentication methods
 
@@ -288,14 +353,6 @@ class FidelityAsyncClient:
         if save_session:
             await self.save_session()
         return True
-
-    async def logout(self) -> None:
-        """Logout and clear authentication state.
-
-        Clears authentication state and closes browser session.
-        Does not perform actual logout navigation on Fidelity website.
-        """
-        await self.auth.logout()
 
     async def validate_session(self) -> bool:
         """Validate current session authentication status.
@@ -517,8 +574,8 @@ class FidelityAsyncClient:
     async def get_accounts(self, *, allow_unreadable_balances: bool = False) -> list[Account]:
         """Get comprehensive list of all accounts with complete position data.
 
-        Retrieves all account information including balances, account types,
-        and detailed position/holdings data for each account.
+        Retrieves all account information including balances and detailed
+        position/holdings data for each account.
 
         Args:
             allow_unreadable_balances: If True, a balance Fidelity reports as
@@ -634,7 +691,7 @@ class FidelityAsyncClient:
 
         Handles complete order placement including validation, account selection,
         symbol lookup, order configuration, preview validation, and execution.
-        Supports market and limit orders, extended hours trading, and penny stock handling.
+        Supports market and limit orders.
 
         Works on a copy of `order`, so the caller's object is never modified.
 
@@ -648,8 +705,9 @@ class FidelityAsyncClient:
         Raises:
             AuthenticationError: If not authenticated.
             TradingError: If trading operation fails (invalid order, insufficient funds,
-                restricted account, execution failure, etc), or the trade ticket doesn't
-                list the account (`context["account_not_found"]`).
+                restricted account, execution failure, etc), the trade ticket doesn't
+                list the account (`context["account_not_found"]`), or a market order is
+                for a stock under $1.00.
             ValidationError: If order parameters are invalid.
             BrowserError: If browser operations fail.
         """

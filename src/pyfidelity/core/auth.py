@@ -6,7 +6,7 @@ Handles login, 2FA, session management, and authentication state.
 from datetime import UTC, datetime
 from typing import Any
 
-from pyfidelity.config import config
+from pyfidelity._pages import login, session
 from pyfidelity.core import _page_fetch
 from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import (
@@ -27,6 +27,8 @@ logger = get_logger(__name__)
 # SessionData.metadata key holding the Camoufox fingerprint, so the session
 # file keeps the device's identity along with its cookies.
 FINGERPRINT_METADATA_KEY = "camoufox_fingerprint"
+
+_TWO_FACTOR_WIDGET_TIMEOUT_MS = 5000
 
 
 class AsyncAuthModule:
@@ -79,7 +81,7 @@ class AsyncAuthModule:
             # Ensure we compare UTC to UTC
             now_utc = datetime.now(UTC)
             if now_utc >= self._session_data.expires_at:
-                self._clear_authentication()
+                self.clear_authentication()
                 return False
 
         return True
@@ -110,12 +112,8 @@ class AsyncAuthModule:
             metadata={},
         )
 
-    def _clear_authentication(self) -> None:
-        """Clear authentication state and reset to unauthenticated.
-
-        Resets session data to blank state, clearing all authentication
-        information and session metadata.
-        """
+    def clear_authentication(self) -> None:
+        """Forget the login, without telling Fidelity or touching the browser."""
         self._session_data = self._create_blank_session_data()
 
     def _validate_login_params(self, username: str, password: str) -> tuple[str, str]:
@@ -178,24 +176,22 @@ class AsyncAuthModule:
             await self.browser.start(browser_state=browser_state, fingerprint=fingerprint)
 
             # Start with base Fidelity page
-            await self.browser.goto(config.BASE_URL)
+            await self.browser.goto(session.BASE_URL)
             await self.browser.wait_for_loading()
 
             # Navigate to login page
-            await self.browser.goto(config.LOGIN_URL, wait_until="domcontentloaded")
+            await self.browser.goto(login.LOGIN_URL, wait_until="domcontentloaded")
 
             # Type the credentials key by key, as a person would
-            await self.browser.type_text(config.SELECTORS["username_input"], username)
-            await self.browser.type_text(config.SELECTORS["password_input"], password)
-            await self.browser.click(config.SELECTORS["login_button"])
+            await self.browser.type_text(login.USERNAME_INPUT, username)
+            await self.browser.type_text(login.PASSWORD_INPUT, password)
+            await self.browser.click(login.LOGIN_BUTTON)
 
             # Wait for page to load
             await self.browser.wait_for_loading(state="domcontentloaded")
 
             # Check that credentials were valid
-            if await self.browser.select(
-                config.SELECTORS["invalid_credentials"]
-            ):  # TODO check works
+            if await self.browser.select(login.INVALID_CREDENTIALS):  # TODO check works
                 raise AuthenticationError(
                     "Invalid username or password",
                     operation="login",
@@ -203,7 +199,7 @@ class AsyncAuthModule:
                 )
 
             # Check we're not ratelimited by checking for header text: "Sorry, we can't complete this action right now."
-            if await self.browser.select(config.SELECTORS["rate_limit_error"]):
+            if await self.browser.select(login.RATE_LIMIT_ERROR):
                 raise AuthenticationError(
                     "Login rate limit exceeded. Please try again later.",
                     operation="login",
@@ -247,36 +243,38 @@ class AsyncAuthModule:
         """
         # Check if we even need 2fa by checking if we're already on the portfolio page
         current_url = self.browser.url
-        if "portfolio/summary" in current_url and not _page_fetch.is_login_url(current_url):
+        if session.names_summary_page(current_url) and not session.is_login_url(current_url):
             return True
 
         # Wait for 2FA widget to load
-        await self.browser.wait_for_selector("#dom-widget div", timeout_ms=5000)
+        await self.browser.wait_for_selector(
+            login.TWO_FACTOR_WIDGET, timeout_ms=_TWO_FACTOR_WIDGET_TIMEOUT_MS
+        )
 
         # If save_device is requested, check the checkbox if available
         if save_device:
             await self._save_device()
 
         # If TOTP is required, raise error
-        if await self.browser.is_visible(
-            config.SELECTORS["totp_code_input"]
-        ) and await self.browser.is_visible(config.SELECTORS["totp_code_prompt"]):
+        if await self.browser.is_visible(login.TOTP_CODE_INPUT) and await self.browser.is_visible(
+            login.TOTP_CODE_PROMPT
+        ):
             raise TOTPCodeRequiredError(
                 "TOTP code required. Please call submit_2fa() with the code.",
                 operation="handle_2fa",
             )
 
         # If push notification is required, handle that flow
-        if await self.browser.is_visible(config.SELECTORS["send_notification_button"]):
-            await self.browser.click(config.SELECTORS["send_notification_button"])
+        if await self.browser.is_visible(login.SEND_NOTIFICATION_BUTTON):
+            await self.browser.click(login.SEND_NOTIFICATION_BUTTON)
             raise AppNotificationRequiredError(
                 "App notification sent. Please approve it on your device and then call confirm_2fa().",
                 operation="handle_2fa",
             )
 
         # If SMS code is required, handle that flow
-        if await self.browser.is_visible(config.SELECTORS["text_me_button"]):
-            await self.browser.click(config.SELECTORS["text_me_button"])
+        if await self.browser.is_visible(login.TEXT_ME_BUTTON):
+            await self.browser.click(login.TEXT_ME_BUTTON)
             raise SMSCodeRequiredError(
                 "SMS code required. Please call submit_2fa() with the received code.",
                 operation="handle_2fa",
@@ -305,14 +303,12 @@ class AsyncAuthModule:
             AuthenticationError: If session validation fails after confirmation.
         """
         # Check that we aren't still on the waiting for approval screen or if we timed out
-        if await self.browser.select(
-            config.SELECTORS["notification_sent_header"]
-        ) or await self.browser.select(
-            config.SELECTORS["timeout_header"]
+        if await self.browser.select(login.NOTIFICATION_SENT_HEADER) or await self.browser.select(
+            login.TIMEOUT_HEADER
         ):  # TODO check timeout selector works
-            await self.browser.click(config.SELECTORS["try_another_way_link"])
+            await self.browser.click(login.TRY_ANOTHER_WAY_LINK)
             await self.browser.wait_for_loading()
-            await self.browser.click(config.SELECTORS["text_me_button"])
+            await self.browser.click(login.TEXT_ME_BUTTON)
             raise SMSCodeRequiredError(
                 "SMS code required. Please call submit_2fa() with the received code.",
                 operation="confirm_2fa",
@@ -360,13 +356,13 @@ class AsyncAuthModule:
             code: Verification code to submit.
         """
         # Fill the code
-        await self.browser.type_text(config.SELECTORS["sms_code_input"], code)
+        await self.browser.type_text(login.SMS_CODE_INPUT, code)
 
         # Submit the code
-        if await self.browser.is_visible(config.SELECTORS["continue_button"]):
-            await self.browser.click(config.SELECTORS["continue_button"])
+        if await self.browser.is_visible(login.CONTINUE_BUTTON):
+            await self.browser.click(login.CONTINUE_BUTTON)
         else:
-            await self.browser.click(config.SELECTORS["submit_button"])
+            await self.browser.click(login.SUBMIT_BUTTON)
 
         # Wait for navigation
         await self.browser.wait_for_loading()
@@ -379,7 +375,7 @@ class AsyncAuthModule:
         _handle_2fa() and submit_2fa(), and clicking an already-ticked box
         would untick it.
         """
-        selector = config.SELECTORS["save_device_checkbox"]
+        selector = login.SAVE_DEVICE_CHECKBOX
         if not await self.browser.is_visible(selector):
             logger.debug("_save_device: no remember-device checkbox on this page")
             return
@@ -392,20 +388,6 @@ class AsyncAuthModule:
                 "_save_device: remember-device checkbox did not stay checked; "
                 "this login will not be remembered"
             )
-
-    @auth_operation("logout")
-    async def logout(self) -> None:
-        """Logout and cleanup authentication state.
-
-        Clears authentication state and closes browser session.
-        Does not perform actual logout navigation on Fidelity site.
-        """
-        self._clear_authentication()
-        await self.browser.close()
-
-        # Could implement actual logout navigation here if needed
-        # For now, just clear the authentication state and browser
-        # TODO
 
     @auth_operation("get_session_data")
     async def get_current_session_data(self) -> SessionData:
@@ -457,7 +439,7 @@ class AsyncAuthModule:
         """
         try:
             # Navigate to the summary page FIRST to prompt any cookie refreshes
-            await self.browser.goto(config.SUMMARY_URL, wait_until="domcontentloaded")
+            await self.browser.goto(session.SUMMARY_URL, wait_until="domcontentloaded")
 
             _page_fetch.check_signed_in(self.browser.url, operation="validate_session")
 
@@ -488,7 +470,7 @@ class AsyncAuthModule:
         except AuthenticationError as e:
             # Only clear auth if it's a session validation error
             if e.context.get("session_validation_error"):
-                self._clear_authentication()
+                self.clear_authentication()
             raise
 
     @auth_operation("restore_session")

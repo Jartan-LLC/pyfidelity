@@ -40,14 +40,6 @@ for each name in `pyfidelity.__all__`.
    :show-inheritance:
 ```
 
-## Configuration
-
-```{eval-rst}
-.. automodule:: pyfidelity.config
-   :members:
-   :show-inheritance:
-```
-
 ## Core modules
 
 ```{eval-rst}

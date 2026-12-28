@@ -10,7 +10,8 @@ from decimal import Decimal, InvalidOperation
 
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
-from pyfidelity.config import config
+from pyfidelity._pages import preview, session, ticket
+from pyfidelity._settings import DEFAULT_ELEMENT_TIMEOUT_MS, DEFAULT_PAGE_LOAD_TIMEOUT_MS
 from pyfidelity.core import _page_fetch
 from pyfidelity.core.browser import AsyncBrowserManager
 from pyfidelity.exceptions import TradingError, ValidationError, mask_account
@@ -31,6 +32,8 @@ logger = get_logger(__name__)
 
 # A limit price above this is entered with 2 decimals; at or below it, with 4.
 MIN_TWO_DECIMAL_PRICE = 0.1
+
+_CONFIRMATION_TIMEOUT_MS = 45000
 
 _GET_CURRENT_PRICE = "get_current_price"
 
@@ -126,8 +129,7 @@ class AsyncTradingModule:
     """Async trading module for Fidelity trading operations.
 
     Handles order placement, order validation, price quotes, and trading
-    execution. Provides comprehensive trading functionality including
-    market and limit orders, extended hours trading, and penny stock handling.
+    execution, for market and limit orders.
 
     Args:
         browser_manager: AsyncBrowserManager instance for browser operations.
@@ -136,9 +138,17 @@ class AsyncTradingModule:
         browser: Browser manager for trading page interactions
 
     Example:
-        trading = AsyncTradingModule(browser_manager)
-        order = Order(account_number="123456", symbol="AAPL", quantity=10, action=OrderAction.BUY)
-        executed_order = await trading.place_order(order)
+        ::
+
+            trading = AsyncTradingModule(browser_manager)
+            order = Order(
+                account_number="Z12345678",
+                symbol="AAPL",
+                quantity=Decimal(10),
+                action=OrderAction.BUY,
+                order_type=OrderType.MARKET,
+            )
+            executed_order = await trading.place_order(order)
     """
 
     def __init__(self, browser_manager: AsyncBrowserManager):
@@ -155,7 +165,7 @@ class AsyncTradingModule:
 
         Handles complete order placement flow including validation, account selection,
         symbol lookup, order type configuration, preview validation, and execution.
-        Automatically handles penny stocks, extended hours trading, and dry run simulation.
+        A dry order is simulated: it stops after the preview.
 
         Args:
             order: Order object containing all order parameters including account,
@@ -166,8 +176,9 @@ class AsyncTradingModule:
 
         Raises:
             TradingError: If trading operation fails (invalid order, insufficient funds,
-                restricted account, execution failure, etc), or the trade ticket doesn't
-                list the account (`context["account_not_found"]`).
+                restricted account, execution failure, etc), the trade ticket doesn't
+                list the account (`context["account_not_found"]`), or a market order is
+                for a stock under $1.00.
             ValidationError: If order parameters are invalid.
             BrowserError: If browser operations fail.
         """
@@ -175,10 +186,10 @@ class AsyncTradingModule:
         self._validate_order_request(order)
 
         # Navigate to summary page
-        await self.browser.goto(config.SUMMARY_URL)
+        await self.browser.goto(session.SUMMARY_URL)
 
         # Navigate to trading page
-        await self.browser.goto(config.TRADE_URL)
+        await self.browser.goto(ticket.TRADE_URL)
 
         # Select account
         await self._select_account(order.account_number)
@@ -186,34 +197,12 @@ class AsyncTradingModule:
         # Enter symbol and get quote
         last_price = await self._enter_symbol_and_get_quote(order.symbol)
 
-        # Check for penny stocks
         if last_price < Decimal("1.00") and order.order_type != OrderType.LIMIT:
-            if not order.push_penny:
-                raise TradingError(
-                    "Order type cannot be MARKET for penny stocks. Set push_penny to True to automatically convert to LIMIT order.",
-                    operation="place_order",
-                    context={"symbol": order.symbol, "last_price": str(last_price)},
-                )
-            order.order_type = OrderType.LIMIT
-
-            # Use different increments based on price level
-            difference_price = Decimal("0.01") if last_price > Decimal("0.1") else Decimal("0.0001")
-
-            if order.action == OrderAction.BUY:
-                order.limit_price = last_price + difference_price
-            else:
-                # Ensure we don't go below minimum price
-                order.limit_price = max(Decimal("0.0001"), last_price - difference_price)
-
-        # Enable extended hours if requested
-        if order.extended_hours:
-            if order.order_type != OrderType.LIMIT:
-                order.order_type = OrderType.LIMIT
-                if order.action == OrderAction.BUY:
-                    order.limit_price = last_price + Decimal("0.0001")
-                else:
-                    order.limit_price = last_price - Decimal("0.0001")
-            await self._enable_extended_hours()
+            raise TradingError(
+                "A stock under $1.00 can't be traded with a market order; use a limit order",
+                operation="place_order",
+                context={"symbol": order.symbol, "last_price": str(last_price)},
+            )
 
         # Detect which UI version Fidelity is serving and use appropriate methods
         if await self._is_new_ui():
@@ -308,12 +297,12 @@ class AsyncTradingModule:
             TradingError: If the account's option doesn't appear after the reload.
             BrowserError: If browser operations fail.
         """
-        options = config.SELECTORS["account_options"]
+        options = ticket.ACCOUNT_OPTIONS
 
         for reloaded in (False, True):
             if reloaded:
                 await self.browser.reload_page()
-            await self.browser.click(config.SELECTORS["account_dropdown"])
+            await self.browser.click(ticket.ACCOUNT_DROPDOWN)
             if await self._click_account_option(options, account_number, wait=reloaded):
                 return
 
@@ -336,7 +325,7 @@ class AsyncTradingModule:
         Args:
             options: Selector for the account options.
             account_number: Account number the option's text contains, in any case.
-            wait: Wait up to the element wait for the option to show; otherwise
+            wait: Wait up to the settings' element timeout for the option to show; otherwise
                 return False at once if it isn't showing.
 
         Returns:
@@ -348,13 +337,13 @@ class AsyncTradingModule:
         option = (await self.browser.locator(options)).filter(has_text=account_number).first
         if wait:
             try:
-                await option.wait_for(timeout=config.timeouts.element_wait)
+                await option.wait_for(timeout=self.browser.settings.element_timeout_ms)
             except PlaywrightTimeoutError:
                 return False
         elif not await option.is_visible():
             return False
 
-        await option.click(timeout=config.timeouts.element_wait)
+        await option.click(timeout=self.browser.settings.element_timeout_ms)
         return True
 
     async def _enter_symbol_and_get_quote(self, symbol: str) -> Decimal:
@@ -374,36 +363,21 @@ class AsyncTradingModule:
             BrowserError: If browser operations fail or timeout.
         """
         # Enter symbol
-        await self.browser.click(config.SELECTORS["symbol_input"])
-        await self.browser.fill(config.SELECTORS["symbol_input"], symbol)
+        await self.browser.click(ticket.SYMBOL_INPUT)
+        await self.browser.fill(ticket.SYMBOL_INPUT, symbol)
 
         # Wait for autosuggest dropdown and click the exact symbol match
-        await self.browser.wait_for_selector(config.SELECTORS["symbol_autosuggest"])
-        exact_match_selector = f'.eq-ticket__type-ahead--result:has(.eq-ticket__type-ahead--symbol:text-is("{symbol.upper()}"))'
-        await self.browser.click(exact_match_selector)
+        await self.browser.wait_for_selector(ticket.SYMBOL_AUTOSUGGEST)
+        await self.browser.click(ticket.symbol_suggestion(symbol))
 
         # Wait for quote panel
         await self.browser.wait_for_selector(
-            config.XPATH_SELECTORS["quote_panel"]
+            ticket.QUOTE_PANEL
         )  # Sometimes shows Symbol not found even when symbol is real. retry process a second time if so. TODO
 
         # Get last price
-        price_text = await self.browser.get_text(config.XPATH_SELECTORS["last_price"])
+        price_text = await self.browser.get_text(ticket.LAST_PRICE)
         return _parse_price(price_text)
-
-    async def _enable_extended_hours(
-        self,
-    ) -> None:  # TODO fix this. not currently working. it doesn't detect it even when visible.
-        """Enable extended hours trading if available.
-
-        Checks for extended hours trading toggle and enables it if currently off.
-        Extended hours trading allows orders outside normal market hours.
-        """
-        # Present, and currently off
-        if await self.browser.is_visible(
-            config.SELECTORS["extended_hours_trading"]
-        ) and await self.browser.is_visible(config.SELECTORS["extended_hours_off"]):
-            await self.browser.click(config.SELECTORS["extended_hours_off"])
 
     async def _is_new_ui(self) -> bool:
         """Detect whether Fidelity is serving the new segmented control UI or the old dropdown UI.
@@ -415,7 +389,7 @@ class AsyncTradingModule:
         Returns:
             True if the new segmented control UI is detected, False for old dropdown UI.
         """
-        return await self.browser.is_visible(config.SELECTORS["action_buy"])
+        return await self.browser.is_visible(ticket.ACTION_BUY)
 
     async def _set_order_action(self, action: OrderAction) -> None:
         """Set the order action (buy/sell) in the trading interface.
@@ -426,9 +400,9 @@ class AsyncTradingModule:
             action: OrderAction enum value (BUY or SELL).
         """
         if action == OrderAction.BUY:
-            await self.browser.click(config.SELECTORS["action_buy"])
+            await self.browser.click(ticket.ACTION_BUY)
         else:
-            await self.browser.click(config.SELECTORS["action_sell"])
+            await self.browser.click(ticket.ACTION_SELL)
 
     async def _old_set_order_action(self, action: OrderAction) -> None:
         """Set the order action (buy/sell) in the trading interface (old UI).
@@ -440,13 +414,13 @@ class AsyncTradingModule:
             action: OrderAction enum value (BUY or SELL).
         """
         # Click action dropdown to open it
-        await self.browser.click(config.SELECTORS["old_action_dropdown"])
+        await self.browser.click(ticket.OLD_ACTION_DROPDOWN)
 
         # Get the appropriate option selector
         if action == OrderAction.BUY:
-            action_option = config.SELECTORS["old_action_buy"]
+            action_option = ticket.OLD_ACTION_BUY
         else:
-            action_option = config.SELECTORS["old_action_sell"]
+            action_option = ticket.OLD_ACTION_SELL
 
         # Wait for option to appear
         await self.browser.wait_for_selector(action_option)
@@ -463,8 +437,8 @@ class AsyncTradingModule:
             quantity: Number of shares to trade.
         """
         quantity_str = str(int(quantity)) if quantity % 1 == 0 else str(quantity)
-        await self.browser.click(config.SELECTORS["quantity_container"])
-        await self.browser.fill(config.SELECTORS["quantity_input"], quantity_str)
+        await self.browser.click(ticket.QUANTITY_CONTAINER)
+        await self.browser.fill(ticket.QUANTITY_INPUT, quantity_str)
 
     async def _old_set_quantity(self, quantity: Decimal) -> None:
         """Set the order quantity in the trading interface (old UI).
@@ -475,8 +449,8 @@ class AsyncTradingModule:
             quantity: Number of shares to trade.
         """
         quantity_str = str(int(quantity)) if quantity % 1 == 0 else str(quantity)
-        await self.browser.click(config.SELECTORS["old_quantity_container"])
-        await self.browser.fill(config.SELECTORS["quantity_input"], quantity_str)
+        await self.browser.click(ticket.OLD_QUANTITY_CONTAINER)
+        await self.browser.fill(ticket.QUANTITY_INPUT, quantity_str)
 
     async def _set_order_type_and_price(self, order_type: OrderType, price: Decimal | None) -> None:
         """Set the order type and limit price if applicable.
@@ -493,16 +467,16 @@ class AsyncTradingModule:
         """
         if order_type == OrderType.LIMIT and price is not None:
             # Set limit order
-            await self.browser.click(config.SELECTORS["order_type_limit"])
+            await self.browser.click(ticket.ORDER_TYPE_LIMIT)
 
             # Set limit price
             formatted_price = f"{price:.2f}" if price > MIN_TWO_DECIMAL_PRICE else f"{price:.4f}"
-            await self.browser.click(config.SELECTORS["limit_price_container"])
-            await self.browser.fill(config.SELECTORS["limit_price_input"], formatted_price)
+            await self.browser.click(ticket.LIMIT_PRICE_CONTAINER)
+            await self.browser.fill(ticket.LIMIT_PRICE_INPUT, formatted_price)
 
         elif order_type == OrderType.MARKET:
             # Set market order
-            await self.browser.click(config.SELECTORS["order_type_market"])
+            await self.browser.click(ticket.ORDER_TYPE_MARKET)
 
         else:
             # Unknown order type
@@ -529,21 +503,21 @@ class AsyncTradingModule:
         """
         if order_type == OrderType.LIMIT and price is not None:
             # Set limit order
-            await self.browser.click(config.SELECTORS["old_order_type_dropdown"])
-            await self.browser.click(config.SELECTORS["old_limit_order_option"])
+            await self.browser.click(ticket.OLD_ORDER_TYPE_DROPDOWN)
+            await self.browser.click(ticket.OLD_LIMIT_ORDER_OPTION)
 
             # Set limit price
-            limit_price_box = self.browser.get_by_text(config.SELECTORS["old_limit_price_text"])
+            limit_price_box = self.browser.get_by_text(ticket.OLD_LIMIT_PRICE_TEXT)
             await limit_price_box.click()
 
             formatted_price = f"{price:.2f}" if price > MIN_TWO_DECIMAL_PRICE else f"{price:.4f}"
 
-            await self.browser.fill(config.SELECTORS["old_limit_price_input"], formatted_price)
+            await self.browser.fill(ticket.OLD_LIMIT_PRICE_INPUT, formatted_price)
 
         elif order_type == OrderType.MARKET:
             # Set market order
-            await self.browser.click(config.SELECTORS["old_order_type_dropdown"])
-            await self.browser.click(config.SELECTORS["old_market_order_option"])
+            await self.browser.click(ticket.OLD_ORDER_TYPE_DROPDOWN)
+            await self.browser.click(ticket.OLD_MARKET_ORDER_OPTION)
 
         else:
             # Unknown order type
@@ -559,7 +533,7 @@ class AsyncTradingModule:
         Clicks preview button and waits for order preview page to load
         with order details and validation results.
         """
-        await self.browser.click(config.SELECTORS["preview_button"])
+        await self.browser.click(preview.PREVIEW_BUTTON)
         await self.browser.wait_for_loading()
 
     async def _validate_order_preview(self, order: Order) -> None:
@@ -577,7 +551,7 @@ class AsyncTradingModule:
         account = mask_account(order.account_number)
 
         # Check for foreign settlement fee
-        if await self.browser.is_visible(config.SELECTORS["foreign_settlement_fee"]):
+        if await self.browser.is_visible(preview.FOREIGN_SETTLEMENT_FEE):
             raise TradingError(
                 "Order aborted: foreign settlement fee detected",
                 operation="place_order",
@@ -589,7 +563,7 @@ class AsyncTradingModule:
             )
 
         # Check for restricted account
-        if await self.browser.is_visible(config.SELECTORS["account_restricted_error"]):
+        if await self.browser.is_visible(preview.ACCOUNT_RESTRICTED_ERROR):
             raise TradingError(
                 f"Order preview validation failed: account {account} is restricted",
                 operation="validate_order_preview",
@@ -599,7 +573,7 @@ class AsyncTradingModule:
                 },
             )
 
-        if await self.browser.is_visible(config.SELECTORS["insufficient_funds_error"]):
+        if await self.browser.is_visible(preview.INSUFFICIENT_FUNDS_ERROR):
             raise TradingError(
                 f"Order preview validation failed: account {account} has insufficient funds",
                 operation="validate_order_preview",
@@ -609,7 +583,7 @@ class AsyncTradingModule:
                 },
             )
 
-        if await self.browser.is_visible(config.SELECTORS["position_not_owned_error"]):
+        if await self.browser.is_visible(preview.POSITION_NOT_OWNED_ERROR):
             raise TradingError(
                 f"Order preview validation failed: account {account} does not own position",
                 operation="validate_order_preview",
@@ -620,7 +594,7 @@ class AsyncTradingModule:
                 },
             )
 
-        if await self.browser.is_visible(config.SELECTORS["conflicting_order_error"]):
+        if await self.browser.is_visible(preview.CONFLICTING_ORDER_ERROR):
             raise TradingError(
                 f"Order preview validation failed: account {account} has a conflicting order",
                 operation="validate_order_preview",
@@ -631,7 +605,7 @@ class AsyncTradingModule:
             )
 
         # Check for place order button (indicates successful preview)
-        place_order_button = config.SELECTORS["place_order_button"]
+        place_order_button = preview.PLACE_ORDER_BUTTON
 
         try:
             await self.browser.wait_for_selector(place_order_button)
@@ -672,8 +646,8 @@ class AsyncTradingModule:
             TradingError: If order error dialog is found with error details.
         """
         # Check for error dialog
-        if await self.browser.is_visible(config.SELECTORS["error_dialog"]):
-            error_text = await self.browser.get_text(config.SELECTORS["error_message"])
+        if await self.browser.is_visible(preview.ERROR_DIALOG):
+            error_text = await self.browser.get_text(preview.ERROR_MESSAGE)
 
             raise TradingError(
                 f"Order error: {error_text}",
@@ -693,14 +667,22 @@ class AsyncTradingModule:
         Raises:
             BrowserError: If browser operations fail.
         """
+        # A wait cut short from here on would report an order Fidelity received as
+        # failed, so the caller's timeouts can lengthen these waits but not shorten them.
+        settings = self.browser.settings
+        page_load_timeout_ms = max(settings.page_load_timeout_ms, DEFAULT_PAGE_LOAD_TIMEOUT_MS)
+        element_timeout_ms = max(settings.element_timeout_ms, DEFAULT_ELEMENT_TIMEOUT_MS)
+
         # Click place order button
-        await self.browser.click(config.SELECTORS["place_order_button"])
-        await self.browser.wait_for_loading()
+        await self.browser.click(preview.PLACE_ORDER_BUTTON, timeout_ms=element_timeout_ms)
+        await self.browser.wait_for_loading(
+            timeout_ms=page_load_timeout_ms, spinner_timeout_ms=element_timeout_ms
+        )
 
         # Wait for order confirmation
         await self.browser.wait_for_selector(
-            config.SELECTORS["success_message"],
-            timeout_ms=config.timeouts.trade_execution,
+            preview.SUCCESS_MESSAGE,
+            timeout_ms=_CONFIRMATION_TIMEOUT_MS,
         )
 
         order.executed = True
@@ -723,7 +705,7 @@ class AsyncTradingModule:
             BrowserError: If the request fails or times out in the browser.
         """
         response = await _page_fetch.fetch(
-            self.browser, config.TRADE_CONTAINER_URL, headers={"accept": "*/*"}
+            self.browser, ticket.TRADE_CONTAINER_URL, headers={"accept": "*/*"}
         )
         _page_fetch.check_ok(response, error_class=TradingError, operation=_GET_CURRENT_PRICE)
         match = _CSURF_TOKEN.search(response.text)
@@ -766,14 +748,14 @@ class AsyncTradingModule:
         """
         symbol = validate_symbol(symbol)
 
-        if not _page_fetch.same_origin(self.browser.url, config.TRADE_QUOTE_URL):
-            await self.browser.goto(config.SUMMARY_URL)
+        if not _page_fetch.same_origin(self.browser.url, ticket.TRADE_QUOTE_URL):
+            await self.browser.goto(session.SUMMARY_URL)
             _page_fetch.check_signed_in(self.browser.url, operation=_GET_CURRENT_PRICE)
 
         token = await self._quote_token(symbol)
         response = await _page_fetch.fetch(
             self.browser,
-            config.TRADE_QUOTE_URL,
+            ticket.TRADE_QUOTE_URL,
             headers={
                 "accept": "application/json",
                 "content-type": "application/json",

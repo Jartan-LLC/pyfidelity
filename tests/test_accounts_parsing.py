@@ -1,18 +1,23 @@
 """Unit tests for how the positions CSV parser reads rows and types core (cash)
-positions, and how account types follow from nicknames.
+positions, and for the fields the account and position models no longer have.
 
 These tests run offline - no real browser, no credentials.
 """
 
 from datetime import UTC
 from decimal import Decimal
+from types import ModuleType
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
 
+import pyfidelity
+import pyfidelity.models
+import pyfidelity.models.account
 from pyfidelity.core.accounts import AsyncAccountModule
 from pyfidelity.exceptions import AccountError
-from pyfidelity.models.account import AccountType
+from pyfidelity.models.account import Account
 from pyfidelity.models.position import Position, PositionType
 
 POSITIONS_HEADER = (
@@ -127,7 +132,6 @@ def test_position_reads_every_column():
     assert position.account_name == "INDIVIDUAL"
     assert position.symbol == "AAPL"
     assert position.description == "APPLE INC"
-    assert position.margin is False
     assert position.quantity == Decimal(10)
     assert position.last_price == Decimal("150.00")
     assert position.last_price_change == Decimal("1.00")
@@ -155,15 +159,6 @@ def test_position_identifiers_are_stripped_and_uppercased():
     assert position.account_name == "MY BROKERAGE"
     assert position.symbol == "SPAXX**"
     assert position.type is PositionType.CASH
-
-
-@pytest.mark.unit
-@pytest.mark.accounts
-def test_margin_position_is_flagged():
-    """Any Type other than Cash marks the position as held on margin."""
-    (position,) = parse_positions(full_row(type="Margin"))
-
-    assert position.margin is True
 
 
 @pytest.mark.unit
@@ -264,35 +259,42 @@ def test_missing_columns_raise_with_their_names():
 
 @pytest.mark.unit
 @pytest.mark.accounts
-@pytest.mark.parametrize(
-    ("nickname", "expected"),
-    [
-        ("ROTH IRA", AccountType.ROTH_IRA),
-        ("Rollover IRA", AccountType.ROLLOVER_IRA),
-        ("SEP IRA", AccountType.SEP_IRA),
-        ("SIMPLE IRA", AccountType.SIMPLE_IRA),
-        ("Traditional IRA", AccountType.TRADITIONAL_IRA),
-        ("IRA", AccountType.TRADITIONAL_IRA),
-        ("Joint WROS", AccountType.JOINT),
-        ("Family Trust", AccountType.TRUST),
-        ("HSA", AccountType.HSA),
-        ("Individual", AccountType.INDIVIDUAL),
-        ("Brokerage", AccountType.INDIVIDUAL),
-        ("Cash Management", AccountType.OTHER),
-        ("", AccountType.OTHER),
-        # Several keywords: the first in this order wins.
-        ("Roth Rollover", AccountType.ROTH_IRA),
-        ("Rollover SEP", AccountType.ROLLOVER_IRA),
-        ("Rollover Traditional IRA", AccountType.ROLLOVER_IRA),
-        ("SEP SIMPLE", AccountType.SEP_IRA),
-        ("Individual IRA", AccountType.TRADITIONAL_IRA),
-        ("Joint IRA", AccountType.TRADITIONAL_IRA),
-        ("Joint Trust", AccountType.JOINT),
-        ("Trust HSA", AccountType.TRUST),
-        ("Trust Brokerage", AccountType.TRUST),
-        ("HSA Brokerage", AccountType.HSA),
-    ],
-)
-def test_account_type_from_nickname(nickname: str, expected: AccountType):
-    """The nickname's keywords, in any case, decide the account type."""
-    assert AsyncAccountModule(Mock())._determine_account_type(nickname) is expected
+def test_account_has_no_account_type():
+    """An Account given an account_type is refused."""
+    required: dict[str, Any] = {
+        "account_number": "Z12345678",
+        "account_name": "Individual",
+        "total_value": Decimal(1),
+        "available_cash": None,
+    }
+    removed: dict[str, Any] = {"account_type": "individual"}
+    Account(**required)
+
+    with pytest.raises(TypeError, match="account_type"):
+        Account(**required, **removed)
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+def test_position_has_no_margin_flag():
+    """A Position given a margin flag is refused."""
+    required: dict[str, Any] = {
+        "account_number": "Z12345678",
+        "account_name": "INDIVIDUAL",
+        "symbol": "AAPL",
+        "type": PositionType.LONG,
+    }
+    removed: dict[str, Any] = {"margin": False}
+    Position(**required)
+
+    with pytest.raises(TypeError, match="margin"):
+        Position(**required, **removed)
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.parametrize("module", [pyfidelity, pyfidelity.models, pyfidelity.models.account])
+def test_account_type_enum_is_gone(module: ModuleType):
+    """No module offers AccountType, by attribute or by star import."""
+    assert not hasattr(module, "AccountType")
+    assert "AccountType" not in getattr(module, "__all__", [])
