@@ -1,5 +1,5 @@
-"""Unit tests for the quantity and price validators: which strings are numbers, how
-decimals are counted, and non-finite numbers.
+"""Unit tests for the quantity and price validators: which strings are numbers, that
+decimals are neither limited nor rounded, and non-finite numbers.
 
 NaN fails every ordering comparison with decimal.InvalidOperation, so a validator
 must reject it before comparing; Infinity must not pass as a valid number.
@@ -126,7 +126,7 @@ def test_read_number_has_no_bounds_and_takes_a_dollar_sign_only_when_told() -> N
     [Decimal("1.5000000"), "1.5000000", Decimal("1.5" + "0" * 40)],
     ids=["decimal", "string", "forty-zeros"],
 )
-def test_trailing_zeros_are_not_decimals_and_are_kept(
+def test_trailing_zeros_are_kept(
     validator: Callable[[Any], Decimal], number: str | Decimal
 ) -> None:
     # As text, since Decimal("1.5") equals Decimal("1.5000000").
@@ -137,25 +137,13 @@ def test_a_whole_price_with_trailing_zeros_is_valid() -> None:
     assert validate_price(Decimal("1.00000")) == Decimal(1)
 
 
+@pytest.mark.parametrize("validator", VALIDATORS)
 @pytest.mark.parametrize(
-    ("validator", "number"),
-    [
-        (validate_quantity, "0.1234567"),
-        (validate_price, "0.12345"),
-        # More digits than the decimal context keeps, so a count that rounds sees none.
-        (validate_quantity, "1." + "0" * 34 + "1"),
-        (validate_price, "1." + "0" * 34 + "1"),
-    ],
+    "number",
+    # The last has more digits than the decimal context keeps.
+    ["0.1234", "0.12345", "0.123456", "0.1234567", "1." + "0" * 34 + "1"],
 )
-def test_too_many_decimals_are_refused(validator: Callable[[Any], Decimal], number: str) -> None:
-    with pytest.raises(ValidationError, match="too many decimal places"):
-        validator(Decimal(number))
-
-
-@pytest.mark.parametrize(
-    ("validator", "number"), [(validate_quantity, "0.123456"), (validate_price, "0.1234")]
-)
-def test_as_many_decimals_as_allowed_are_accepted(
+def test_any_number_of_decimals_is_accepted_unrounded(
     validator: Callable[[Any], Decimal], number: str
 ) -> None:
-    assert validator(Decimal(number)) == Decimal(number)
+    assert str(validator(Decimal(number))) == number

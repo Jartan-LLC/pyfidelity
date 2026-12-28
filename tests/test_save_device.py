@@ -1,8 +1,8 @@
 """Unit tests for ticking the 2FA page's remember-this-device checkbox.
 
-A remembered device skips 2FA on later logins and is one Fidelity trusts. The
-SMS path calls _save_device() twice (from _handle_2fa() and submit_2fa()), so
-it must never untick a box it already ticked.
+A remembered device skips 2FA on later logins and is one Fidelity trusts.
+login() and submit_2fa() can both call _save_device() on one page, so it must
+never untick a box it already ticked.
 
 Mocked-browser tests run offline; the shadow-DOM test launches the locally
 fetched Camoufox browser against synthetic markup - no network - and skips when
@@ -107,8 +107,8 @@ customElements.define("pvd-cc-auth-checkbox", class extends HTMLElement {
 @pytest.mark.asyncio
 async def test_ticks_shadow_dom_checkbox_and_keeps_it_ticked():
     """The selector reaches the checkbox through the shadow root, clicks what
-    receives the click (its label), and calling _save_device() twice, as the
-    SMS path does, leaves it ticked."""
+    receives the click (its label), and calling _save_device() twice, as
+    login() and submit_2fa() can, leaves it ticked."""
     # A click that cannot land fails at this timeout instead of the default 10 s.
     browser = AsyncBrowserManager(ClientSettings(element_timeout_ms=2000))
     try:

@@ -55,7 +55,6 @@ def fidelity_browser() -> AsyncMock:
     browser = AsyncMock(
         url=session.SUMMARY_URL, context=None, is_open=False, fingerprint=FINGERPRINT
     )
-    browser.select.return_value = None
     browser.is_visible.return_value = False
     browser.get_cookies.return_value = [FC_COOKIE]
     browser.get_state.return_value = {"cookies": [DEVICE_COOKIE], "origins": ORIGINS}
@@ -744,6 +743,29 @@ async def test_a_login_saves_the_session_unless_told_not_to(
 
     assert client.is_authenticated
     assert session_file.exists() is saved
+
+
+@pytest.mark.unit
+@pytest.mark.auth
+@pytest.mark.asyncio
+@pytest.mark.parametrize("approved", [False, True], ids=["text-sent", "approved-meanwhile"])
+async def test_asking_for_a_text_never_saves(approved: bool, tmp_path: Path):
+    session_file = tmp_path / "session.json"
+    browser = fidelity_browser()
+    if not approved:
+        browser.url = session.BASE_URL
+
+        def is_visible(selector: str) -> bool:
+            return selector in (login.CODE_INPUT, login.SMS_CODE_PROMPT)
+
+        browser.is_visible.side_effect = is_visible
+    client = client_on(browser, session_file)
+
+    assert await client.request_sms_code() is not approved
+
+    assert not client.is_authenticated
+    browser.goto.assert_not_awaited()
+    assert not session_file.exists()
 
 
 PLANTED_TEXT = "cookie-value-sentinel"

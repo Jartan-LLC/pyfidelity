@@ -1,109 +1,109 @@
-"""Unit tests for selecting the account on the trade ticket.
+"""Unit tests for the steps that select the account on the trade ticket, and for keeping
+its number out of selectors, errors and log records.
 
-These tests run offline - mocked browser, no credentials.
+These tests run offline - mocked browser, no credentials. tests/test_ticket_entry.py
+shows on a page which account is selected.
 """
 
-from collections.abc import Awaitable
+import logging
 from decimal import Decimal
 from typing import Any
-from unittest.mock import AsyncMock, Mock, call
+from unittest.mock import Mock, call
 
 import pytest
-from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from pyfidelity._core.trading import AsyncTradingModule
-from pyfidelity._pages import ticket
-from pyfidelity._settings import ClientSettings
-from pyfidelity.exceptions import TicketMismatchError
+from pyfidelity._pages import session, ticket
+from pyfidelity.exceptions import BrowserTimeoutError, TicketMismatchError
 from pyfidelity.models.order import Order, OrderAction, OrderType
+from tests.mocked_ticket import MockedTicket, browser_on
 
 pytestmark = [pytest.mark.unit, pytest.mark.trading, pytest.mark.asyncio]
 
 ACCOUNT = "Z12345678"
-DROPDOWN = ticket.ACCOUNT_DROPDOWN
-OPTIONS = ticket.ACCOUNT_OPTIONS
-SETTINGS = ClientSettings()
-WAIT = SETTINGS.element_timeout_ms
+DIGITS = "12345678"
+NICKNAME = "Individual"
 
 
-def browser_with_option(*, showing: bool, appears_after_reload: bool = True) -> tuple[Mock, Mock]:
-    """A mocked browser and the account option its filtered locator resolves to.
-
-    `showing` sets whether the option is visible when the dropdown first opens;
-    `appears_after_reload` sets whether the wait for it after the reload succeeds.
-    """
-    option = Mock(
-        is_visible=AsyncMock(return_value=showing),
-        wait_for=AsyncMock(
-            side_effect=None if appears_after_reload else PlaywrightTimeoutError("Timeout")
-        ),
-        click=AsyncMock(),
+def dry_order() -> Order:
+    return Order(
+        account_number=ACCOUNT,
+        symbol="AAPL",
+        quantity=Decimal(1),
+        action=OrderAction.BUY,
+        order_type=OrderType.MARKET,
+        dry=True,
     )
-    options = Mock()
-    options.filter.return_value.first = option
-    browser = Mock(
-        url=ticket.TRADE_URL,
-        settings=SETTINGS,
-        goto=AsyncMock(),
-        click=AsyncMock(),
-        reload_page=AsyncMock(),
-        locator=AsyncMock(return_value=options),
-    )
-    return browser, option
 
 
-async def test_clicks_the_option_filtered_by_the_account_text():
-    browser, option = browser_with_option(showing=True)
-
-    await AsyncTradingModule(browser)._select_account(ACCOUNT)
-
-    browser.click.assert_awaited_once_with(DROPDOWN)
-    browser.locator.assert_awaited_once_with(OPTIONS)
-    browser.locator.return_value.filter.assert_called_once_with(has_text=ACCOUNT)
-    option.click.assert_awaited_once_with(timeout=WAIT)
-    option.wait_for.assert_not_awaited()
-    browser.reload_page.assert_not_awaited()
+def account_steps(browser: Mock) -> list[Any]:
+    """The calls on `browser` up to the click on the symbol field, page checks left out."""
+    steps = [c for c in browser.mock_calls if c[0] != "is_visible"]
+    return steps[: steps.index(call.click(ticket.SYMBOL_INPUT))]
 
 
-async def test_reloads_once_and_waits_for_the_option_when_it_is_not_showing():
-    browser, option = browser_with_option(showing=False)
-    steps = Mock()
-    steps.attach_mock(browser.click, "click")
-    steps.attach_mock(browser.reload_page, "reload_page")
-    steps.attach_mock(option.wait_for, "wait_for")
-    steps.attach_mock(option.click, "option_click")
+async def test_the_ticket_is_reloaded_once_to_find_the_account():
+    browser = browser_on(MockedTicket(ACCOUNT, listed=False))
 
-    await AsyncTradingModule(browser)._select_account(ACCOUNT)
+    await AsyncTradingModule(browser).place_order(dry_order())
 
-    assert steps.mock_calls == [
-        call.click(DROPDOWN),
+    options = call.locator(ticket.ACCOUNT_OPTIONS)
+    assert account_steps(browser) == [
+        call.goto(session.SUMMARY_URL),
+        call.goto(ticket.TRADE_URL),
+        call.click(ticket.ACCOUNT_DROPDOWN),
+        options,
         call.reload_page(),
-        call.click(DROPDOWN),
-        call.wait_for(timeout=WAIT),
-        call.option_click(timeout=WAIT),
+        call.click(ticket.ACCOUNT_DROPDOWN),
+        options,
+        call.click(ticket.nth_match(ticket.ACCOUNT_OPTIONS, 0)),
+        # Seen, then confirmed.
+        call.locator(ticket.SELECTED_ACCOUNT),
+        call.locator(ticket.SELECTED_ACCOUNT),
     ]
 
 
-def dry_order(trading: AsyncTradingModule) -> Awaitable[Any]:
-    return trading.place_order(
-        Order(
-            account_number=ACCOUNT,
-            symbol="AAPL",
-            quantity=Decimal(1),
-            action=OrderAction.BUY,
-            order_type=OrderType.MARKET,
-            dry=True,
-        )
-    )
+async def test_a_listed_account_needs_no_reload_and_its_number_is_in_no_call():
+    browser = browser_on(MockedTicket(ACCOUNT))
+
+    await AsyncTradingModule(browser).place_order(dry_order())
+
+    browser.reload_page.assert_not_awaited()
+    assert DIGITS not in str(browser.mock_calls)
 
 
-async def test_raises_ticket_mismatch_when_the_option_does_not_appear_after_the_reload():
-    browser, option = browser_with_option(showing=False, appears_after_reload=False)
+async def test_a_missing_account_is_named_by_its_suffix(caplog: pytest.LogCaptureFixture):
+    browser = browser_on(MockedTicket("X00000001"))
+    browser.settings = Mock(element_timeout_ms=1)
 
-    with pytest.raises(TicketMismatchError) as excinfo:
-        await dry_order(AsyncTradingModule(browser))
+    with caplog.at_level(logging.DEBUG), pytest.raises(TicketMismatchError) as excinfo:
+        await AsyncTradingModule(browser).place_order(dry_order())
 
     assert str(excinfo.value) == "Account ***5678 is not in the trade ticket's account list"
     assert excinfo.value.context == {"account_number": "***5678", "account_not_found": True}
     browser.reload_page.assert_awaited_once()
-    option.click.assert_not_awaited()
+    assert_private(caplog, excinfo.value)
+
+
+async def test_a_failed_click_on_the_account_names_neither_number_nor_nickname(
+    caplog: pytest.LogCaptureFixture,
+):
+    browser = browser_on(MockedTicket(ACCOUNT))
+    failure = BrowserTimeoutError("timed out")
+    browser.click.side_effect = [None, failure]
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(BrowserTimeoutError) as excinfo:
+        await AsyncTradingModule(browser).place_order(dry_order())
+
+    assert excinfo.value is failure
+    assert browser.click.await_args == call(ticket.nth_match(ticket.ACCOUNT_OPTIONS, 0))
+    assert_private(caplog, excinfo.value)
+
+
+def assert_private(caplog: pytest.LogCaptureFixture, error: Exception) -> None:
+    written = [str(vars(error)), str(error)]
+    written += [logging.Formatter().format(r) + str(r.__dict__["context"]) for r in caplog.records]
+    assert len(written) > 2
+    for text in written:
+        assert DIGITS not in text
+        assert NICKNAME not in text

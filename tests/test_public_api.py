@@ -48,6 +48,7 @@ PARTS: dict[str, set[str]] = {
         "FidelityAsyncClient.is_authenticated",
         "FidelityAsyncClient.load_session",
         "FidelityAsyncClient.login",
+        "FidelityAsyncClient.request_sms_code",
         "FidelityAsyncClient.save_session",
         "FidelityAsyncClient.session_file_path",
         "FidelityAsyncClient.submit_2fa",

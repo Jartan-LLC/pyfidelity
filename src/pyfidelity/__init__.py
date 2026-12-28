@@ -17,6 +17,7 @@ from pyfidelity.async_client import FidelityAsyncClient
 from pyfidelity.exceptions import (
     AccountError,
     AccountPageChangedError,
+    AppNotificationFailedError,
     AppNotificationRequiredError,
     AuthenticationError,
     BrowserError,
@@ -52,6 +53,7 @@ __all__ = [
     "Account",
     "AccountError",
     "AccountPageChangedError",
+    "AppNotificationFailedError",
     "AppNotificationRequiredError",
     "AuthenticationError",
     "BrowserError",

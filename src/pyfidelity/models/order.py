@@ -124,7 +124,7 @@ class OrderResult:
         placed_at: When pyfidelity saw Fidelity's confirmation, in UTC. None if the order was
             only previewed.
         confirmation_number: Fidelity's confirmation number. None if the order was only
-            previewed, or was placed and the number wasn't read. This version never reads it.
+            previewed, or was placed and the page showed no number that can be told for certain.
     """
 
     request: Order

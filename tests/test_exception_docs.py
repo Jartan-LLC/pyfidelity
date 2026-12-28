@@ -32,12 +32,7 @@ ERROR_GUIDE = ROOT / "docs" / "exceptions.md"
 
 # Exported classes nothing raises yet, each with the issue that will raise it. The change
 # that raises one removes its entry and adds its row to the table.
-WAITING_FOR_A_RAISE_SITE: dict[str, str] = {
-    "LoginPageChangedError": "#205",
-    "TwoFactorCodeRejectedError": "#204",
-    "SymbolNotFoundError": "#220",
-    "OrderMayBePlacedError": "#140",
-}
+WAITING_FOR_A_RAISE_SITE: dict[str, str] = {}
 
 type ErrorClasses = Mapping[str, type[FidelityAPIError]]
 

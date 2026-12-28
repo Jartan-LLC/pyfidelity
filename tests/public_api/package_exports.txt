@@ -1,6 +1,7 @@
 pyfidelity.Account
 pyfidelity.AccountError
 pyfidelity.AccountPageChangedError
+pyfidelity.AppNotificationFailedError
 pyfidelity.AppNotificationRequiredError
 pyfidelity.AuthenticationError
 pyfidelity.BrowserError

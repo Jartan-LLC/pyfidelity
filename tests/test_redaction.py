@@ -6,6 +6,7 @@ record carries an exception's text in its message and traceback and its context 
 and a session file by its base name.
 """
 
+import asyncio
 import copy
 import importlib
 import inspect
@@ -24,11 +25,13 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 import pyfidelity
 import pyfidelity.exceptions
+from pyfidelity._core._preview_check import check_preview
+from pyfidelity._core._ticket_entry import EnteredOrder, enter_order
 from pyfidelity._core.auth import AsyncAuthModule
 from pyfidelity._core.browser import AsyncBrowserManager
 from pyfidelity._core.session import SessionData
 from pyfidelity._core.trading import AsyncTradingModule
-from pyfidelity._pages import preview
+from pyfidelity._pages import login, preview
 from pyfidelity._redaction import url_without_query
 from pyfidelity._settings import ClientSettings
 from pyfidelity._utils.exception_handlers import (
@@ -45,12 +48,17 @@ from pyfidelity.async_client import FidelityAsyncClient
 from pyfidelity.exceptions import (
     AuthenticationError,
     BrowserError,
+    BrowserTimeoutError,
     FidelityAPIError,
+    LoginPageChangedError,
+    OrderMayBePlacedError,
+    TicketMismatchError,
     TradingError,
-    TwoFactorRequiredError,
+    TwoFactorCodeRejectedError,
     ValidationError,
 )
 from pyfidelity.models.order import Order, OrderAction, OrderType
+from tests.mocked_ticket import MockedTicket, browser_on
 
 pytestmark = pytest.mark.unit
 
@@ -128,7 +136,37 @@ async def test_preview_error_text_masks_the_account():
     def shows(selector: str) -> bool:
         return selector == restricted
 
-    browser = Mock(is_visible=AsyncMock(side_effect=shows))
+    browser = Mock(
+        click=AsyncMock(),
+        wait_for_loading=AsyncMock(),
+        wait_for_selector=AsyncMock(),
+        is_visible=AsyncMock(side_effect=shows),
+    )
+    entered = EnteredOrder(
+        account_number=ACCOUNT,
+        symbol="NOK",
+        quantity=Decimal(1),
+        action=OrderAction.BUY,
+        order_type=OrderType.MARKET,
+        limit_price=None,
+        time_in_force="Day",
+    )
+
+    with pytest.raises(TradingError) as excinfo:
+        await check_preview(browser, entered)
+
+    assert ACCOUNT not in str(excinfo.value)
+    assert "***5678" in str(excinfo.value)
+    assert excinfo.value.context["account_number"] == "***5678"
+
+
+@pytest.mark.trading
+@pytest.mark.asyncio
+async def test_a_preview_mismatch_quotes_nothing_from_the_preview(
+    caplog: pytest.LogCaptureFixture,
+):
+    mocked = MockedTicket(ACCOUNT)
+    mocked.previewed = {"Account": "Nest egg (X87654321)", "Limit price": "$4,321.98"}
     order = Order(
         account_number=ACCOUNT,
         symbol="NOK",
@@ -137,12 +175,53 @@ async def test_preview_error_text_masks_the_account():
         order_type=OrderType.MARKET,
     )
 
-    with pytest.raises(TradingError) as excinfo:
-        await AsyncTradingModule(browser)._validate_order_preview(order)
+    with caplog.at_level(logging.DEBUG), pytest.raises(TicketMismatchError) as excinfo:
+        await AsyncTradingModule(browser_on(mocked)).place_order(order)
 
-    assert ACCOUNT not in str(excinfo.value)
-    assert "***5678" in str(excinfo.value)
-    assert excinfo.value.context["account_number"] == "***5678"
+    assert "Account differs; Limit price differs" in str(excinfo.value)
+    records = pyfidelity_records(caplog)
+    assert records
+    for written in [error_state(excinfo.value), *map(record_text, records)]:
+        for planted in (ACCOUNT, "X87654321", "4321", "4,321.98", "Nest egg"):
+            assert planted not in written
+
+
+@pytest.mark.trading
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [BrowserTimeoutError("timed out"), asyncio.CancelledError()])
+async def test_an_order_that_may_be_placed_quotes_nothing_from_the_page(
+    caplog: pytest.LogCaptureFixture, failure: BaseException
+):
+    mocked = MockedTicket(ACCOUNT)
+    mocked.confirmed = [["Nest egg"], [["Confirmation"], [ACCOUNT]]]
+    browser = browser_on(mocked)
+
+    async def wait_for_selector(selector: str, **_: object) -> None:
+        if selector == preview.SUCCESS_MESSAGE:
+            raise failure
+
+    browser.wait_for_selector = AsyncMock(side_effect=wait_for_selector)
+    order = Order(
+        account_number="z12-345678",
+        symbol="NOK",
+        quantity=Decimal(1),
+        action=OrderAction.BUY,
+        order_type=OrderType.MARKET,
+        dry=False,
+    )
+
+    expected = (OrderMayBePlacedError, asyncio.CancelledError)
+    with caplog.at_level(logging.DEBUG), pytest.raises(expected) as excinfo:
+        await AsyncTradingModule(browser).place_order(order)
+
+    written = [record_text(record) for record in pyfidelity_records(caplog)]
+    assert any("***5678" in text for text in written)
+    if isinstance(excinfo.value, OrderMayBePlacedError):
+        assert excinfo.value.confirmation_number is None
+        written.append(error_state(excinfo.value))
+    for text in written:
+        for planted in (ACCOUNT, "z12-345678", "Nest egg"):
+            assert planted not in text
 
 
 @pytest.mark.trading
@@ -152,22 +231,29 @@ async def test_failed_account_option_click_leaves_the_account_out(
     caplog: pytest.LogCaptureFixture, showing: bool
 ):
     browser = AsyncBrowserManager(ClientSettings())
-    # Playwright's own text names the locator, account filter included; it reaches
-    # only the record's traceback.
-    timeout = PlaywrightTimeoutError(f"Locator.click: Timeout, filter(has_text='{ACCOUNT}')")
+    # Playwright's own text can quote the page; it reaches only the record's traceback.
+    timeout = PlaywrightTimeoutError(f"Page.click: Timeout, <button>{ACCOUNT}</button>")
+    order = Order(
+        account_number=ACCOUNT,
+        symbol="NOK",
+        quantity=Decimal(1),
+        action=OrderAction.BUY,
+        order_type=OrderType.MARKET,
+    )
 
     with (
         patch.object(browser, "page") as page,
         patch.object(browser, "reload_page", AsyncMock()) as reload_page,
     ):
-        page.click = AsyncMock()
-        option = page.locator.return_value.filter.return_value.first
-        option.is_visible = AsyncMock(return_value=showing)
-        option.wait_for = AsyncMock()
-        option.click = AsyncMock(side_effect=timeout)
+        # The list opens, once or again after the reload; the click on the option fails.
+        page.click = AsyncMock(side_effect=[None] * (1 if showing else 2) + [timeout])
+        listed = [f"Individual ({ACCOUNT})"]
+        page.locator.return_value.all_inner_texts = AsyncMock(
+            side_effect=[listed] if showing else [[], listed]
+        )
         page.url = URL
         with caplog.at_level(logging.ERROR), pytest.raises(BrowserError) as excinfo:
-            await AsyncTradingModule(browser)._select_account(ACCOUNT)
+            await enter_order(browser, order, AsyncMock())
 
     assert reload_page.await_count == (0 if showing else 1)
 
@@ -179,13 +265,12 @@ async def test_failed_account_option_click_leaves_the_account_out(
 
 @pytest.mark.auth
 @pytest.mark.asyncio
-async def test_unknown_2fa_screen_text_shows_the_url_without_its_query():
-    browser = Mock(url=URL_WITH_QUERY)
-    browser.wait_for_selector = AsyncMock()
-    browser.is_visible = AsyncMock(return_value=False)
+async def test_unrecognised_login_page_text_shows_the_url_without_its_query():
+    browser = AsyncMock(url=URL_WITH_QUERY, settings=ClientSettings(page_load_timeout_ms=1))
+    browser.is_visible.return_value = False
 
-    with pytest.raises(TwoFactorRequiredError) as excinfo:
-        await AsyncAuthModule(browser)._handle_2fa(save_device=False)
+    with pytest.raises(LoginPageChangedError) as excinfo:
+        await AsyncAuthModule(browser).login("user", "password")
 
     assert URL in str(excinfo.value)
     assert "?" not in str(excinfo.value)
@@ -355,15 +440,52 @@ async def test_failed_login_keeps_the_credentials_out_of_context_and_records(
 
 @pytest.mark.auth
 @pytest.mark.asyncio
-async def test_failed_2fa_submission_keeps_the_code_out_of_context_and_records(
+@pytest.mark.parametrize(
+    ("typing_fails", "shown", "error", "context"),
+    [
+        (
+            RuntimeError("code input gone"),
+            [login.SMS_CODE_PROMPT],
+            AuthenticationError,
+            {"save_device": False, "operation": "submit_2fa"},
+        ),
+        (
+            None,
+            [login.SMS_CODE_PROMPT, login.CODE_REJECTED],
+            TwoFactorCodeRejectedError,
+            {},
+        ),
+        (
+            None,
+            [login.SMS_CODE_PROMPT],
+            BrowserTimeoutError,
+            {"url": url_without_query(URL_WITH_QUERY)},
+        ),
+    ],
+    ids=["unexpected-error", "rejected", "no-answer"],
+)
+async def test_failed_2fa_submission_keeps_the_code_out_of_error_and_records(
+    typing_fails: Exception | None,
+    shown: list[str],
+    error: type[Exception],
+    context: dict[str, object],
     caplog: pytest.LogCaptureFixture,
 ):
-    browser = Mock(type_text=AsyncMock(side_effect=RuntimeError("code input gone")))
+    browser = AsyncMock(url=URL_WITH_QUERY, settings=ClientSettings(page_load_timeout_ms=1))
 
-    with caplog.at_level(logging.DEBUG), pytest.raises(AuthenticationError) as excinfo:
+    def is_visible(selector: str) -> bool:
+        return selector in {login.CODE_INPUT, *shown}
+
+    browser.is_visible.side_effect = is_visible
+    browser.type_text.side_effect = typing_fails
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(FidelityAPIError) as excinfo:
         await AsyncAuthModule(browser).submit_2fa(CODE, False)
 
-    assert excinfo.value.context == {"save_device": False, "operation": "submit_2fa"}
+    assert type(excinfo.value) is error
+    browser.type_text.assert_awaited_once_with(login.CODE_INPUT, CODE)
+    assert excinfo.value.context == context
+    assert CODE not in str(excinfo.value)
     records = pyfidelity_records(caplog)
     assert records
     assert [r for r in records if CODE in record_text(r)] == []
@@ -393,7 +515,7 @@ CONTEXT_BUILDING_WRAPPERS = {
 # method fails the test below until its name is added here or to _build_safe_context's
 # sensitive names. A name here is trusted on every decorated method, not only the one it was
 # reviewed on.
-CONTEXT_SAFE_PARAMETERS = {"save_device", "symbol", "allow_unreadable_balances"}
+CONTEXT_SAFE_PARAMETERS = {"save_device", "symbol", "allow_unreadable_balances", "timeout_ms"}
 
 
 class MemberFunction(NamedTuple):

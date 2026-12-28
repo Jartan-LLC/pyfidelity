@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Iterator
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, NamedTuple
 from unittest.mock import AsyncMock, Mock, call, patch
@@ -20,14 +21,19 @@ import pytest
 
 from pyfidelity import (
     FidelityAsyncClient,
-    TOTPCodeRequiredError,
+    Order,
+    OrderAction,
+    OrderType,
     ValidationError,
 )
 from pyfidelity._core import _page_fetch
+from pyfidelity._core._preview_check import check_preview
+from pyfidelity._core._ticket_entry import EnteredOrder
 from pyfidelity._core.browser import AsyncBrowserManager
 from pyfidelity._pages import accounts as accounts_page
-from pyfidelity._pages import login, preview, session, ticket
+from pyfidelity._pages import preview, session, ticket
 from pyfidelity._settings import ClientSettings
+from tests.mocked_ticket import preview_rows
 
 pytestmark = pytest.mark.unit
 
@@ -51,6 +57,22 @@ SHORT: dict[str, Any] = {"page_load_timeout_ms": 50, "element_timeout_ms": 40}
 LONG: dict[str, Any] = {"page_load_timeout_ms": 90000, "element_timeout_ms": 20000}
 
 ACCOUNT = "Z12345678"
+ORDER = Order(
+    account_number=ACCOUNT,
+    symbol="NOK",
+    quantity=Decimal(1),
+    action=OrderAction.BUY,
+    order_type=OrderType.MARKET,
+)
+ENTERED = EnteredOrder(
+    account_number=ACCOUNT,
+    symbol="NOK",
+    action=OrderAction.BUY,
+    quantity=Decimal(1),
+    order_type=OrderType.MARKET,
+    limit_price=None,
+    time_in_force="Day",
+)
 
 
 class Opened(NamedTuple):
@@ -60,7 +82,6 @@ class Opened(NamedTuple):
     launch: AsyncMock
     new_context: AsyncMock
     page: Mock
-    account_option: Mock
 
 
 async def answer_fetch(_script: str, request: dict[str, Any]) -> dict[str, Any]:
@@ -91,14 +112,8 @@ async def answer_fetch(_script: str, request: dict[str, Any]) -> dict[str, Any]:
 async def opened(**options: Any) -> Opened:
     """Start a client's browser on mocks.
 
-    Every loading spinner shows, so each is waited for; the account option doesn't
-    show until it is waited for.
+    Every loading spinner shows, so each is waited for.
     """
-    account_option = Mock(
-        is_visible=AsyncMock(return_value=False), wait_for=AsyncMock(), click=AsyncMock()
-    )
-    locator = Mock()
-    locator.filter.return_value.first = account_option
     page = Mock(
         url=session.SUMMARY_URL,
         goto=AsyncMock(),
@@ -108,7 +123,6 @@ async def opened(**options: Any) -> Opened:
         wait_for_selector=AsyncMock(),
         is_visible=AsyncMock(return_value=True),
         evaluate=AsyncMock(side_effect=answer_fetch),
-        locator=Mock(return_value=locator),
     )
     new_context = AsyncMock(return_value=Mock(new_page=AsyncMock(return_value=page)))
     launch = AsyncMock(return_value=Mock(new_context=new_context))
@@ -120,7 +134,7 @@ async def opened(**options: Any) -> Opened:
         patch("pyfidelity._core.browser.async_playwright", return_value=Mock(start=AsyncMock())),
     ):
         await client._browser.start(fingerprint={"saved": True})
-    return Opened(client, launch, new_context, page, account_option)
+    return Opened(client, launch, new_context, page)
 
 
 @pytest.fixture(autouse=True)
@@ -140,7 +154,9 @@ async def test_two_open_clients_launch_and_wait_with_their_own_settings():
     for each in clients:
         await _page_fetch.fetch(each.client._browser, ticket.TRADE_CONTAINER_URL)
     for each in clients:
-        await each.client._trading._select_account(ACCOUNT)
+        await each.client._browser.reload_page()
+    for each in clients:
+        await each.client._browser.click(ticket.ACCOUNT_DROPDOWN)
     for each in clients:
         await each.client._browser.wait_for_selector(ticket.SYMBOL_INPUT)
 
@@ -155,7 +171,7 @@ async def test_two_open_clients_launch_and_wait_with_their_own_settings():
         each.page.goto.assert_awaited_once_with(
             session.SUMMARY_URL, timeout=page_load, wait_until="load"
         )
-        # Once for the navigation, once for the account selection's reload.
+        # Once for the navigation, once for the reload.
         assert (
             each.page.wait_for_load_state.await_args_list == [call("load", timeout=page_load)] * 2
         )
@@ -164,8 +180,6 @@ async def test_two_open_clients_launch_and_wait_with_their_own_settings():
         }
         assert {c.kwargs["timeout"] for c in each.page.click.await_args_list} == {element}
         assert each.page.evaluate.await_args.args[1]["timeoutMs"] == element
-        each.account_option.wait_for.assert_awaited_once_with(timeout=element)
-        each.account_option.click.assert_awaited_once_with(timeout=element)
 
 
 def test_every_option_is_keyword_only_with_its_default():
@@ -249,10 +263,12 @@ async def test_no_option_shortens_a_wait_from_the_place_order_click_on(
 ):
     """Giving up early there would report an order Fidelity received as failed, and a
     retry would place it twice."""
-    client, *_, page, _ = await opened(**options)
-    await client._trading._execute_order()
+    client, *_, page = await opened(**options)
+    await client._trading._execute_order(dataclasses.replace(ORDER, dry=False), ENTERED)
 
-    page.click.assert_awaited_once_with(preview.PLACE_ORDER_BUTTON, timeout=element, force=False)
+    page.click.assert_awaited_once_with(
+        preview.VISIBLE_PLACE_ORDER_BUTTON, timeout=element, force=False
+    )
     page.wait_for_load_state.assert_awaited_once_with("load", timeout=page_load)
     assert page.wait_for_selector.await_args_list == [
         *spinner_waits(element),
@@ -263,19 +279,31 @@ async def test_no_option_shortens_a_wait_from_the_place_order_click_on(
 
 @pytest.mark.asyncio
 async def test_the_waits_of_the_preview_follow_short_options():
-    client, *_, page, _ = await opened(**SHORT)
+    client, *_, page = await opened(**SHORT)
 
-    await client._trading._preview_order()
+    def only_spinners(selector: str) -> bool:
+        return selector in session.LOADING_SPINNERS
+
+    page.is_visible = AsyncMock(side_effect=only_spinners)
+    rows = [[label, value] for label, value in preview_rows(ORDER).items()]
+    page.locator = Mock(return_value=Mock(evaluate_all=AsyncMock(return_value=[rows])))
+
+    await check_preview(client._browser, ENTERED)
 
     element = SHORT["element_timeout_ms"]
     page.click.assert_awaited_once_with(preview.PREVIEW_BUTTON, timeout=element, force=False)
-    page.wait_for_load_state.assert_awaited_once_with("load", timeout=SHORT["page_load_timeout_ms"])
-    assert page.wait_for_selector.await_args_list == spinner_waits(element)
+    page_load = call("load", timeout=SHORT["page_load_timeout_ms"])
+    assert page.wait_for_load_state.await_args_list == [page_load] * 2
+    assert page.wait_for_selector.await_args_list == [
+        *spinner_waits(element),
+        call(preview.PLACE_ORDER_OR_ERROR, timeout=element, state="visible"),
+        *spinner_waits(element),
+    ]
 
 
 @pytest.mark.asyncio
 async def test_no_option_reaches_the_account_requests_wait():
-    client, *_, page, _ = await opened(**SHORT)
+    client, *_, page = await opened(**SHORT)
 
     await client._accounts.get_simple_accounts()
 
@@ -284,19 +312,6 @@ async def test_no_option_reaches_the_account_requests_wait():
         (accounts_page.TRANSFER_URL, SHORT["element_timeout_ms"]),
         (accounts_page.TRANSFER_ELIGIBILITY_FROM_URL, 30000),
     ]
-
-
-@pytest.mark.asyncio
-async def test_no_option_reaches_the_2fa_widgets_wait():
-    client, *_, page, _ = await opened(**SHORT)
-    page.url = login.LOGIN_URL
-
-    with pytest.raises(TOTPCodeRequiredError):
-        await client._auth._handle_2fa(save_device=False)
-
-    page.wait_for_selector.assert_awaited_once_with(
-        login.TWO_FACTOR_WIDGET, timeout=5000, state="visible"
-    )
 
 
 LAUNCH_A_DEFAULT_CLIENT = """

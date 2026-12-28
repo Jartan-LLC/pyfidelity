@@ -32,6 +32,7 @@ from pyfidelity._utils.exception_handlers import (
 from pyfidelity.exceptions import (
     AccountError,
     AccountPageChangedError,
+    AppNotificationFailedError,
     AppNotificationRequiredError,
     AuthenticationError,
     BrowserError,
@@ -70,6 +71,7 @@ PARENTS: dict[type[Exception], set[type[Exception]]] = {
     SMSCodeRequiredError: {TwoFactorRequiredError},
     TOTPCodeRequiredError: {TwoFactorRequiredError},
     AppNotificationRequiredError: {TwoFactorRequiredError},
+    AppNotificationFailedError: {TwoFactorRequiredError},
     TwoFactorCodeRejectedError: {TwoFactorRequiredError},
     AccountError: {FidelityAPIError},
     TradingError: {FidelityAPIError},

@@ -10,15 +10,11 @@ the API.
 
 import re
 from decimal import Decimal, InvalidOperation
-from itertools import takewhile
-from typing import cast
 
 from pyfidelity._redaction import mask_account
 from pyfidelity.exceptions import ValidationError
 
 MAX_SYMBOL_LENGTH = 10
-MAX_QUANTITY_DECIMALS = 6  # fractional shares
-MAX_PRICE_DECIMALS = 4
 
 # No group follows a leading zero: "0,500" is more likely a half than 500.
 _GROUPED_THOUSANDS = re.compile(r"[+-]?[1-9][0-9]{0,2}(,[0-9]{3})+(\.[0-9]*)?")
@@ -60,17 +56,6 @@ def read_number(text: str, *, dollar_sign: bool = False) -> Decimal:
     if "_" in number:
         raise InvalidOperation(f"not a number: {text!r}")
     return Decimal(number)
-
-
-def _decimal_places(value: Decimal) -> int:
-    """Count a finite, non-zero number's decimals without its trailing zeros.
-
-    Counted on the digits, as Decimal.normalize() rounds to the context's precision.
-    """
-    _, digits, exponent = value.as_tuple()
-    trailing_zeros = sum(1 for _ in takewhile(lambda digit: digit == 0, reversed(digits)))
-    # The exponent is a letter only for NaN and Infinity.
-    return max(0, -cast("int", exponent) - trailing_zeros)
 
 
 def validate_symbol(symbol: str) -> str:
@@ -134,6 +119,9 @@ def validate_account_number(account_number: str) -> str:
 def validate_quantity(quantity: int | float | str | Decimal) -> Decimal:
     """Validate and normalize a quantity value.
 
+    How many decimals an order may have is for Fidelity's trade ticket to say, so any
+    number of them passes.
+
     Args:
         quantity: Quantity to validate. In a string, a comma may only separate
             thousands: "1,000.5" is accepted, "1,5" and "0,500" are not.
@@ -142,8 +130,8 @@ def validate_quantity(quantity: int | float | str | Decimal) -> Decimal:
         The quantity as a Decimal, never rounded
 
     Raises:
-        ValidationError: If quantity isn't a number, isn't positive, is above
-            1,000,000 or has more than 6 decimals, trailing zeros not counted
+        ValidationError: If quantity isn't a number, isn't positive or is
+            above 1,000,000
     """
     if quantity is None:
         raise ValidationError("Quantity cannot be None")
@@ -166,15 +154,14 @@ def validate_quantity(quantity: int | float | str | Decimal) -> Decimal:
     if decimal_quantity > Decimal(1000000):
         raise ValidationError("Quantity exceeds maximum allowed value")
 
-    # Check decimal places (most brokers allow up to 6 decimal places for fractional shares)
-    if _decimal_places(decimal_quantity) > MAX_QUANTITY_DECIMALS:
-        raise ValidationError("Quantity has too many decimal places (max 6)")
-
     return decimal_quantity
 
 
 def validate_price(price: int | float | str | Decimal) -> Decimal:
     """Validate and normalize a price value.
+
+    How many decimals an order may have is for Fidelity's trade ticket to say, so any
+    number of them passes.
 
     Args:
         price: Price to validate. A string may have one "$" in front, and a comma may
@@ -184,8 +171,8 @@ def validate_price(price: int | float | str | Decimal) -> Decimal:
         The price as a Decimal, never rounded
 
     Raises:
-        ValidationError: If price isn't a number, isn't positive, is above 100,000 or
-            has more than 4 decimals, trailing zeros not counted
+        ValidationError: If price isn't a number, isn't positive or is above
+            100,000
     """
     if price is None:
         raise ValidationError("Price cannot be None")
@@ -207,10 +194,6 @@ def validate_price(price: int | float | str | Decimal) -> Decimal:
     # Check for reasonable upper bound
     if decimal_price > Decimal(100000):
         raise ValidationError("Price exceeds maximum allowed value")
-
-    # Check decimal places (prices typically have 2-4 decimal places)
-    if _decimal_places(decimal_price) > MAX_PRICE_DECIMALS:
-        raise ValidationError("Price has too many decimal places (max 4)")
 
     return decimal_price
 
