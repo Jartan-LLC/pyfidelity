@@ -108,17 +108,16 @@ def test_a_dollar_sign_may_stand_before_a_price_only(text: str, number: str) -> 
         validate_quantity(text)
 
 
-def test_a_million_is_a_quantity_and_above_the_highest_price() -> None:
+def test_a_million_is_a_quantity_and_a_price() -> None:
     assert validate_quantity("1,000,000") == Decimal(1000000)
-    with pytest.raises(ValidationError, match="at most 100,000"):
-        validate_price("1,000,000")
+    assert validate_price("$1,000,000") == Decimal(1000000)
 
 
 @pytest.mark.parametrize(
     ("validator", "highest", "message"),
     [
         (validate_quantity, "1000000", "Quantity must be at most 1,000,000"),
-        (validate_price, "100000", "Price must be at most 100,000"),
+        (validate_price, "10000000", "Price must be at most 10,000,000"),
     ],
 )
 def test_the_highest_quantity_and_price_pass_and_anything_above_is_refused(

@@ -403,6 +403,8 @@ Put a breaking change first under its heading, starting with "Breaking:".
   that says so.
 - `place_order()` types the quantity and the limit price key by key, because the ticket limits the
   quantity's decimals only as they are typed. Each character adds about 0.15 s.
+- `validate_price()`, and so a limit order's `limit_price`, accept a price up to 10,000,000. They
+  refused any price above 100,000, so a stock priced above that took no limit order.
 - `validate_quantity()` and `validate_price()` no longer limit decimals; they raised
   `ValidationError` for more than six in a quantity and four in a price. The ticket decides, and its
   limit can differ by symbol.
