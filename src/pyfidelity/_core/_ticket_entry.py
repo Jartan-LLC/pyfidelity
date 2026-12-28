@@ -82,8 +82,8 @@ async def enter_order(
         SymbolNotFoundError: If neither the ticket nor the quote service knows the symbol.
         TicketMismatchError: If the ticket doesn't offer or show a value of the order, or
             what it shows can't be read.
-        TradingPageChangedError: If the quote service's answer about the symbol isn't in the
-            shape pyfidelity reads.
+        TradingPageChangedError: If the quote service's answer about the symbol doesn't have
+            the shape pyfidelity reads.
         TradingError: If the ticket shows no price for the symbol, or the quote service
             gives no usable answer about it.
         SessionExpiredError: If the reload that looks for the account, or a request to the

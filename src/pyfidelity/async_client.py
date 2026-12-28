@@ -568,7 +568,7 @@ class FidelityAsyncClient:
             True if the saved session is restored and logged in. False if there
             is no saved login to use, so log in: either there is no session file,
             as on a first run, which changes nothing in the client; or Fidelity
-            rejects the session, which leaves the client logged out with its
+            has ended the session, which leaves the client logged out with its
             browser closed.
 
         Raises:
@@ -630,7 +630,9 @@ class FidelityAsyncClient:
                 the account's balance_errors maps its field name to the
                 AccountPageChangedError that would have been raised. It does not cover a
                 failed request, or a response in which no account has a
-                balance field, which raise either way.
+                balance field, which raise either way. An account whose balance
+                data can't be read at all has no balance field, so the option
+                covers it only when another account in the response has one.
 
         Returns:
             Every account, in no guaranteed order. An account's positions are the

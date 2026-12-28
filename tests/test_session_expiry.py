@@ -295,7 +295,7 @@ def steps_after_navigation(browser: FakeBrowser, number: int) -> list[Step]:
 async def test_positions_landing_on_login_touch_no_element(operation: Operation, navigation: int):
     browser = FakeBrowser(login_from_navigation=navigation)
 
-    with pytest.raises(SessionExpiredError, match="redirected to login") as excinfo:
+    with pytest.raises(SessionExpiredError, match="sent the browser to its login page") as excinfo:
         await operation(browser)
 
     assert excinfo.value.__cause__ is None
@@ -322,7 +322,7 @@ async def test_a_session_ending_after_the_balances_were_read_still_raises():
 async def test_an_order_landing_on_login_touches_no_element(navigation: int):
     browser = FakeBrowser(login_from_navigation=navigation)
 
-    with pytest.raises(SessionExpiredError, match="redirected to login") as excinfo:
+    with pytest.raises(SessionExpiredError, match="sent the browser to its login page") as excinfo:
         await place_order(browser)
 
     assert excinfo.value.__cause__ is None
@@ -434,7 +434,7 @@ async def test_a_failure_from_the_place_order_click_on_is_never_an_expired_sessi
 
 @pytest.mark.parametrize(
     "url_after_failure",
-    [None, BrowserError("Browser not initialized")],
+    [None, BrowserError("No browser is open. Log in or load a session first.")],
     ids=["elsewhere", "unreadable"],
 )
 @pytest.mark.parametrize(
@@ -466,7 +466,7 @@ async def test_a_step_failing_on_any_other_page_raises_its_own_error(
 
 @pytest.mark.parametrize(
     "url_after_failure",
-    [None, BrowserError("Browser not initialized")],
+    [None, BrowserError("No browser is open. Log in or load a session first.")],
     ids=["elsewhere", "unreadable"],
 )
 @pytest.mark.parametrize(

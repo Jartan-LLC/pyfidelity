@@ -174,8 +174,8 @@ class AsyncTradingModule:
                 order, doesn't show one of its fields or never appears. Nothing was
                 placed.
             TradingPageChangedError: If the ticket doesn't accept the symbol and the quote
-                service's answer about it isn't in the shape pyfidelity reads. Nothing was
-                placed.
+                service's answer about it doesn't have the shape pyfidelity reads. Nothing
+                was placed.
             TradingError: If Fidelity shows no price for the symbol, or placing the
                 order fails in another way. Nothing was placed.
             BrowserTimeoutError: If a browser operation times out or something never appears on
@@ -380,8 +380,8 @@ class AsyncTradingModule:
             ValidationError: If the symbol is invalid.
             SessionExpiredError: If Fidelity sends the summary page it opens,
                 or a request for the quote, to its login page.
-            TradingPageChangedError: If the trade ticket or the quote lacks a field
-                pyfidelity reads.
+            TradingPageChangedError: If the trade ticket or the quote doesn't have
+                the shape pyfidelity reads.
             TradingError: If Fidelity returns an error, a quote for another
                 symbol or no last price, or answers with an HTTP error or a body
                 that is not JSON.

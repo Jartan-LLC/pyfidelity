@@ -68,7 +68,9 @@ async def _evaluate(
     # browser; this guard is there to narrow browser.page for pyright.
     if not browser.page:
         raise BrowserError(
-            "Browser not initialized", operation=operation, context={"not_initialized": True}
+            "No browser is open. Log in or load a session first.",
+            operation=operation,
+            context={"not_initialized": True},
         )
     try:
         return await browser.page.evaluate(script, arg)
@@ -201,7 +203,9 @@ def check_signed_in(url: str, *, operation: str, status_code: int | None = None)
     if status_code is not None:
         context["status_code"] = status_code
     raise SessionExpiredError(
-        "Session is not valid: redirected to login", operation=operation, context=context
+        "Fidelity sent the browser to its login page: log in again.",
+        operation=operation,
+        context=context,
     )
 
 

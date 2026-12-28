@@ -565,7 +565,7 @@ class AsyncAuthModule:
 
             if not fc_cookie or not fc_cookie.get("value"):
                 raise SessionExpiredError(
-                    "Fidelity set no session cookie: the session isn't logged in. Log in again.",
+                    "Fidelity set no session cookie: log in again.",
                     operation="validate_session",
                     context={"reason": "invalid_cookie"},
                 )

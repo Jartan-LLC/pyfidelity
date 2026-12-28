@@ -106,7 +106,7 @@ def look_that(browser: FakeBrowser, answer: Callable[..., Awaitable[object]]) ->
 @EACH_OLD
 @pytest.mark.parametrize(
     "url_after_failure",
-    [None, LOGIN_URL, BrowserError("Browser not initialized")],
+    [None, LOGIN_URL, BrowserError("No browser is open. Log in or load a session first.")],
     ids=["elsewhere", "login", "unreadable"],
 )
 @pytest.mark.parametrize(
