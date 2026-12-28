@@ -253,7 +253,7 @@ async def test_the_result_holds_the_price_on_the_ticket_apart_from_the_one_asked
 
 
 @EACH_TICKET
-async def test_a_limit_price_above_the_old_100000_cap_is_entered(old: bool):
+async def test_a_limit_price_in_the_hundreds_of_thousands_is_entered(old: bool):
     browser = ticket_through_the_preview(old=old)
 
     result = await client_on(browser).place_order(limit_buy("750000.00"))
