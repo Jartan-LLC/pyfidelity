@@ -532,7 +532,7 @@ FidelityAsyncClient.get_accounts()
 └── Return List[Account] with positions
 ```
 
-If the browser is on the login page after a navigation, or when a step up to saving the file fails, `download_positions_csv()` raises SessionExpiredError. When that reaches the client through one of its calls, the client is then logged out.
+If the browser is on the login page after a navigation, or when a step up to saving the file fails, `download_positions_csv()` raises SessionExpiredError. `get_accounts()` and `get_positions()` then log the client out.
 
 ### Order Flow
 
