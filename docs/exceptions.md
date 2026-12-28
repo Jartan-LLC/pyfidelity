@@ -259,8 +259,8 @@ except PageChangedError as e:
 
 `get_accounts()` and `get_positions()` raise `AccountError` when Fidelity's positions download is
 empty or has a header but no rows, and when a position's row is cut off or its values may have moved
-a column, as an unquoted comma in a number moves them. Don't read this as "no holdings": try again later. Until then, `get_simple_accounts()` still
-gives the balances, as it doesn't use the download.
+a column, as an unquoted comma in an amount moves them. Don't read this as "no holdings": try again
+later. Until then, `get_simple_accounts()` still gives the balances, as it doesn't use the download.
 
 ### Unreadable balances
 

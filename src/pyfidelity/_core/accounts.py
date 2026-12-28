@@ -78,9 +78,8 @@ POSITION_CSV_DISCLAIMERS = (
 )
 
 _DIGITS = r"(?:(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?|\.[0-9]+)"
-# A comma anywhere but between groups of three leaves a cell unread: "1,5" isn't 15. A cell in
-# the other column's unit, such as "5%" for an amount, never gets here: _is_shifted() refuses
-# its row.
+# A comma anywhere but between groups of three, or the other column's unit, leaves a cell
+# unread: "1,5" isn't 15, and "5%" isn't an amount.
 _AMOUNT = re.compile(rf"(?:[+-]\$?|\$[+-]?)?{_DIGITS}|\(\$?{_DIGITS}\)")
 _PERCENT = re.compile(rf"[+-]?{_DIGITS}%?|\({_DIGITS}%?\)")
 _NOT_DIGITS = str.maketrans("", "", "+-$%(),")
@@ -419,18 +418,18 @@ def _is_skipped_on_purpose(account_cell: str, symbol_cell: str | None) -> bool:
 
 # Characters of an amount, which no account type has.
 _SHIFTED_TYPE = re.compile(r"[\d$%]")
-# The two halves of a number an unquoted thousands comma split: "$1" then "234.56".
-_THOUSANDS_HEAD = re.compile(r"[+-]?\$?[0-9]{1,3}")
+# The two halves of a dollar amount an unquoted thousands comma split: "$1" then "234.56".
+_THOUSANDS_HEAD = re.compile(r"[+-]?\$[+-]?[0-9]{1,3}")
 _THOUSANDS_TAIL = re.compile(r"[0-9]{3}(?:\.|$)")
 
 
 def _is_shifted(row: dict[str, str], cells_in_order: list[str], overflow: list[str]) -> bool:
-    """Whether a row's values may sit one column right, as an unquoted comma in a number puts them.
+    """Whether a row's values may sit one column right, as an unquoted comma in an amount puts them.
 
-    Such a shift leaves text beyond the last column, an amount in the Type column, a number split
-    at its thousands comma, or a cell in its neighbour's unit: a `$` among the percents or a `%`
-    among the amounts. Any one can be missing, as when the cells it would show are blank, so each
-    is checked. Blank cells beyond the last column are accepted.
+    Such a shift leaves text beyond the last column, an amount in the Type column, or a dollar
+    amount split at its thousands comma. Any one can be missing, as when the cells it would show
+    are blank, so each is checked. Blank cells beyond the last column are accepted, and so is a
+    cell in the other column's unit, which is only unreadable.
 
     Args:
         row: The cells the parser reads, by column.
@@ -440,13 +439,9 @@ def _is_shifted(row: dict[str, str], cells_in_order: list[str], overflow: list[s
     if any(cell.strip() for cell in overflow) or _SHIFTED_TYPE.search(row["Type"]):
         return True
     stripped = [cell.strip() for cell in cells_in_order]
-    if any(
-        _THOUSANDS_HEAD.fullmatch(head) and _THOUSANDS_TAIL.match(tail)
-        for head, tail in itertools.pairwise(stripped)
-    ):
-        return True
     return any(
-        ("$" if form is _PERCENT else "%") in row[column] for column, form in _NUMBER_CELLS.values()
+        _THOUSANDS_HEAD.fullmatch(head) is not None and _THOUSANDS_TAIL.match(tail) is not None
+        for head, tail in itertools.pairwise(stripped)
     )
 
 
@@ -654,7 +649,7 @@ class AsyncAccountModule:
             if _is_shifted(row, [cell for cell in named if cell is not None] + overflow, overflow):
                 raise _damaged_row(
                     csv_reader.line_num,
-                    "has text beyond its last column: its values may be in the wrong columns",
+                    "looks shifted: its values may have moved a column",
                 )
 
             position = _position_from_row(row, downloaded_at=downloaded_at)
