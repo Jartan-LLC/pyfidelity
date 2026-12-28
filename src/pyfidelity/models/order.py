@@ -11,14 +11,24 @@ from pyfidelity.exceptions import ValidationError
 
 
 class OrderAction(Enum):
-    """Order action types."""
+    """Whether an order buys or sells.
+
+    Attributes:
+        BUY: Buy shares of the symbol.
+        SELL: Sell shares the account holds.
+    """
 
     BUY = "buy"
     SELL = "sell"
 
 
 class OrderType(Enum):
-    """Order type specifications."""
+    """Whether an order is a market or a limit order.
+
+    Attributes:
+        MARKET: Trade at the market's price, without a limit.
+        LIMIT: Trade at the order's `limit_price` or better.
+    """
 
     MARKET = "market"
     LIMIT = "limit"
@@ -28,19 +38,23 @@ class OrderType(Enum):
 class Order:
     """An order to place: what `place_order()` is asked for, never what came of it.
 
-    `quantity`, `action`, `order_type` and `limit_price` take only the types named here: a
-    string, an int or a float raises `ValidationError`. A string becomes an enum with
-    `OrderAction("buy")`. Whether the values can be traded is checked by `place_order()`.
+    `quantity`, `action`, `order_type` and `limit_price` take only the types they are annotated
+    with, never a string, an int or a float. A string becomes an enum with `OrderAction("buy")`.
+    Whether the values can be traded is checked by `place_order()`.
+
+    Raises:
+        ValidationError: If one of those four has a value of another type.
 
     Attributes:
         account_number: The number of the account to trade in.
         symbol: The symbol to trade.
-        quantity: The number of shares, a `Decimal`.
-        action: Whether to buy or sell, an `OrderAction`.
-        order_type: A market or a limit order, an `OrderType`.
+        quantity: The number of shares. `place_order()` refuses zero, a negative number and
+            more than 1,000,000.
+        action: Whether to buy or sell.
+        order_type: Whether to place a market or a limit order.
         dry: Whether to stop after Fidelity's preview. Only False places the order.
-        limit_price: The limit price per share in US dollars, a `Decimal`. A limit order needs
-            it; `place_order()` refuses a market order that has one.
+        limit_price: The limit price per share in US dollars. A limit order needs it, above 0
+            and at most 100,000; `place_order()` refuses a market order that has one.
         created_at: When the order was created. If None, `place_order()` puts the current time
             in its result's `request`.
     """
@@ -55,10 +69,10 @@ class Order:
     created_at: datetime | None = None
 
     def __post_init__(self) -> None:
-        """Check the types.
+        """Check the types of the fields the class docstring names.
 
         Raises:
-            ValidationError: If a field has a value of a type it doesn't take.
+            ValidationError: If one has a value of a type it doesn't take.
         """
         self._check_type("quantity", self.quantity, Decimal)
         self._check_type("action", self.action, OrderAction)
@@ -119,8 +133,8 @@ class OrderResult:
         request: The order as asked, with `created_at` filled in.
         outcome: Whether the order was only previewed or was placed.
         entered_order_type: The order type entered on the trade ticket.
-        entered_limit_price: The limit price entered on the trade ticket, in US dollars, which
-            can have fewer decimals than the one asked for. None for a market order.
+        entered_limit_price: The limit price entered on the trade ticket, in US dollars. It
+            equals the one asked for, but may lack its trailing zeros. None for a market order.
         placed_at: When pyfidelity saw Fidelity's confirmation, in UTC. None if the order was
             only previewed.
         confirmation_number: Fidelity's confirmation number. None if the order was only

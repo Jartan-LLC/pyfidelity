@@ -77,6 +77,7 @@ TICKET: dict[str, Any] = {
     "shown": {},  # action, ordertype or timeinforce: the choice shown instead of the one clicked
     "quantityDecimals": 3,
     "priceDecimals": 2,
+    "priceDecimalsKept": 8,  # typed ones past it are dropped
     "namesDecimals": True,
     "onQuantity": "",  # JavaScript run when the quantity, as `field`, loses focus
     "onPrice": "",
@@ -469,6 +470,25 @@ async def test_a_price_the_ticket_marks_invalid_is_refused(
         assert await tab.count("previews") == 0
 
 
+@EACH_TICKET
+@pytest.mark.parametrize(
+    ("names_decimals", "decimals"), [(True, 2), (False, 8)], ids=["named", "unnamed"]
+)
+async def test_a_price_both_shortened_and_marked_invalid_is_refused_with_the_tickets_limit(
+    manager: AsyncBrowserManager, kind: str, names_decimals: bool, decimals: int
+):
+    async with ticket_tab(manager, ticket=kind, namesDecimals=names_decimals) as tab:
+        with stops(
+            ValidationError,
+            f"doesn't take this limit price: it takes at most {decimals} decimal places$",
+        ) as refusal:
+            await enter(tab, order(limit_price=Decimal("10.123456789")))
+
+        assert refusal.value.context["max_decimals"] == decimals
+        assert (await tab.fields())["price"] == "10.12345678"
+        assert await tab.count("previews") == 0
+
+
 @pytest.mark.parametrize(
     ("kind", "config", "asked", "decimals"),
     [
@@ -489,6 +509,34 @@ async def test_a_quantity_the_ticket_shortens_is_refused(
             await enter(tab, order(quantity=Decimal(asked)))
 
         await tab.stopped_after("quantity")
+
+
+@EACH_TICKET
+async def test_a_dry_order_of_too_many_decimals_is_refused_before_the_preview(
+    manager: AsyncBrowserManager, monkeypatch: pytest.MonkeyPatch, kind: str
+):
+    asked = market_order(quantity=Decimal("1.1234"))
+    preview = [[0, preview_html(preview_rows(asked))]]
+    async with ticket_tab(manager, ticket=kind, preview=preview) as tab:
+        with (
+            no_page_load_pause(monkeypatch),
+            stops(ValidationError, "takes at most 3 decimal places"),
+        ):
+            await tab.trading.place_order(asked)
+
+        assert (await tab.fields())["quantity"] == "1.123"
+        await tab.stopped_after("quantity")
+
+
+@EACH_TICKET
+async def test_a_number_replaces_what_the_field_held(manager: AsyncBrowserManager, kind: str):
+    async with ticket_tab(manager, ticket=kind) as tab:
+        await tab.page.fill(ticket.QUANTITY_INPUT, "20")
+
+        entered = await enter(tab, order())
+
+        assert entered.quantity == Decimal("1.5")
+        assert (await tab.fields())["quantity"] == "1.5"
 
 
 @EACH_TICKET
@@ -646,6 +694,8 @@ async def test_a_quantity_marked_invalid_late_is_refused(manager: AsyncBrowserMa
 
 # --- Symbol and quote ---
 
+# The errors' whole text is matched: TradingError adds the symbol, so the message must not hold it.
+
 # The two ways a ticket doesn't accept a symbol, for the symbol ZZQXJ.
 UNACCEPTED = pytest.mark.parametrize(
     ("suggested", "enters"), [([], 1), (["ZZQX", "ZZQXJA"], 0)], ids=["none", "others"]
@@ -663,7 +713,9 @@ async def test_an_unknown_symbol_is_reported_without_waiting_out_a_timeout(
         quote_service=NO_SYMBOL,
     ) as tab:
         started = time.monotonic()
-        with stops(SymbolNotFoundError) as excinfo:
+        with stops(
+            SymbolNotFoundError, r"^Fidelity doesn't know the symbol \(Symbol: ZZQXJ\)$"
+        ) as excinfo:
             await enter(tab, order(symbol="ZZQXJ"))
 
         assert time.monotonic() - started < DEFAULT_ELEMENT_TIMEOUT_MS / 1000
@@ -683,7 +735,14 @@ async def test_an_unknown_symbol_is_reported_without_waiting_out_a_timeout(
 @pytest.mark.parametrize(
     ("quote_service", "expected"),
     [
-        (quote_of("ZZQXJ"), (TicketMismatchError, "which Fidelity quotes")),
+        (
+            quote_of("ZZQXJ"),
+            (
+                TicketMismatchError,
+                r"^The trade ticket doesn't accept the symbol, which Fidelity quotes"
+                r" \(Symbol: ZZQXJ\)$",
+            ),
+        ),
         (503, (TradingError, "HTTP 503")),
     ],
     ids=["quoted", "no-answer"],
@@ -715,8 +774,16 @@ async def test_enter_brings_the_quote_when_the_suggestions_are_slow(manager: Asy
 @pytest.mark.parametrize(
     ("quotes", "error_class", "match"),
     [
-        ({"NOK": "--"}, TradingError, "shows no price for NOK"),
-        ({}, TicketMismatchError, "offered NOK, then said it was not found"),
+        (
+            {"NOK": "--"},
+            TradingError,
+            r"^The trade ticket shows no price for the symbol \(Symbol: NOK\)$",
+        ),
+        (
+            {},
+            TicketMismatchError,
+            r"^The trade ticket offered the symbol, then said it was not found \(Symbol: NOK\)$",
+        ),
     ],
     ids=["no-price", "not-found"],
 )
@@ -751,7 +818,10 @@ async def test_a_quote_not_tied_to_the_symbol_stops_the_order(
     manager: AsyncBrowserManager, config: dict[str, Any]
 ):
     async with ticket_tab(manager, element_timeout_ms=3000, **config) as tab:
-        with stops(TicketMismatchError, "can't be tied to NOK"):
+        with stops(
+            TicketMismatchError,
+            r"^The trade ticket's quote can't be tied to the symbol \(Symbol: NOK\)$",
+        ):
             await enter(tab, order())
 
         await tab.stopped_after("symbol")

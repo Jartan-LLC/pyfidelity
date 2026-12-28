@@ -421,7 +421,7 @@ def test_every_field_is_explained(model: type):
     assert attribute_problems(model.__doc__ or "", names) == []
 
 
-@pytest.mark.parametrize("enum", [PositionType, OrderOutcome])
+@pytest.mark.parametrize("enum", [PositionType, OrderAction, OrderType, OrderOutcome])
 def test_every_member_is_explained(enum: type[Enum]):
     assert attribute_problems(enum.__doc__ or "", enum.__members__) == []
 

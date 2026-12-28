@@ -62,6 +62,8 @@ runs the live tests.
 - Remove a public name only as the support policy's [deprecation rule](docs/support.md#deprecations)
   allows.
 - User-facing changes go in `CHANGELOG.md` under `## [Unreleased]`.
+- Docstrings follow the API convention's
+  [docstring rules](docs/development/api_convention.md#docstrings).
 - `>>>` examples in docstrings run as tests, so keep them executable and their
   expected output exact — the suite fails when one drifts from the code.
 - Tests and fixtures hold no real account data: use made-up values only.

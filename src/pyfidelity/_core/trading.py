@@ -1,7 +1,4 @@
-"""Trading module for Fidelity API.
-
-Handles order placement, order management, and trading operations.
-"""
+"""Placing or previewing an order, and quoting a symbol."""
 
 import asyncio
 import dataclasses
@@ -50,19 +47,12 @@ def _parse_price(text: str) -> Decimal:
 
     >>> _parse_price("$1,234.5678")
     Decimal('1234.5678')
-
-    Raises:
-        InvalidOperation: If what remains is not a number.
     """
     return Decimal(text.replace("$", "").replace(",", "").strip())
 
 
 def _error_in(quote: dict[str, object], symbol: str) -> QuoteError | None:
-    """Return the error Fidelity's quote response holds, or None if it holds a quote.
-
-    Raises:
-        TradingPageChangedError: If the response has no STATUS.ERROR_CODE.
-    """
+    """Return the error Fidelity's quote response holds, or None if it holds a quote."""
     status = object_or_empty(quote.get("STATUS"))
     error_code = status.get("ERROR_CODE")
     if error_code is None:
@@ -75,19 +65,7 @@ def _error_in(quote: dict[str, object], symbol: str) -> QuoteError | None:
 
 
 def _quote_data(quote: dict[str, object], symbol: str) -> dict[str, object]:
-    """Return the QUOTE_DATA of a quote response without an error, if it is for `symbol`.
-
-    Args:
-        quote: The parsed response.
-        symbol: The symbol requested.
-
-    Returns:
-        QUOTE_DATA.
-
-    Raises:
-        TradingPageChangedError: If the response has no SYMBOL or QUOTE_DATA.
-        TradingError: If the quote is for another symbol.
-    """
+    """Return the QUOTE_DATA of a quote response without an error, if it is for `symbol`."""
     quoted_symbol = quote.get("SYMBOL")
     if quoted_symbol is None:
         raise TradingPageChangedError(
@@ -114,17 +92,8 @@ def _quote_data(quote: dict[str, object], symbol: str) -> dict[str, object]:
 def _last_price(quote_data: dict[str, object], symbol: str) -> Decimal:
     """Read the last price from the QUOTE_DATA _quote_data() returns.
 
-    Args:
-        quote_data: The quote's QUOTE_DATA.
-        symbol: The symbol requested, for the error.
-
-    Returns:
-        The last price as a finite Decimal with at least two decimal places.
-
-    Raises:
-        TradingPageChangedError: If the quote has no LAST_PRICE.
-        TradingError: If LAST_PRICE is not a finite price. Fidelity may have none
-            for the symbol.
+    Fidelity may have no price for a symbol, so only a quote without the field means that the
+    response changed.
     """
     if "LAST_PRICE" not in quote_data:
         raise TradingPageChangedError(
@@ -149,16 +118,13 @@ def _last_price(quote_data: dict[str, object], symbol: str) -> Decimal:
 
 
 class AsyncTradingModule:
-    """Async trading module for Fidelity trading operations.
-
-    Handles order placement, order validation, price quotes, and trading
-    execution, for market and limit orders.
+    """Places orders and gets quotes with the login on one browser.
 
     Args:
-        browser_manager: AsyncBrowserManager instance for browser operations.
+        browser_manager: Browser that is logged in to Fidelity.
 
     Attributes:
-        browser: Browser manager for trading page interactions
+        browser: The browser given to the constructor.
 
     Example:
         ::
@@ -175,24 +141,18 @@ class AsyncTradingModule:
     """
 
     def __init__(self, browser_manager: AsyncBrowserManager):
-        """Initialize the trading module.
-
-        Args:
-            browser_manager: AsyncBrowserManager instance for browser operations.
-        """
+        """Take the browser the class docstring describes."""
         self.browser = browser_manager
 
     @trading_operation("place_order")
     async def place_order(self, order: Order) -> OrderResult:
-        """Place a trading order with comprehensive validation and execution.
+        """Enter an order on Fidelity's trade ticket, preview it and, with `dry=False`, place it.
 
-        Handles complete order placement flow including validation, account selection,
-        symbol lookup, order type configuration, preview validation, and execution.
-        A dry order stops after the preview. All are Day orders. `order` is never changed.
+        A dry order, the default, stops after the preview. An order with `dry=False` trades real
+        money. All are Day orders. `order` is never changed.
 
         Args:
-            order: Order object containing all order parameters including account,
-                  symbol, quantity, action, type, and optional configurations.
+            order: The order to preview or place.
 
         Returns:
             What was done, with `order` as its `request` and apart from it what went on
@@ -203,20 +163,25 @@ class AsyncTradingModule:
             ValidationError: If an order parameter is invalid, a limit order has no
                 limit price, a market order has a `limit_price`, a market order is for
                 a stock under $1.00, or Fidelity's trade ticket doesn't take the
-                quantity or the limit price, for example for its decimals.
+                quantity or the limit price, for example for its decimals. Nothing was
+                placed.
             SessionExpiredError: If Fidelity ended the session before the order was
                 submitted; nothing was placed.
             OrderRejectedError: If Fidelity's preview refuses the order or shows a
-                foreign settlement fee.
-            SymbolNotFoundError: If Fidelity doesn't know the symbol.
+                foreign settlement fee. Nothing was placed.
+            SymbolNotFoundError: If Fidelity doesn't know the symbol. Nothing was placed.
             TicketMismatchError: If the trade ticket doesn't list the account, or
                 the ticket or its preview, for a dry order too, differs from the
                 order, doesn't show one of its fields or never appears. Nothing was
                 placed.
+            TradingPageChangedError: If the ticket doesn't accept the symbol, and the quote
+                service, asked about it, no longer answers in the shape pyfidelity reads.
+                Nothing was placed.
             TradingError: If Fidelity shows no price for the symbol, or placing the
                 order fails in another way. Nothing was placed.
-            BrowserError: If browser operations fail; BrowserTimeoutError when one
-                times out or something never appears on the page. Nothing was placed.
+            BrowserTimeoutError: If a browser operation times out or something never appears on
+                the page. Nothing was placed.
+            BrowserError: If browser operations fail in another way. Nothing was placed.
             OrderMayBePlacedError: If anything fails from the click on Place Order on,
                 with `dry=False`. The order may have been placed: check the account's
                 orders before placing it again, and don't retry automatically.
@@ -254,19 +219,7 @@ class AsyncTradingModule:
         )
 
     def _validate_order_request(self, order: Order) -> Order:
-        """Check an order's values and put them in the form the trade ticket takes.
-
-        Args:
-            order: The order as asked. It isn't changed.
-
-        Returns:
-            A copy with the account number, symbol, quantity and, for a limit order, limit
-            price normalized.
-
-        Raises:
-            ValidationError: If a value is invalid, a limit order has no price, or a
-                market order has one.
-        """
+        """Check an order's values and return a copy in the form the trade ticket takes."""
         account_number = validate_account_number(order.account_number)
         symbol = validate_symbol(order.symbol)
         quantity = validate_quantity(order.quantity)
@@ -303,17 +256,9 @@ class AsyncTradingModule:
     async def _execute_order(self, order: Order, entered: EnteredOrder) -> OrderResult:
         """Click Place Order, once, and wait for Fidelity's confirmation.
 
-        Nothing else clicks it. From the click on, the order may exist whatever fails.
-
-        Args:
-            order: The live order as asked.
-            entered: What the ticket holds, just confirmed by its preview.
-
-        Raises:
-            ValidationError: If `order` isn't live. Nothing was clicked.
-            OrderMayBePlacedError: If anything fails from the click on.
-            asyncio.CancelledError: If the call is cancelled; from the click on, a WARNING
-                is logged first.
+        Nothing else clicks it, and an order whose `dry` isn't False is refused before the click.
+        From the click on, the order may exist whatever fails. So every failure is then an
+        OrderMayBePlacedError, except a cancellation, which passes through after a WARNING.
         """
         if order.dry is not False:
             raise ValidationError(
@@ -372,21 +317,7 @@ class AsyncTradingModule:
         )
 
     async def _quote_token(self, symbol: str) -> str:
-        """Fetch the CSRF token the trade ticket's quote request needs.
-
-        Args:
-            symbol: Symbol being quoted, for the error.
-
-        Returns:
-            The token from the trade ticket's container fragment.
-
-        Raises:
-            SessionExpiredError: If Fidelity sends the request to its login page.
-            TradingPageChangedError: If the fragment holds no token.
-            TradingError: If Fidelity answers with an HTTP error.
-            BrowserError: If the request fails in the browser;
-                BrowserTimeoutError when it times out.
-        """
+        """Fetch the CSRF token the trade ticket's quote request needs, for a quote of `symbol`."""
         response = await _page_fetch.fetch(
             self.browser, ticket.TRADE_CONTAINER_URL, headers={"accept": "*/*"}
         )
@@ -403,18 +334,7 @@ class AsyncTradingModule:
     async def _ask_for_quote(self, symbol: str) -> dict[str, object]:
         """Ask Fidelity's quote service for a symbol, from the page the browser is on.
 
-        Args:
-            symbol: Symbol to quote, normalized.
-
-        Returns:
-            The parsed response, which may hold an error instead of a quote.
-
-        Raises:
-            SessionExpiredError: If Fidelity sends a request to its login page.
-            TradingPageChangedError: If the trade ticket's container holds no CSRF token.
-            TradingError: If Fidelity answers with an HTTP error or a body that isn't JSON.
-            BrowserError: If a request fails in the browser; BrowserTimeoutError when it
-                times out.
+        The parsed response may hold an error instead of a quote.
         """
         token = await self._quote_token(symbol)
         response = await _page_fetch.fetch(
@@ -434,11 +354,8 @@ class AsyncTradingModule:
     async def _quote_error(self, symbol: str) -> QuoteError | None:
         """Return the quote service's error for a symbol, or None if it quotes the symbol.
 
-        A quote counts whatever its price is.
-
-        Raises:
-            FidelityAPIError: As get_current_price() does, if the answer is neither an
-                error code nor a quote for the symbol.
+        A quote counts whatever its price is. An answer that is neither an error code nor a quote
+        for the symbol raises, so that it can't pass for an unknown symbol.
         """
         quote = await self._ask_for_quote(symbol)
         error = _error_in(quote, symbol)
@@ -448,16 +365,16 @@ class AsyncTradingModule:
 
     @trading_operation(_GET_CURRENT_PRICE)
     async def get_current_price(self, symbol: str) -> Decimal:
-        """Get current stock price for given symbol.
+        """Get a symbol's last price from Fidelity's quote service.
 
-        Asks Fidelity's quote service, as the trade ticket does, without
-        opening the ticket or selecting an account.
+        No order is entered and no account selected. The browser opens the portfolio summary
+        first if it isn't on Fidelity's site.
 
         Args:
-            symbol: Stock ticker symbol to quote.
+            symbol: Stock symbol to quote, in any case.
 
         Returns:
-            Current stock price as Decimal, with at least two decimal places.
+            The last price, with at least two decimal places.
 
         Raises:
             ValidationError: If the symbol is invalid.
@@ -468,8 +385,8 @@ class AsyncTradingModule:
             TradingError: If Fidelity returns an error, a quote for another
                 symbol or no last price, or answers with an HTTP error or a body
                 that is not JSON.
-            BrowserError: If browser operations fail; BrowserTimeoutError when
-                one times out.
+            BrowserTimeoutError: If a browser operation times out.
+            BrowserError: If browser operations fail in another way.
         """
         symbol = validate_symbol(symbol)
 

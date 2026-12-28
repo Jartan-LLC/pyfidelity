@@ -1,7 +1,4 @@
-"""Position data models for Fidelity API.
-
-Defines data structures for representing stock positions and holdings.
-"""
+"""The position model: a holding of an account, and what kind of holding it is."""
 
 from dataclasses import dataclass, field
 from datetime import datetime

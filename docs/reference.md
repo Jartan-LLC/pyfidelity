@@ -33,12 +33,10 @@ internal and can change in any release.
 
 .. autoclass:: pyfidelity.OrderAction
    :members:
-   :undoc-members:
    :show-inheritance:
 
 .. autoclass:: pyfidelity.OrderType
    :members:
-   :undoc-members:
    :show-inheritance:
 
 .. autoclass:: pyfidelity.OrderResult

@@ -157,6 +157,11 @@ class FakeBrowser:
         self._on_element("fill", selector, value)
         self._ticket.fill(selector, value)
 
+    async def type_text(self, selector: str, text: str, *, click_selector: str) -> None:
+        await self.click(click_selector)
+        self._on_element("type_text", selector, text)
+        self._ticket.fill(selector, text)
+
     async def get_text(self, selector: str) -> str:
         self._on_element("get_text", selector)
         return self._ticket.last_price

@@ -1,5 +1,1 @@
-"""Core functionality modules for Fidelity API.
-
-Provides the main business logic modules for authentication, account management,
-and trading operations.
-"""
+"""What the client does on Fidelity's site: the browser, login, accounts and orders."""

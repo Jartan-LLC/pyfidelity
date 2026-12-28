@@ -1,13 +1,4 @@
-"""Filling the trade ticket with one order and confirming what the ticket holds.
-
-Every value is chosen or typed whole, read back from the ticket before the next one is
-set, and read again after the last. Whatever can't be confirmed raises. Nothing here
-clicks Preview, so an error from this module means that nothing was placed.
-
-An account option's text can hold the account's nickname, and a failed browser operation
-reports its selector: neither an option's text nor the account number goes into a
-selector, an error or a log record.
-"""
+"""Filling the trade ticket with one order and confirming what the ticket holds."""
 
 import asyncio
 import time
@@ -74,7 +65,9 @@ async def enter_order(
 ) -> EnteredOrder:
     """Fill the open, empty trade ticket with `order`, up to but not including Preview.
 
-    Every order is a Day order.
+    Every order is a Day order. Every value is chosen or typed whole, read back from the ticket
+    before the next one is set, and read again after the last. Whatever can't be confirmed
+    raises. Preview is never clicked, so an error means that nothing was placed.
 
     Args:
         browser: Browser whose page is the trade ticket.
@@ -90,12 +83,14 @@ async def enter_order(
         SymbolNotFoundError: If neither the ticket nor the quote service knows the symbol.
         TicketMismatchError: If the ticket doesn't offer or show a value of the order, or
             what it shows can't be read.
+        TradingPageChangedError: If the quote service's answer about the symbol no longer has
+            the shape pyfidelity reads.
         TradingError: If the ticket shows no price for the symbol, or the quote service
             gives no usable answer about it.
-        SessionExpiredError: If the reload that looks for the account lands on
-            Fidelity's login page.
-        BrowserError: If a browser operation fails; BrowserTimeoutError when something
-            never appears.
+        SessionExpiredError: If the reload that looks for the account, or a request to the
+            quote service, lands on Fidelity's login page.
+        BrowserTimeoutError: If something never appears or a browser operation times out.
+        BrowserError: If a browser operation fails in another way.
     """
     quantity_text = plain_text(order.quantity)
     price_text = None if order.limit_price is None else plain_text(order.limit_price)
@@ -184,6 +179,8 @@ class _TicketPage:
 
         Raises:
             TicketMismatchError: If it shows none or another one.
+            BrowserTimeoutError: If reading the choice times out.
+            BrowserError: If reading the choice fails in another way.
         """
 
         async def shown() -> bool | None:
@@ -225,11 +222,9 @@ class _TicketPage:
 async def _select_account(page: _TicketPage, account_number: str) -> None:
     """Choose the account of exactly this number, reloading the ticket once to find it.
 
-    Raises:
-        SessionExpiredError: If the reload lands on Fidelity's login page.
-        TicketMismatchError: If the ticket doesn't list the account, or shows another
-            one after the click.
-        BrowserTimeoutError: If the account list never opens.
+    An option's text can hold the account's nickname, and a failed browser operation reports its
+    selector. So the option is clicked by its position, and neither its text nor the full
+    account number goes into a selector, an error or a log record.
     """
 
     async def position() -> int | None:
@@ -291,13 +286,7 @@ async def _enter_symbol(
 ) -> Decimal:
     """Enter the symbol and return the last price of its own quote.
 
-    Raises:
-        SymbolNotFoundError: If neither the ticket nor the quote service knows the symbol.
-        TicketMismatchError: If the quote can't be tied to the symbol, or the ticket
-            rejects a symbol that it offered or that the quote service quotes.
-        TradingError: If the quote has no price, or the quote service gives no usable
-            answer.
-        BrowserTimeoutError: If neither a quote nor "Symbol Not Found" appears.
+    A quote that can't be tied to the symbol raises: it may be the one of the symbol before.
     """
     panel = _QuotePanel(page)
     await panel.is_showing()
@@ -331,7 +320,7 @@ async def _enter_symbol(
     if quoted is None:
         if await panel.is_showing():
             raise _mismatch(
-                f"The trade ticket's quote can't be tied to {symbol}", "symbol", symbol=symbol
+                "The trade ticket's quote can't be tied to the symbol", "symbol", symbol=symbol
             )
         raise BrowserTimeoutError(
             f"The trade ticket never showed a quote for {symbol}",
@@ -341,7 +330,7 @@ async def _enter_symbol(
     if not quoted:
         if offered:
             raise _mismatch(
-                f"The trade ticket offered {symbol}, then said it was not found",
+                "The trade ticket offered the symbol, then said it was not found",
                 "symbol",
                 symbol=symbol,
             )
@@ -351,7 +340,7 @@ async def _enter_symbol(
     price = _finite_number(price_text)
     if price is None:
         raise TradingError(
-            f"The trade ticket shows no price for {symbol}",
+            "The trade ticket shows no price for the symbol",
             operation=_PLACE_ORDER,
             context={"symbol": symbol, "last_price": price_text},
         )
@@ -373,12 +362,12 @@ async def _unaccepted_symbol(
     error = await ask_quote_service(symbol)
     if error is None:
         return _mismatch(
-            f"The trade ticket doesn't accept {symbol}, which Fidelity quotes",
+            "The trade ticket doesn't accept the symbol, which Fidelity quotes",
             "symbol",
             symbol=symbol,
         )
     return SymbolNotFoundError(
-        f"Fidelity doesn't know the symbol {symbol}",
+        "Fidelity doesn't know the symbol",
         symbol=symbol,
         operation=_PLACE_ORDER,
         context={"symbol": symbol, "error_code": error.code, "error_text": error.text},
@@ -399,8 +388,7 @@ class _NumberField(NamedTuple):
 
 async def _type_number(page: _TicketPage, field: _NumberField, value: Decimal, text: str) -> None:
     """Type `text`, leave the field and check that it holds `value`."""
-    await page.browser.click(field.box)
-    await page.browser.fill(field.input, text)
+    await page.browser.type_text(field.input, text, click_selector=field.box)
     await page.leave(field.input)
     await _read_number_field(page, field, value)
 
@@ -408,9 +396,9 @@ async def _type_number(page: _TicketPage, field: _NumberField, value: Decimal, t
 async def _read_number_field(page: _TicketPage, field: _NumberField, asked: Decimal) -> Decimal:
     """Return the number the field holds, if it is `asked` and the ticket takes it.
 
-    Raises:
-        ValidationError: If the ticket shortened the number or marks it invalid.
-        TicketMismatchError: If the field holds an unrelated number or can't be read.
+    A number the ticket shortened or marks invalid is for the caller to change, so it raises
+    ValidationError. An unrelated or unreadable one is the ticket's failure to hold the order,
+    so it raises TicketMismatchError.
     """
     text, mark = await page.value_and_mark(field.input)
     held = _finite_number(text)
@@ -428,7 +416,10 @@ async def _read_number_field(page: _TicketPage, field: _NumberField, asked: Deci
     if not shortened and not invalid:
         raise _mismatch(f"The trade ticket holds another {field.name}", field.name)
 
-    decimals = kept_decimals if shortened else await _named_decimals(page, field)
+    # A ticket can cut a number to more decimals than it takes, so its own message comes first.
+    decimals = await _named_decimals(page, field) if invalid else None
+    if decimals is None and shortened:
+        decimals = kept_decimals
     limit = "" if decimals is None else f": it takes at most {decimals} decimal places"
     raise ValidationError(
         f"Fidelity's trade ticket doesn't take this {field.name}{limit}",
@@ -463,12 +454,7 @@ def _finite_number(text: str) -> Decimal | None:
 async def _choose_option(
     page: _TicketPage, field: str, dropdown: str, options: str, label: str
 ) -> None:
-    """Open a dropdown and click the option whose whole text is `label`.
-
-    Raises:
-        TicketMismatchError: If the open list doesn't offer it.
-        BrowserTimeoutError: If the list never opens.
-    """
+    """Open a dropdown and click the option whose whole text is `label`, or raise."""
     await page.browser.click(dropdown)
     await page.browser.wait_for_selector(options)
 

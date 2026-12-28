@@ -1,8 +1,4 @@
-"""Async client for Fidelity API.
-
-Provides a high-level async interface that combines all core modules
-into a single, easy-to-use client.
-"""
+"""The client: one class for logging in, reading accounts and placing orders."""
 
 import dataclasses
 from datetime import UTC, datetime
@@ -37,30 +33,49 @@ def _require_positive_whole_number(option: str, value: object) -> None:
 
 
 class FidelityAsyncClient:
-    """High-level async client for Fidelity API operations.
+    """Logs in to Fidelity in a browser of its own, reads accounts and places orders.
 
-    Provides a comprehensive interface that orchestrates all Fidelity operations
-    including authentication, account management, trading, and session persistence.
-    Combines all core modules into a single, easy-to-use client with context
-    manager support and automatic resource cleanup.
+    Use it in an `async with` block, or call close() when done. The browser starts with login()
+    or load_session().
+
+    Neither timeout shortens a wait after an order is submitted: from the click that places it,
+    a value below the default counts as the default.
 
     Args:
-        headless: Whether to run browser in headless mode for automation.
-        timezone_id: IANA time zone the browser reports, such as "America/New_York".
-        executable_path: Camoufox executable to launch instead of the one in
-            Camoufox's cache folder.
-        page_load_timeout_ms: Longest one page load may take, in milliseconds;
-            see __init__.
-        element_timeout_ms: Longest one wait for something on a page may take, in
-            milliseconds; see __init__.
-        session_file_path: Optional path to save/load session data for persistence.
-            A leading "~" or "~user" is expanded to that home folder; an empty
-            string means no session file.
-            The file is a live login: whoever has it can use the account, trading
-            included, until Fidelity ends the session. Store it like a password, and
-            keep it out of version control, CI caches and shared folders.
-            clear_session() deletes it from disk but doesn't end the session at
-            Fidelity.
+        headless: Whether the browser runs without showing a window.
+        timezone_id: IANA time zone the browser reports, such as "America/New_York". None
+            leaves the host's, which is UTC in most containers. The session file does not keep
+            it: pass the same zone on every run so the device does not appear to move. Starting
+            the browser raises BrowserError for a zone it doesn't know.
+        executable_path: Camoufox executable to launch, for a build kept outside Camoufox's
+            cache folder, such as one an application bundles. Camoufox reads the build's other
+            files from beside it, or on macOS from the app bundle's Contents/Resources. None,
+            or a blank string, launches the build that Camoufox's own CAMOUFOX_EXECUTABLE_PATH
+            variable names, or else the one `python -m camoufox fetch` installed; when none was
+            fetched or the fetched one is outdated, starting the browser raises BrowserError
+            rather than letting Camoufox download one.
+        page_load_timeout_ms: Longest one page load may take, in milliseconds: a positive whole
+            number, 60000 by default. It is also how long a login or 2FA call waits for
+            Fidelity's next page; confirm_2fa() has its own limit for the approval. Reloading
+            the trade ticket keeps its own limit of 30 seconds.
+        element_timeout_ms: Longest one wait for something on a page may take, in milliseconds:
+            a positive whole number, 10000 by default. It also limits a request made from
+            inside the page. These keep their own limits: the request for the accounts and
+            their balances, the positions download and reading whether the
+            remember-this-device box is ticked (30 seconds each), and an order's confirmation
+            (45 seconds). The trade ticket gets 3 seconds at most to suggest a symbol or to show
+            a choice just made, even if this is longer.
+        session_file_path: The JSON file to save the session to and load it from. A leading "~"
+            or "~user" is expanded to that home folder; any other path is used as given. None,
+            or an empty string, means no session file: the device can't be remembered for later
+            runs, so each run logs in as a new one.
+            The file is a live login: whoever has it can use the account, trading included,
+            until Fidelity ends the session. Store it like a password, and keep it out of
+            version control, CI caches and shared folders. clear_session() deletes it from disk
+            but doesn't end the session at Fidelity.
+
+    Raises:
+        ValidationError: If a timeout is not a positive whole number.
 
     Example:
         Restore the saved session, and log in only when there is none to use::
@@ -123,49 +138,7 @@ class FidelityAsyncClient:
         element_timeout_ms: int = DEFAULT_ELEMENT_TIMEOUT_MS,
         session_file_path: str | Path | None = None,
     ):
-        """Initialize the async client with browser and module configuration.
-
-        Args:
-            headless: Whether to run browser in headless mode for automation.
-            timezone_id: IANA time zone the browser reports, such as
-                "America/New_York". None leaves the host's, which is UTC in
-                most containers. The session file does not keep it: pass the
-                same zone on every run so the device does not appear to move.
-            executable_path: Camoufox executable to launch, for a build kept
-                outside Camoufox's cache folder, such as one an application
-                bundles. Camoufox reads the build's other files from beside it,
-                or on macOS from the app bundle's Contents/Resources. None, or
-                a blank string, launches the one `python -m camoufox fetch`
-                installed; when none was fetched or the fetched one is
-                outdated, starting the browser raises BrowserError rather than
-                letting Camoufox download one.
-            page_load_timeout_ms: Longest one page load may take, in
-                milliseconds: a positive whole number, 60000 by default.
-                Reloading the trade ticket keeps its own limit of 30 seconds.
-            element_timeout_ms: Longest one wait for something on a page may
-                take, in milliseconds: a positive whole number, 10000 by
-                default. It also limits a request made from inside the page.
-                These keep their own limits: the request for the accounts and
-                their balances, the positions download, reading whether a box
-                is ticked and one click on the trade ticket's limit price
-                (30 seconds each), the 2FA page's first appearance (5 seconds)
-                and an order's confirmation (45 seconds).
-            session_file_path: Optional path to save/load session data (JSON file).
-                A leading "~" or "~user" is expanded to that home folder; any
-                other path is used as given. An empty string means no session
-                file.
-                The file is a live login: whoever has it can use the account, trading
-                included, until Fidelity ends the session. Store it like a password, and
-                keep it out of version control, CI caches and shared folders.
-                clear_session() deletes it from disk but doesn't end the session at
-                Fidelity.
-
-        Neither timeout shortens a wait after an order is submitted: from the
-        click that places it, a value below the default counts as the default.
-
-        Raises:
-            ValidationError: If a timeout is not a positive whole number.
-        """
+        """Create the client; the class docstring says what each option means."""
         _require_positive_whole_number("page_load_timeout_ms", page_load_timeout_ms)
         _require_positive_whole_number("element_timeout_ms", element_timeout_ms)
 
@@ -190,10 +163,10 @@ class FidelityAsyncClient:
         self._trading = AsyncTradingModule(self._browser)
 
     async def __aenter__(self) -> Self:
-        """Async context manager entry.
+        """Enter an `async with` block. The browser isn't started yet.
 
         Returns:
-            Self for use in async with statements.
+            This client.
         """
         return self
 
@@ -203,12 +176,10 @@ class FidelityAsyncClient:
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> None:
-        """Async context manager exit with automatic cleanup.
+        """Leave the `async with` block, however it ended, as close() does.
 
-        Args:
-            exc_type: Exception type if an exception occurred.
-            exc_val: Exception value if an exception occurred.
-            exc_tb: Exception traceback if an exception occurred.
+        Raises:
+            BrowserError: If closing the browser fails.
         """
         await self.close()
 
@@ -223,8 +194,9 @@ class FidelityAsyncClient:
         Saves the session first if the client is logged in and the session is
         kept in the session file: load_session() restored it, save_session()
         saved it, or the login was to save it. A login's save that failed is
-        thus tried once more. After clear_session(), or a login with
-        save_session=False, nothing is written until the session is saved again.
+        thus tried once more. After clear_session(), or once a login with
+        save_session=False has gone through, nothing is written until the session is
+        saved or restored again.
         A save that fails here is logged as a warning.
 
         Fidelity rotates device and bot-check cookies during a visit; a real
@@ -272,16 +244,19 @@ class FidelityAsyncClient:
 
         Works on a client in any state, such as after an expired session or a failed
         2FA. An open browser is replaced by a new one that Fidelity sees as the same
-        device, and an earlier login ends. If the client is logged in and its session
+        device, and an earlier login ends. Without an open browser, the device is the one in the
+        session file, or a new one. If the client is logged in and its session
         is kept in the session file, the session is saved first, as close() does; a
         save that fails is logged as a warning. When the login fails with anything but
-        a 2FA request, the client is logged out and has no browser. A refused username
+        a 2FA request, the client is logged out and has no browser. An empty username
         or password (ValidationError) changes nothing.
 
         Args:
-            username: Fidelity username.
-            password: Fidelity password.
-            save_device: Whether to save device for future logins to reduce 2FA prompts.
+            username: Fidelity username. White space around it is dropped.
+            password: Fidelity password. White space around it is dropped.
+            save_device: Whether to tick the 2FA page's remember-this-device box, if it shows
+                one, so that later logins from this device can skip 2FA. Only the session file
+                carries the device over to a later run.
             save_session: Whether to save the session after the login, if the
                 client has a session_file_path. A save that fails is logged as a
                 warning and doesn't raise, as the login succeeded; to know, call
@@ -304,7 +279,7 @@ class FidelityAsyncClient:
                 what the page wants.
             SessionExpiredError: If the login does not give a valid session.
             AuthenticationError: If the login fails in another way.
-            ValidationError: If the username or password is empty.
+            ValidationError: If the username or password is empty or only white space.
             BrowserTimeoutError: If a page or an element takes too long, or the page still
                 offers to send the notification after the click. The notification may
                 then have been sent.
@@ -328,7 +303,7 @@ class FidelityAsyncClient:
 
         Call it right after login() raised AppNotificationRequiredError, and approve the
         notification on your device meanwhile. It clicks nothing and never asks for an SMS.
-        On a client that is already logged in it only saves the session.
+        On a client that is already logged in it only does what `save_session` says.
 
         After a TwoFactorRequiredError or a BrowserError the browser stays open, so you can
         call it again, or request_sms_code(). Any other failure closes the browser: log in
@@ -359,7 +334,8 @@ class FidelityAsyncClient:
             SessionExpiredError: If the login does not give a valid session. Log in again.
             AuthenticationError: If the confirmation fails in another way.
             BrowserTimeoutError: If a page takes too long. Call again.
-            BrowserError: If browser operations fail in another way.
+            BrowserError: If browser operations fail in another way, or no browser is open:
+                call login() first.
         """
         await self._auth.confirm_2fa(timeout_ms=timeout_ms)
         await self._keep_after_login(save_session)
@@ -396,7 +372,8 @@ class FidelityAsyncClient:
                 no phone number for it, or if the request fails in another way.
             BrowserTimeoutError: If a page or an element takes too long. A text may have
                 been sent, and calling again may send another.
-            BrowserError: If browser operations fail in another way.
+            BrowserError: If browser operations fail in another way, or no browser is open:
+                call login() first.
         """
         return await self._auth.request_sms_code()
 
@@ -407,7 +384,7 @@ class FidelityAsyncClient:
 
         If the login has already gone through, as when Fidelity took the last code after a
         timeout, it finishes the login without typing. On a client that is already logged in
-        it only saves the session.
+        it only does what `save_session` says.
 
         After a TwoFactorRequiredError or a BrowserError the browser stays open, so you can
         call it again. Any other failure but a ValidationError closes the browser: log in
@@ -415,18 +392,20 @@ class FidelityAsyncClient:
 
         Args:
             code: The code from the SMS or the authenticator app.
-            save_device: Whether to save device for future logins to reduce 2FA prompts.
+            save_device: Whether to tick the 2FA page's remember-this-device box, if it shows
+                one, so that later logins from this device can skip 2FA. Only the session file
+                carries the device over to a later run.
             save_session: Whether to save the session after the login, if the
                 client has a session_file_path. A save that fails is logged as a
                 warning and doesn't raise, as the login succeeded; to know, call
                 save_session().
 
         Raises:
-            ValidationError: If the code is empty. Nothing has changed.
+            ValidationError: If the code is empty or only white space. Nothing has changed.
             TwoFactorCodeRejectedError: If Fidelity rejected the code. Call again with
                 another one; the page is still there.
-            SMSCodeRequiredError: If no text has been asked for yet. Call
-                request_sms_code() first.
+            SMSCodeRequiredError: If no text has been asked for yet, or Fidelity wants a code
+                by SMS after this one. Call request_sms_code() first.
             TOTPCodeRequiredError: If Fidelity wants an authenticator app's code after this
                 one. Call again with it.
             AppNotificationRequiredError: If Fidelity waits for its app notification
@@ -442,7 +421,8 @@ class FidelityAsyncClient:
             AuthenticationError: If the submission fails in another way.
             BrowserTimeoutError: If a page or an element takes too long. The code may have
                 been accepted: call confirm_2fa(), or submit_2fa() again, to find out.
-            BrowserError: If browser operations fail in another way.
+            BrowserError: If browser operations fail in another way, or no browser is open:
+                call login() first.
         """
         await self._auth.submit_2fa(code, save_device)
         await self._keep_after_login(save_session)
@@ -474,8 +454,9 @@ class FidelityAsyncClient:
             open browser stays open.
 
         Raises:
-            AuthenticationError: If validation fails.
-            BrowserError: If browser operations fail.
+            AuthenticationError: If the check fails in another way.
+            BrowserTimeoutError: If a browser operation times out.
+            BrowserError: If browser operations fail in another way.
         """
         return await self._auth.validate_session()
 
@@ -490,26 +471,20 @@ class FidelityAsyncClient:
 
     @property
     def username(self) -> str | None:
-        """Get the authenticated username.
-
-        Returns:
-            Username if authenticated, None otherwise.
-        """
+        """The username this client is logged in with, or None if it isn't logged in."""
         return self._auth.username
 
     @property
     def session_file_path(self) -> Path | None:
-        """The file this client saves its session to and loads it from.
+        """The file this client saves its session to and loads it from, or None without one.
+
+        A leading "~" or "~user" is expanded, unless that home folder can't be found;
+        load_session(), save_session() and clear_session() then raise.
 
         The file is a live login: whoever has it can use the account, trading included,
         until Fidelity ends the session. Store it like a password, and keep it out of
         version control, CI caches and shared folders. clear_session() deletes it from
         disk but doesn't end the session at Fidelity.
-
-        Returns:
-            The path given when the client was created, or None without one. A
-            leading "~" or "~user" is expanded, unless that home folder can't be
-            found; load_session(), save_session() and clear_session() then raise.
         """
         return self._session_file.path if self._session_file else None
 
@@ -519,10 +494,7 @@ class FidelityAsyncClient:
         """Get the device a login should present: its cookies and fingerprint.
 
         It is the open browser's, which Fidelity saw last, or else the saved one, never
-        a mix of the two.
-
-        Returns:
-            (Playwright storage state, Camoufox fingerprint), as _saved_device().
+        a mix of the two. The pair is as _saved_device() returns it.
         """
         open_device = await self._auth.read_open_device()
         if open_device is None:
@@ -531,13 +503,10 @@ class FidelityAsyncClient:
         return lasting_device(browser_state), fingerprint
 
     async def _saved_device(self) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-        """Get the device in the session file: its cookies and fingerprint.
+        """Get the device in the session file: its Playwright storage state and its fingerprint.
 
-        Returns:
-            (Playwright storage state, Camoufox fingerprint); either is None when
-            the session file lacks it. Both are None if there is no usable
-            session file. An unusable file is logged and ignored so it never
-            blocks a login.
+        Both are None without a usable session file, and the fingerprint alone if the file
+        holds none. An unusable file is logged and ignored so it never blocks a login.
         """
         if self._session_file is None:
             logger.warning(
@@ -562,8 +531,8 @@ class FidelityAsyncClient:
         """Save the current session to the session file, for load_session() to restore.
 
         Creates the file's folder if needed. Only the file's owner can read or
-        write the file. If the save fails or the process crashes, the previous
-        file stays as it was.
+        write the file, which is a live login: store it like a password. If the save
+        fails or the process crashes, the previous file stays as it was.
 
         Raises:
             SessionStateError: If not authenticated, there is no session_file_path,
@@ -600,8 +569,9 @@ class FidelityAsyncClient:
         Raises:
             SessionStateError: If there is no session_file_path, or the file can't
                 be read or isn't a session file this version can use.
-            AuthenticationError: If the restore fails.
-            BrowserError: If browser operations fail.
+            AuthenticationError: If the restore fails in another way.
+            BrowserTimeoutError: If a browser operation times out.
+            BrowserError: If browser operations fail in another way.
         """
         if self._session_file is None:
             raise SessionStateError(
@@ -677,8 +647,8 @@ class FidelityAsyncClient:
             AccountError: If the positions download is empty or holds no rows, a
                 position's row in it is damaged, or account or position data cannot
                 be retrieved in another way, as on an HTTP error.
-            BrowserError: If browser operations fail; BrowserTimeoutError when one
-                times out.
+            BrowserTimeoutError: If a browser operation times out.
+            BrowserError: If browser operations fail in another way.
         """
         if not self.is_authenticated:
             raise SessionStateError("Cannot get accounts: not authenticated")
@@ -689,17 +659,17 @@ class FidelityAsyncClient:
     async def get_simple_accounts(
         self, *, allow_unreadable_balances: bool = False
     ) -> list[Account]:
-        """Get list of all accounts with basic information only.
+        """Get every account with its balances, without its positions.
 
-        More efficient alternative to get_accounts() when detailed position
-        data is not needed. Provides account numbers, names, and balances.
+        Faster than get_accounts(), which downloads the positions too: use it when
+        you don't need them.
 
         Args:
             allow_unreadable_balances: As get_accounts() takes it.
 
         Returns:
-            List of Account objects with basic account information and balances,
-            in no guaranteed order. Their positions are None: they were not read.
+            Every account, in no guaranteed order. Their positions are None: they
+            were not read.
             A balance is None when Fidelity reports no amount for it; its field
             is then not in the account's balance_errors.
 
@@ -714,8 +684,8 @@ class FidelityAsyncClient:
                 something other than a finite amount.
             AccountError: If account data cannot be retrieved in another way, as
                 on an HTTP error.
-            BrowserError: If browser operations fail; BrowserTimeoutError when one
-                times out.
+            BrowserTimeoutError: If a browser operation times out.
+            BrowserError: If browser operations fail in another way.
         """
         if not self.is_authenticated:
             raise SessionStateError("Cannot get simple accounts: not authenticated")
@@ -737,8 +707,8 @@ class FidelityAsyncClient:
                 has the shape pyfidelity reads.
             AccountError: If the account list cannot be retrieved in another way,
                 as on an HTTP error.
-            BrowserError: If browser operations fail; BrowserTimeoutError when one
-                times out.
+            BrowserTimeoutError: If a browser operation times out.
+            BrowserError: If browser operations fail in another way.
         """
         if not self.is_authenticated:
             raise SessionStateError("Cannot get account numbers: not authenticated")
@@ -762,8 +732,8 @@ class FidelityAsyncClient:
                 pyfidelity reads.
             AccountError: If the download fails, is empty or holds no rows, or a
                 position's row in it is cut off or has text beyond its last column.
-            BrowserError: If browser operations fail during download;
-                BrowserTimeoutError when one times out.
+            BrowserTimeoutError: If a browser operation times out during the download.
+            BrowserError: If browser operations fail in another way during the download.
         """
         if not self.is_authenticated:
             raise SessionStateError("Cannot get positions: not authenticated")
@@ -772,13 +742,13 @@ class FidelityAsyncClient:
     # Trading methods
 
     async def place_order(self, order: Order) -> OrderResult:
-        """Place a trading order with comprehensive validation and execution.
+        """Place an order at Fidelity, or only preview it if its `dry` is True.
 
-        Handles complete order placement including validation, account selection,
-        symbol lookup, order configuration, preview validation, and execution.
-        Supports market and limit orders. All are Day orders.
+        An order with `dry=False` is real and trades in the account. Market and limit
+        orders are supported. All are Day orders.
 
-        Works on a copy of `order`, so the caller's object is never modified.
+        `order` is never modified, and nothing remembers that it was placed: passing it
+        again places another order.
 
         Args:
             order: The order to place. Its `dry` defaults to True: the order is
@@ -800,20 +770,24 @@ class FidelityAsyncClient:
                 price, a market order has a `limit_price`, a market order is for a
                 stock under $1.00, or Fidelity's trade ticket doesn't take the
                 quantity or the limit price, for example for its decimals. Values are
-                typed as given, never rounded.
+                typed as given, never rounded. Nothing was placed.
             SessionExpiredError: If Fidelity ended the session before the order was
                 submitted; nothing was placed.
             OrderRejectedError: If Fidelity's preview refuses the order or shows a
-                foreign settlement fee.
-            SymbolNotFoundError: If Fidelity doesn't know the symbol.
+                foreign settlement fee. Nothing was placed.
+            SymbolNotFoundError: If Fidelity doesn't know the symbol. Nothing was placed.
             TicketMismatchError: If the trade ticket doesn't list the account, or
                 the ticket or its preview, for a dry order too, differs from the
                 order, doesn't show one of its fields or never appears. Nothing was
                 placed.
+            TradingPageChangedError: If the trade ticket doesn't accept the symbol, and
+                what Fidelity's quote service says about it no longer has the shape
+                pyfidelity reads. Nothing was placed.
             TradingError: If Fidelity shows no price for the symbol, or placing the
                 order fails in another way. Nothing was placed.
-            BrowserError: If browser operations fail; BrowserTimeoutError when one
-                times out or something never appears on the page. Nothing was placed.
+            BrowserTimeoutError: If a browser operation times out or something never
+                appears on the page. Nothing was placed.
+            BrowserError: If browser operations fail in another way. Nothing was placed.
             OrderMayBePlacedError: If anything fails from the click on Place Order on,
                 with `dry=False`. The order may have been placed: check the account's
                 orders before placing it again, and don't retry automatically.
@@ -833,16 +807,14 @@ class FidelityAsyncClient:
         return await self._trading.place_order(request)
 
     async def get_current_price(self, symbol: str) -> Decimal:
-        """Get current market price for given stock symbol.
-
-        Asks Fidelity's quote service for the symbol's last price. No account is
-        selected or listed.
+        """Get the last price Fidelity quotes for a symbol.
 
         Args:
-            symbol: Stock ticker symbol to quote.
+            symbol: The symbol to quote, in capitals or not: up to 10 letters, digits,
+                dots and hyphens.
 
         Returns:
-            Current stock price as Decimal, with at least two decimal places.
+            The last price, with at least two decimal places.
 
         Raises:
             SessionStateError: If not authenticated.
@@ -851,9 +823,10 @@ class FidelityAsyncClient:
             TradingPageChangedError: If the trade ticket holds no CSRF token, or
                 the quote lacks a field pyfidelity reads.
             TradingError: If Fidelity returns an error, a quote for another symbol
-                or no last price, or answers with an HTTP error.
-            BrowserError: If browser operations fail; BrowserTimeoutError when one
-                times out.
+                or no last price, or answers with an HTTP error or a body that
+                isn't JSON.
+            BrowserTimeoutError: If a browser operation times out.
+            BrowserError: If browser operations fail in another way.
         """
         if not self.is_authenticated:
             raise SessionStateError("Cannot get current price: not authenticated")

@@ -1,7 +1,4 @@
-"""Authentication module for Fidelity API.
-
-Handles login, 2FA, session management, and authentication state.
-"""
+"""Logging in to Fidelity, answering its 2FA pages, and checking or restoring a session."""
 
 import contextlib
 from collections.abc import AsyncGenerator
@@ -57,17 +54,13 @@ _ANSWERABLE_ERRORS = (TwoFactorRequiredError, BrowserError)
 
 
 class AsyncAuthModule:
-    """Async authentication module for Fidelity login and session management.
-
-    Handles complete authentication flow including login, 2FA verification,
-    session validation, and session persistence. Manages authentication state
-    and provides session restoration capabilities.
+    """The login on one browser, and whose it is.
 
     Args:
-        browser_manager: AsyncBrowserManager instance for browser operations.
+        browser_manager: Browser to log in with. login() and restore_from_session() start it.
 
     Attributes:
-        browser: Browser manager for page interactions
+        browser: The browser given to the constructor.
 
     Example:
         ::
@@ -80,11 +73,7 @@ class AsyncAuthModule:
     """
 
     def __init__(self, browser_manager: AsyncBrowserManager):
-        """Initialize the authentication module.
-
-        Args:
-            browser_manager: AsyncBrowserManager instance for browser operations.
-        """
+        """Take the browser the class docstring describes, without starting it."""
         self.browser = browser_manager
         self._username = ""
         self._logged_in = False
@@ -99,11 +88,7 @@ class AsyncAuthModule:
 
     @property
     def username(self) -> str | None:
-        """Get the authenticated username.
-
-        Returns:
-            Username if authenticated, None otherwise.
-        """
+        """The username that is logged in, or None if none is."""
         return self._username if self._logged_in else None
 
     def clear_authentication(self) -> None:
@@ -141,7 +126,7 @@ class AsyncAuthModule:
         """Read the device the open browser presents to Fidelity.
 
         Returns:
-            Playwright's storage state, session cookies included, and the Camoufox
+            Playwright's storage state, the live login's cookies included, and the Camoufox
             fingerprint. None if no browser is open or it can't be read, as after a crash.
         """
         if not self.browser.is_open:
@@ -161,10 +146,10 @@ class AsyncAuthModule:
             password: Fidelity password.
 
         Returns:
-            The username and password to pass to login().
+            The username and password to pass to login(), without surrounding white space.
 
         Raises:
-            ValidationError: If the username or password is empty.
+            ValidationError: If the username or password is empty or holds only white space.
         """
         username = validate_non_empty_string(username, "Username")
         password = validate_non_empty_string(password, "Password")
@@ -182,8 +167,9 @@ class AsyncAuthModule:
         """Log in to Fidelity.
 
         Replaces an open browser and forgets its login. Offered an app notification,
-        sends it; offered a code by SMS, doesn't ask for one. A 2FA request (TwoFactorRequiredError and its subclasses) leaves the
-        browser open on its page; any other failure closes it.
+        sends it; offered a code by SMS, doesn't ask for one. A 2FA request
+        (TwoFactorRequiredError and its subclasses) leaves the browser open on its page; any
+        other failure closes it.
 
         A page pyfidelity doesn't know is reported only after it has lasted
         page_load_timeout_ms, as it may still be loading until then.
@@ -191,11 +177,12 @@ class AsyncAuthModule:
         Args:
             username: Fidelity username, from check_credentials().
             password: Fidelity password, from check_credentials().
-            save_device: Whether to save device for future logins to reduce 2FA prompts.
-            browser_state: Optional Playwright storage state to start the browser
-                with, so Fidelity recognizes a device it has seen before.
-            fingerprint: Optional Camoufox fingerprint of that device; a new one
-                is generated when None.
+            save_device: Whether to tick the 2FA page's box that remembers this device, so that
+                later logins may skip 2FA.
+            browser_state: Playwright storage state to start the browser with, so Fidelity
+                recognizes a device it has seen before. None starts with an empty one.
+            fingerprint: Camoufox fingerprint of that device; a new one is generated when
+                None.
 
         Raises:
             InvalidCredentialsError: If the username or password is wrong.
@@ -208,7 +195,8 @@ class AsyncAuthModule:
             SessionExpiredError: If the login does not give a valid session.
             AuthenticationError: If the login fails in another way.
             BrowserTimeoutError: If a page or an element takes too long, or the page still
-                offers to send the notification after the click.
+                offers to send the notification after the click. The notification may then have
+                been sent.
             BrowserError: If browser operations fail in another way.
         """
         await self._end_browser()
@@ -244,11 +232,8 @@ class AsyncAuthModule:
     async def _page_after_credentials(self, save_device: bool) -> LoginPage:
         """Wait for the page the credentials lead to.
 
-        Offered a notification, sends it, once, and waits for the page that follows.
-
-        Raises:
-            BrowserTimeoutError: If the page still offers the notification after the click.
-            BrowserError: If browser operations fail in another way.
+        Offered a notification, sends it, once, and waits for the page that follows. If the page
+        still offers it after the click, that raises, as the notification may have been sent.
         """
         page = (await login_page.wait(self.browser)).page
         if page is not LoginPage.PUSH_OFFERED:
@@ -267,21 +252,7 @@ class AsyncAuthModule:
         return page
 
     def _require_signed_in(self, page: LoginPage, *, operation: str) -> None:
-        """Raise the error of a page that isn't the signed-in one.
-
-        Args:
-            page: The page the browser shows.
-            operation: The operation that found it, for the error.
-
-        Raises:
-            InvalidCredentialsError: If the username or password is wrong.
-            RateLimitedError: If Fidelity is refusing logins.
-            AppNotificationRequiredError: If the page waits for the notification's approval.
-            AppNotificationFailedError: If the notification can't be approved any more.
-            SMSCodeRequiredError: If a code by SMS is the way in.
-            TOTPCodeRequiredError: If the page wants an authenticator app's code.
-            LoginPageChangedError: If the page isn't one pyfidelity knows.
-        """
+        """Raise the error of a page that isn't the signed-in one."""
         match page:
             case LoginPage.SIGNED_IN:
                 return
@@ -401,10 +372,7 @@ class AsyncAuthModule:
         """Click "Try another way" on `page` and wait for the page it leads to.
 
         Without that link the page is read again, as an approval may just have taken it away.
-
-        Raises:
-            AuthenticationError: If that page can't be answered and offers no text message.
-            BrowserError: If browser operations fail.
+        Raises if that page can't be answered and offers no text message.
         """
         if await self.browser.is_visible(login.TRY_ANOTHER_WAY_LINK):
             await self.browser.click(login.TRY_ANOTHER_WAY_LINK)
@@ -423,9 +391,7 @@ class AsyncAuthModule:
     async def _page_after_text_request(self) -> LoginPage:
         """Click "Text me the code" and wait for the page that follows.
 
-        Raises:
-            BrowserTimeoutError: If the page still offers the text after the click.
-            BrowserError: If browser operations fail in another way.
+        A page that still offers the text after the click raises, as a text may have been sent.
         """
         await self.browser.click(login.TEXT_ME_BUTTON)
         offered = login_page.still_on(LoginPage.SMS_OFFERED)
@@ -444,12 +410,13 @@ class AsyncAuthModule:
         """Enter a 2FA code, wait for Fidelity's answer and finish the login.
 
         Types nothing if the login has gone through, and returns at once if already logged
-        in. The browser stays open after a 2FA request or a BrowserError; any other failure
-        closes it.
+        in. The browser stays open after a 2FA request or a BrowserError; any other failure but a
+        ValidationError closes it.
 
         Args:
             code: The code from the SMS or the authenticator app.
-            save_device: Whether to save device for future logins.
+            save_device: Whether to tick the page's box that remembers this device, so that later
+                logins may skip 2FA.
 
         Raises:
             ValidationError: If the code is empty; nothing changes.
@@ -483,10 +450,8 @@ class AsyncAuthModule:
     async def _page_after_code(self, entry: LoginPage, code: str) -> LoginPage:
         """Send a code from the code entry page `entry` and wait for the page that answers it.
 
-        Raises:
-            TwoFactorCodeRejectedError: If the page marks the code as rejected.
-            BrowserTimeoutError: If the page doesn't answer.
-            BrowserError: If browser operations fail in another way.
+        A page that marks the code as rejected raises, and so does one that doesn't answer, as the
+        code may have been accepted.
         """
         await self.browser.type_text(login.CODE_INPUT, code)
 
@@ -519,8 +484,7 @@ class AsyncAuthModule:
 
         A remembered device skips 2FA on later logins and is one Fidelity
         trusts. Safe to call more than once: login() and submit_2fa() can both call it
-        on one page, and clicking an already-ticked box
-        would untick it.
+        on one page, and clicking an already-ticked box would untick it.
         """
         selector = login.SAVE_DEVICE_CHECKBOX
         if not await self.browser.is_visible(selector):
@@ -541,7 +505,8 @@ class AsyncAuthModule:
         """Capture the current session, so that it can be saved and restored.
 
         Returns:
-            The username, and the running browser's cookies, storage and fingerprint.
+            The username, and the running browser's cookies, storage and fingerprint. It is a
+            live login.
 
         Raises:
             SessionStateError: If not authenticated.
@@ -563,6 +528,8 @@ class AsyncAuthModule:
     async def validate_session(self) -> bool:
         """Ask Fidelity whether the current session is still logged in.
 
+        Loads the portfolio summary in the browser.
+
         Returns:
             True if it is. False if there is no session to use: Fidelity ended
             it, or no browser is open. The authentication state is then cleared;
@@ -570,7 +537,8 @@ class AsyncAuthModule:
 
         Raises:
             AuthenticationError: If validation fails.
-            BrowserError: If loading the page or reading its cookies fails.
+            BrowserTimeoutError: If the page takes too long.
+            BrowserError: If loading the page or reading its cookies fails in another way.
         """
         if self.browser.context is None:
             self.clear_authentication()
@@ -582,20 +550,14 @@ class AsyncAuthModule:
         return True
 
     async def _check_session(self) -> None:
-        """Check the session by loading a protected page.
+        """Check the session by loading the portfolio summary, and mark it authenticated.
 
-        Navigates to the portfolio summary, checks it did not redirect to
-        login, and checks that the FC session cookie has a value. On success,
-        marks the session authenticated.
+        A page that redirects to login, or an FC session cookie that is missing or empty, raises
+        SessionExpiredError and clears the authentication state. A browser failure leaves that
+        state as it was.
 
         Not decorated: an ended session is an answer to some callers, and the
         decorator would log it as an error before they could say so.
-
-        Raises:
-            SessionExpiredError: If the page redirects to login, or the FC
-                cookie is missing or empty. Either also clears the
-                authentication state.
-            BrowserError: If loading the page or reading its cookies fails.
         """
         try:
             # Navigate to the summary page FIRST to prompt any cookie refreshes
@@ -637,7 +599,8 @@ class AsyncAuthModule:
 
         Raises:
             AuthenticationError: If the restore fails in another way.
-            BrowserError: If browser startup with restored state fails.
+            BrowserTimeoutError: If the page that checks the session takes too long.
+            BrowserError: If starting the browser or loading that page fails in another way.
         """
         await self._end_browser()
         try:

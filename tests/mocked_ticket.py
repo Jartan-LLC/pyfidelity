@@ -164,6 +164,10 @@ def browser_on(mocked: MockedTicket) -> Mock:
     async def click(selector: str, **_: object) -> None:
         mocked.click(selector)
 
+    async def type_text(selector: str, text: str, *, click_selector: str) -> None:
+        mocked.click(click_selector)
+        mocked.fill(selector, text)
+
     async def get_text(selector: str) -> str:
         assert selector == ticket.LAST_PRICE
         return mocked.last_price
@@ -176,6 +180,7 @@ def browser_on(mocked: MockedTicket) -> Mock:
         reload_page=AsyncMock(side_effect=mocked.reload),
         click=AsyncMock(side_effect=click),
         fill=AsyncMock(side_effect=mocked.fill),
+        type_text=AsyncMock(side_effect=type_text),
         press_key=AsyncMock(),
         locator=AsyncMock(side_effect=mocked.locator),
         is_visible=AsyncMock(side_effect=mocked.is_visible),

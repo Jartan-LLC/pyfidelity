@@ -10,7 +10,8 @@ def at_least_two_places(amount: Decimal) -> Decimal:
     """Return `amount` with at least two decimal places, never rounding one that has more.
 
     Fidelity's JSON drops the trailing zeros its pages show (1234.5 for $1,234.50);
-    padding makes an amount read from JSON print as the page shows it.
+    padding makes an amount read from JSON print as the page shows it. NaN and Infinity
+    come back unchanged.
 
     >>> at_least_two_places(Decimal("1234.5"))
     Decimal('1234.50')

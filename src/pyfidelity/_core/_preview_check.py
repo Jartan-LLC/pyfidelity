@@ -1,13 +1,4 @@
-"""The check of Fidelity's order preview against what the trade ticket holds.
-
-An order may be placed only if check_preview() returns. It fails closed: a field that the
-preview doesn't show, or that can't be told from another one, stops the order as a different
-value does. Nothing here clicks Place Order, so an error from this module means that nothing
-was placed.
-
-The preview can hold an account's nickname and number. An error names the fields that failed,
-never what they show.
-"""
+"""The check of Fidelity's order preview against what the trade ticket holds."""
 
 import re
 from collections.abc import Callable, Iterator
@@ -69,6 +60,11 @@ _SHARES = re.compile(r"\s+shares?$", re.IGNORECASE)
 async def check_preview(browser: AsyncBrowserManager, entered: EnteredOrder) -> None:
     """Open the filled ticket's preview and return only if the order may be placed.
 
+    It fails closed: a field that the preview doesn't show, or that can't be told from
+    another one, stops the order as a different value does. It never clicks Place Order, so an
+    error from it means that nothing was placed. The preview can hold an account's nickname and
+    number, so a mismatch names the fields that failed, never what they show.
+
     Args:
         browser: Browser whose page is the filled trade ticket.
         entered: What the ticket holds.
@@ -76,9 +72,10 @@ async def check_preview(browser: AsyncBrowserManager, entered: EnteredOrder) -> 
     Raises:
         OrderRejectedError: If the preview refuses the order or shows a foreign settlement
             fee.
-        TicketMismatchError: If the preview never appears, or a field of it differs from
-            `entered` or can't be read.
-        BrowserError: If a browser operation fails; BrowserTimeoutError when one times out.
+        TicketMismatchError: If the preview never appears, the page shows more than one, or a
+            field of it differs from `entered` or can't be read.
+        BrowserTimeoutError: If a browser operation times out.
+        BrowserError: If a browser operation fails in another way.
     """
     await browser.click(preview.PREVIEW_BUTTON)
     await browser.wait_for_loading()

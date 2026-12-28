@@ -16,6 +16,12 @@ def mask_account(account_number: str) -> str:
     '***5678'
     >>> mask_account("5678")
     '5678'
+
+    Args:
+        account_number: The full number.
+
+    Returns:
+        "***" and the last four characters, or a number of four characters or fewer whole.
     """
     if len(account_number) > ACCOUNT_SUFFIX_LENGTH:
         return f"***{account_number[-ACCOUNT_SUFFIX_LENGTH:]}"
@@ -35,6 +41,9 @@ def model_repr(
         account_number: The model's account number, which must be a string for any value to
             show: mask_account() returns a short list whole, full number included.
         shown: Returns the values by name, the account number masked.
+
+    Returns:
+        The repr, such as `Account(account_number='***5678')`.
     """
     text = ""
     if isinstance(account_number, str):
@@ -51,6 +60,12 @@ def url_without_query(url: str) -> str:
 
     >>> url_without_query("https://digital.fidelity.com/ftgw/portfolio?account=Z12345678#top")
     'https://digital.fidelity.com/ftgw/portfolio'
+
+    Args:
+        url: The URL. One that can't be parsed is cut too.
+
+    Returns:
+        What stands before the query and the fragment.
     """
     try:
         scheme, netloc, path, _query, _fragment = urlsplit(url)
@@ -75,6 +90,12 @@ def dialog_text_without_numbers(text: str) -> str:
 
     >>> dialog_text_without_numbers("(011999) Account Z12345678 has $1,234.56 available")
     '(011999) Account # has # available'
+
+    Args:
+        text: The dialog's text.
+
+    Returns:
+        The text with those words replaced.
     """
     code = _LEADING_MESSAGE_CODE.match(text)
     code_end = code.end() if code else 0
@@ -87,6 +108,12 @@ def cleaned_context(context: dict[str, Any]) -> dict[str, Any]:
     A "url" or "*_url" value loses its query and an "*account_number" value shows only
     its last four characters, in nested dicts too (an argument's to_safe_dict()) but
     not in lists.
+
+    Args:
+        context: The context, which isn't changed.
+
+    Returns:
+        The copy, with every key of `context`.
     """
     cleaned: dict[str, Any] = {}
     for key, value in context.items():

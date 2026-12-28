@@ -1,20 +1,4 @@
-"""Calling Fidelity's endpoints from the logged-in page, and checking what came back.
-
-A call is made with fetch() inside the page, so it leaves through the browser's own
-network stack with the page's cookies, while Fidelity's scripts keep running in the page,
-as the web app's own calls do. It needs the page on the origin it calls, and fails with
-BrowserError otherwise or if the page navigates away while the call runs. meta_content()
-reads a <meta> tag's content from the page itself, with no call.
-
-A page or a call that ends on Fidelity's login page raises SessionExpiredError; a
-response that is an HTTP error, or is not JSON where JSON is read, raises the caller's
-error. reports_expired_session() does the same for a step that fails because the page is
-the login page.
-
-Response bodies hold every account number and balance, and the linked bank accounts'
-account and routing numbers: no whole body goes into a log record or an exception, only
-the single values a caller's error names.
-"""
+"""Calling Fidelity's endpoints from the logged-in page, and checking what came back."""
 
 import json
 from collections.abc import Generator
@@ -57,7 +41,12 @@ _META_CONTENT_JS = 'selector => document.querySelector(selector)?.getAttribute("
 
 @dataclass(frozen=True)
 class FetchResponse:
-    """What a fetch() call in the page got back."""
+    """What a fetch() call in the page got back.
+
+    `text` can hold every account number and balance, and the linked bank accounts' account and
+    routing numbers. Never put it whole into a log record or an exception, only the single
+    values an error names.
+    """
 
     status: int
     content_type: str
@@ -110,6 +99,9 @@ async def fetch(
     timeout_ms: int | None = None,
 ) -> FetchResponse:
     """Call `url` from the browser's page and return what came back.
+
+    The call leaves through the browser's own network stack with the page's cookies, while
+    Fidelity's scripts keep running in the page, as the web app's own calls do.
 
     Args:
         browser: Browser whose page makes the call; it must be on `url`'s
@@ -194,6 +186,11 @@ def same_origin(url: str, other: str) -> bool:
 
 def check_signed_in(url: str, *, operation: str, status_code: int | None = None) -> None:
     """Raise if Fidelity sent a page or a call to its login page.
+
+    Args:
+        url: Where the page or the call ended.
+        operation: Name of the calling operation, for the error.
+        status_code: The call's HTTP status, for the error.
 
     Raises:
         SessionExpiredError: If `url` is a login page.

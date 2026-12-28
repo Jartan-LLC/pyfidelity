@@ -598,6 +598,21 @@ async def test_type_text_types_each_key_after_clearing_the_field():
 
 @pytest.mark.unit
 @pytest.mark.asyncio
+async def test_type_text_clicks_what_it_is_told_to_and_types_into_the_input():
+    page = Mock(click=AsyncMock(), fill=AsyncMock(), keyboard=Mock(type=AsyncMock()))
+    manager = AsyncBrowserManager(ClientSettings())
+    manager.page = page
+
+    await manager.type_text("#field", "a", click_selector="#label")
+
+    timeout = ClientSettings().element_timeout_ms
+    page.click.assert_awaited_once_with("#label", timeout=timeout)
+    page.fill.assert_awaited_once_with("#field", "", timeout=timeout)
+    page.keyboard.type.assert_awaited_once_with("a")
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
 async def test_get_text_waits_the_given_timeout():
     page = Mock(text_content=AsyncMock(return_value="$1.00"))
     manager = AsyncBrowserManager(ClientSettings())
