@@ -114,7 +114,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.python == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # The Camoufox leg drives real browser pages, so it runs far longer than the other leg.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
