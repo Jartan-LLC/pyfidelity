@@ -143,6 +143,10 @@ Put a breaking change first under its heading, starting with "Breaking:".
   still raise.
 - Breaking: `validate_session()` returns `False` for a session Fidelity ended, and on a client with
   no open browser. It raised an `AuthenticationError` and a `BrowserError`.
+- Breaking: after a call raises `SessionExpiredError`, the client is logged out: `is_authenticated`
+  is false and `username` is `None`. A later data call or `save_session()` raises
+  `SessionStateError` until you log in again. `close()` and the next `login()` don't save the
+  ended session over the session file.
 - Breaking: `login()` on a logged-in client ends the earlier login and logs in again. It raised a
   `BrowserError`. If that session is kept in the session file, it is saved first; a save that fails
   logs the warning `close()` logs, and the login goes on.
