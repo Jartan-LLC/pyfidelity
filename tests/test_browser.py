@@ -640,6 +640,33 @@ async def test_get_text_waits_the_element_wait_by_default():
 
 @pytest.mark.unit
 @pytest.mark.asyncio
+async def test_expect_download_starts_the_download_inside_playwrights_wait():
+    events: list[str] = []
+    download = Mock()
+
+    class DownloadWait:
+        async def __aenter__(self) -> Mock:
+            events.append("wait")
+            info = Mock()
+            info.value = asyncio.sleep(0, result=download)
+            return info
+
+        async def __aexit__(self, *_: object) -> None:
+            events.append("done")
+
+    page = Mock(expect_download=Mock(return_value=DownloadWait()))
+    manager = AsyncBrowserManager(ClientSettings())
+    manager.page = page
+
+    async def start_download() -> None:
+        events.append("click")
+
+    assert await manager.expect_download(start_download) is download
+    assert events == ["wait", "click", "done"]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
 async def test_launch_keeps_the_cursor_direct():
     """Camoufox's humanized cursor stays off: its curved paths hover Fidelity's
     top navigation, whose submenu then covers the trade ticket's controls."""
