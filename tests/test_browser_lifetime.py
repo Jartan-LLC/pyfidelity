@@ -639,13 +639,14 @@ async def test_the_first_error_wins_over_one_in_closing(
     begin: Begin, fidelity: Fidelity, tmp_path: Path
 ):
     client = client_for(tmp_path / "session.json", has_file=True)
-    fidelity.on_load.side_effect = PlaywrightError("page failed")
+    page_failed = PlaywrightError("page failed")
+    fidelity.on_load.side_effect = page_failed
     fidelity.on_close.side_effect = PlaywrightError("close failed")
 
     with pytest.raises(BrowserError) as excinfo:
         await begin(client)
 
-    assert "page failed" in str(excinfo.value.__cause__)
+    assert excinfo.value.__cause__ is page_failed
     assert fidelity.running == []
 
 

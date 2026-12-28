@@ -7,18 +7,21 @@ name = "pyfidelity"
 # Read from src/pyfidelity/__init__.py, so `__version__` stays the one source and works
 # where the package metadata isn't shipped (a Nuitka standalone build).
 dynamic = ["version"]
-description = "Modern async library for Fidelity trading automation"
+description = "Async Python library that drives Fidelity's website in a Camoufox browser: login with 2FA, accounts, positions, balances and orders."
 readme = "README.md"
 requires-python = ">=3.13"
-license = "LicenseRef-Proprietary"
+license = "MIT"
 license-files = ["LICENSE"]
-authors = [{ name = "Jartan", email = "jartanftw@gmail.com" }]
+authors = [{ name = "Jonathan Carter" }]
+maintainers = [{ name = "Jartan LLC", email = "jonathancarter@jonathanbuilds.net" }]
 keywords = ["fidelity", "trading", "api", "automation", "finance", "stocks", "async", "playwright"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Intended Audience :: Financial and Insurance Industry",
-    "Operating System :: OS Independent",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
@@ -27,7 +30,8 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "playwright>=1.40.0",
+    # 1.48 to 1.50 fail every launch: Camoufox passes an option they don't know.
+    "playwright>=1.51.0",
     # Camoufox caps playwright to the versions its browser build supports.
     "camoufox>=0.5.9",
 ]
@@ -35,7 +39,7 @@ dependencies = [
 [project.urls]
 "Bug Reports" = "https://github.com/Jartan-LLC/pyfidelity/issues"
 Source = "https://github.com/Jartan-LLC/pyfidelity"
-Documentation = "https://github.com/Jartan-LLC/pyfidelity/wiki"
+Documentation = "https://jartan-llc.github.io/pyfidelity/"
 
 # Upper bounds stop at each tool's next breaking release, so Dependabot proposes
 # that bump as a PR rather than CI picking it up unannounced.
@@ -43,6 +47,8 @@ Documentation = "https://github.com/Jartan-LLC/pyfidelity/wiki"
 dev = [
     "pytest>=9.2.0,<10",         # test runner
     "pytest-asyncio>=1.4.1,<2",  # async tests and fixtures
+    "pytest-cov>=7.1.0,<8",      # measures the coverage floor `make test` applies
+    "pyyaml>=6.0.3,<7",          # the tests read ci.yml as data
     "pyotp>=2.10.0,<3",          # TOTP codes for the integration tests' login
     "pyright==1.1.414",          # static type checker; every release is 1.1.x
 ]
@@ -52,14 +58,6 @@ docs = [
     "myst-parser>=5.1.0,<6", # author docs in Markdown, not reStructuredText
     "furo>=2025.12.19",      # theme (CalVer — date floor, no semver major to cap)
 ]
-
-# The private index releases publish to (publish-pypi.yml). explicit: nothing resolves from it
-# unless a source names it, so the lock keeps every dependency on PyPI.
-[[tool.uv.index]]
-name = "greenseed"
-url = "https://pypi.greenseed.life/simple/"
-publish-url = "https://pypi.greenseed.life/"
-explicit = true
 
 [tool.hatch.version]
 path = "src/pyfidelity/__init__.py"
@@ -148,6 +146,11 @@ markers = [
     "trading: Trading-related tests",
     "accounts: Account-related tests",
 ]
+
+# The floor is COVERAGE_FLOOR in the Makefile.
+[tool.coverage.run]
+branch = true
+source_pkgs = ["pyfidelity"]
 
 [tool.pyright]
 include = ["src", "tests", "conftest.py", "ci", "run_integration_tests.py"]

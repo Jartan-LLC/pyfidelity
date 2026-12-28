@@ -23,6 +23,12 @@ napoleon_numpy_docstring = False
 myst_enable_extensions = ["colon_fence", "deflist", "tasklist"]
 myst_heading_anchors = 3  # `#section` links, as GitHub resolves them
 
-exclude_patterns = ["_build"]
+exclude_patterns = [
+    "_build",
+    # Pages for maintainers and contributors, read on GitHub and kept off the public site.
+    "development",
+    "pyfidelity_hierarchy_flow.md",
+    "scaffold.md",
+]
 
 html_theme = "furo"

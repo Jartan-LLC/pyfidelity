@@ -2,11 +2,13 @@
 
 ## Reporting a Vulnerability
 
-**Do not open a public issue for security vulnerabilities.**
+**Do not report a vulnerability in a public issue, discussion or pull request.**
 
-Please report security issues privately to <JonathanCarter@jonathanbuilds.net>.
+Report it privately using [GitHub's security advisory feature](https://github.com/Jartan-LLC/pyfidelity/security/advisories/new): on this repository's **Security** tab, choose **Report a vulnerability**.
 
-Do not post the details publicly — issue, discussion, or pull request. Send them only through a channel named above or one the repository's owner gives you. An address in this repository's commit history belongs to whoever made that commit, so being there does not make it a security contact, and a GitHub `noreply` address accepts no mail.
+If that form doesn't open, write to the maintainers privately at <jonathancarter@jonathanbuilds.net>.
+
+Send the details only through a channel named above or one the repository's owner gives you. Addresses in this repository's commit history are not security contacts, and a GitHub `noreply` address accepts no mail.
 
 Include:
 
@@ -14,6 +16,12 @@ Include:
 - Steps to reproduce
 - Potential impact
 
+You get a first response within 7 days of your report.
+
 ## Supported Versions
 
-Only the latest release receives security fixes.
+| Version                                    | Gets security fixes |
+| ------------------------------------------ | ------------------- |
+| Latest release of the latest major version | Yes                 |
+| Earlier releases of that major version     | No                  |
+| Every earlier major version                | No                  |

@@ -41,7 +41,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.auth]
 ROOT = Path(__file__).parent.parent
 DOCSTRING = "docstring"
 PAGES = {
-    str(page.relative_to(ROOT)): page
+    page.relative_to(ROOT).as_posix(): page
     for page in (
         ROOT / "README.md",
         *sorted((ROOT / "docs").glob("*.md")),

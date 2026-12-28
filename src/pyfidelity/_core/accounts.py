@@ -538,7 +538,8 @@ class AsyncAccountModule:
             await self.browser.wait_for_loading()
             _page_fetch.check_signed_in(self.browser.url, operation=operation)
             logger.debug(
-                "download_positions_csv: Current URL after navigation: %s", self.browser.url
+                "download_positions_csv: Current URL after navigation: %s",
+                url_without_query(self.browser.url),
             )
 
             # Check which UI elements are present (wrapped in try/except for safety)
@@ -555,7 +556,10 @@ class AsyncAccountModule:
                     has_kebab_trigger,
                 )
             except Exception as e:
-                logger.debug("download_positions_csv: UI detection check failed (non-fatal): %s", e)
+                logger.debug(
+                    "download_positions_csv: UI detection check failed (non-fatal): %s",
+                    type(e).__name__,
+                )
 
             await self.browser.wait_for_selector(accounts_page.AVAILABLE_ACTIONS_BUTTON)
             logger.debug("download_positions_csv: available_actions_button selector found")

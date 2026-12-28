@@ -134,6 +134,9 @@ browser_data/
 sessions/
 *.session
 tests/integration/.session/
+# The file the documented examples create, and the temporary one a killed save leaves
+session.json
+.session.json.tmp.*
 
 # IDE files
 .vscode/

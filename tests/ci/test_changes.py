@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from named_files import files_the_tests_name
 
 pytestmark = pytest.mark.unit
 
@@ -54,8 +55,11 @@ PATHS = [
     pytest.param(["docs/conf.py"], NONE, id="docs/"),
     pytest.param([".claude/settings.json"], NONE, id=".claude/"),
     pytest.param([".github/dependabot.yml"], NONE, id=".github/"),
-    pytest.param([".github/workflows/release.yml"], NONE, id="other workflow"),
+    pytest.param([".github/workflows/external-link-check.yml"], NONE, id="other workflow"),
     pytest.param([".github/workflows/ci.yml"], BOTH, id="ci.yml"),
+    pytest.param([".github/workflows/release.yml"], PYTHON, id="release.yml"),
+    pytest.param([".github/workflows/publish-pypi.yml"], PYTHON, id="publish-pypi.yml"),
+    pytest.param(["docs/reference.md"], PYTHON, id="docs page a test names"),
     pytest.param([".pre-commit-config.yaml"], NONE, id=".pre-commit-config.yaml"),
     pytest.param(["CONTRIBUTING.md"], NONE, id="root Markdown"),
     pytest.param(["examples/guide.md"], NONE, id="nested Markdown"),
@@ -72,6 +76,7 @@ PATHS = [
     pytest.param(["LICENSE"], PYTHON, id="LICENSE"),
     pytest.param(["ci/changes.py"], PYTHON, id="ci/ script"),
     pytest.param(["ci/requirements.txt"], BOTH, id="ci/requirements.txt"),
+    pytest.param(["ci/build-requirements.txt"], PYTHON, id="ci/build-requirements.txt"),
     pytest.param([".devcontainer/devcontainer.json"], BOTH, id=".devcontainer/"),
     pytest.param([".devcontainer/README.md"], DEVCONTAINER, id="Markdown under .devcontainer/"),
     pytest.param(["Makefile"], BOTH, id="Makefile"),
@@ -88,6 +93,64 @@ def test_changed_paths_set_the_outputs(paths: list[str], expected: str) -> None:
     result = run("--paths", *paths)
     assert result.returncode == 0
     assert result.stdout == expected
+
+
+def test_a_change_to_a_file_a_test_names_runs_the_python_jobs() -> None:
+    # GIVEN the files the tests name, one for each way the tests reach the root, so a
+    # scan that finds nothing fails here
+    files = files_the_tests_name(SCRIPT.parents[1])
+    assert {"ci/changes.py", ".github/workflows/release.yml", "docs/reference.md"} <= set(files)
+    # THEN changing any one of them runs the tests that read it
+    skipped = [file for file in files if PYTHON not in run("--paths", file).stdout]
+    assert not skipped, f"tests name files that ci/changes.py skips: {', '.join(skipped)}"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param('Path(__file__).parents[2] / "docs" / "page.md"', id="parents"),
+        pytest.param('Path(__file__).resolve().parents[2] / "docs/page.md"', id="resolve"),
+        pytest.param('Path(__file__).parent.parent.parent / "docs" / "page.md"', id="parent"),
+        pytest.param(
+            'Path(__file__).parent.resolve().parents[1] / "docs" / "page.md"', id="mixed forms"
+        ),
+        pytest.param(
+            'ROOT = Path(__file__).parents[2]\ndef test() -> None:\n    (ROOT / "docs" / "page.md").open()',
+            id="module-level parents",
+        ),
+        pytest.param(
+            'ROOT: Path = Path(__file__).parent.parent.parent\nDOCS = ROOT / "docs"\nDOCS / "page.md"',
+            id="module-level parent, through a second name",
+        ),
+    ],
+)
+def test_a_file_named_in_a_test_is_found(tmp_path: Path, source: str) -> None:
+    plant(tmp_path, source)
+    assert files_the_tests_name(tmp_path) == ["docs/page.md"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param('Path(__file__).parents[2] / "docs"', id="folder"),
+        pytest.param('Path(__file__).parents[2] / "docs" / "gone.md"', id="no such file"),
+        pytest.param('Path(__file__).parents[3] / "outside.md"', id="outside the repository"),
+        pytest.param("Path(__file__).resolve()", id="the test itself"),
+    ],
+)
+def test_a_path_that_is_no_other_repository_file_is_left_out(tmp_path: Path, source: str) -> None:
+    root = tmp_path / "repository"
+    plant(root, source)
+    (tmp_path / "outside.md").touch()
+    assert files_the_tests_name(root) == []
+
+
+def plant(root: Path, source: str) -> None:
+    """Writes ``docs/page.md``, and a test in ``tests/ci/`` that holds ``source``."""
+    for folder in ("docs", "tests/ci"):
+        (root / folder).mkdir(parents=True)
+    (root / "docs" / "page.md").touch()
+    (root / "tests" / "ci" / "test_planted.py").write_text(source, encoding="utf-8")
 
 
 @pytest.mark.parametrize(

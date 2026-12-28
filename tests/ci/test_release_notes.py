@@ -401,6 +401,27 @@ def test_prerelease_is_reported(version: str, expected: str) -> None:
     assert result.stdout == f"{expected}\n"
 
 
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [
+        ("4.0.0", "true"),
+        ("4.0.0.post1", "true"),
+        ("4.0.0-rc.1", "false"),
+        ("4.0.0rc1", "false"),
+        ("4.0.0.dev1", "false"),
+        pytest.param("5-wip", "false", id="no version"),
+    ],
+)
+def test_full_release_is_reported(version: str, expected: str) -> None:
+    result = subprocess.run(  # noqa: S603 -- fixed interpreter and script, test-owned arguments
+        [sys.executable, str(SCRIPT), "--full-release", version],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout == f"{expected}\n"
+
+
 @pytest.mark.parametrize("version", ["1.2.0-rc.1", "1.2.0rc1", "1.2.0"])
 def test_tag_matches_only_its_own_heading(tmp_path: Path, version: str) -> None:
     changelog = """\
@@ -459,7 +480,9 @@ def test_changelog_defaults_to_the_working_directory(tmp_path: Path) -> None:
     assert result.stdout == "- Entry.\n"
 
 
-@pytest.mark.parametrize("args", [[], ["1.2.0", "CHANGELOG.md", "extra"], ["--prerelease"]])
+@pytest.mark.parametrize(
+    "args", [[], ["1.2.0", "CHANGELOG.md", "extra"], ["--prerelease"], ["--full-release"]]
+)
 def test_bad_arguments_exit_2_with_usage(args: list[str]) -> None:
     result = subprocess.run(  # noqa: S603 -- fixed interpreter and script, test-owned arguments
         [sys.executable, str(SCRIPT), *args], capture_output=True, text=True, check=False
@@ -468,6 +491,7 @@ def test_bad_arguments_exit_2_with_usage(args: list[str]) -> None:
     assert result.stderr == (
         "usage: release_notes.py VERSION [CHANGELOG]\n"
         "       release_notes.py --prerelease VERSION\n"
+        "       release_notes.py --full-release VERSION\n"
     )
     assert result.stdout == ""
 

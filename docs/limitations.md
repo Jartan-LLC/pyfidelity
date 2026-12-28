@@ -1,0 +1,29 @@
+# Limitations
+
+What pyfidelity can't do, what to know before you trade or log in, and what had no live check.
+
+## What it can't do
+
+- It places market and limit orders only.
+- It can't show an order's status or cancel an order. Do both at Fidelity.
+- 4.0.0 removed these features, which may return in a 4.x release:
+  - repricing of market orders for a stock under $1. pyfidelity refuses such an order, so use a limit
+    order;
+  - extended-hours orders;
+  - the margin marker on a position;
+  - an account's type;
+  - logging out at Fidelity.
+
+## Before you trade or log in
+
+- Every order with `dry=False` is real: pyfidelity has no practice mode. With `dry=True`, the default,
+  it stops at Fidelity's preview and places nothing.
+- A login from a device Fidelity doesn't know risks its rate limit. [Rate Limiting](exceptions.md#rate-limiting)
+  says how to stay a device it knows.
+
+## What had no live check
+
+- Fidelity serves one of two trade tickets, and which one varies by account. The segmented one, with
+  buttons instead of dropdowns for the action and the order type, had no live check.
+- Login with an authenticator app's code (TOTP) was tested on made-up pages only and awaits a live
+  check.

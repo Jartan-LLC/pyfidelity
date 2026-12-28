@@ -1,5 +1,6 @@
 # Global code owners
-# These users will be requested for review when anyone opens a pull request.
+# These users will be requested for review when anyone opens a pull request. Their review is
+# required only if the `main` ruleset requires review from code owners.
 * @JartanFTW
 
 # Core library code

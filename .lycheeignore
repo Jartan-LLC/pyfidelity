@@ -5,3 +5,9 @@
 
 # The advisory form answers a link check with 404 on a private repository.
 ^https://github\.com/[^/]+/[^/]+/security/advisories/new$
+
+# The project's pages on PyPI and TestPyPI don't exist before its first upload to each.
+^https://(test\.)?pypi\.org/project/pyfidelity/
+
+# The docs site doesn't exist before pages.yml's first deploy. Drop this line after it.
+^https://jartan-llc\.github\.io/pyfidelity/
