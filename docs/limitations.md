@@ -31,4 +31,5 @@ What pyfidelity can't do, what to know before you trade or log in, and what had 
 Live checks of the order preview were unavailable for 4.0.0. These parts were tested on saved or
 made-up pages only: that the preview shows the requested account, that its order details match the
 request, how its numbers and fractional quantities are read, and how a fee notice is told from a
-warning that stops the order.
+warning that stops the order. pyfidelity watches for a foreign settlement fee notice for about
+3 seconds after the preview shows its Place order button; a notice that appears later isn't seen.

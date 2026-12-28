@@ -5,8 +5,8 @@ content wherever a page, a response, a file or an argument can carry them, bring
 call to success and to each failure, and searches every record and exception that comes out.
 
 A new public call, or a new class in a Raises section or the error guide, needs a case: see
-tests/leak_check/cases.py. place_order() runs in Camoufox, so its cases and the whole run skip
-when it isn't fetched (`python -m camoufox fetch`).
+tests/leak_check/cases.py. The cases that run in Camoufox, such as place_order()'s, and the
+real-page tests skip when it isn't fetched (`python -m camoufox fetch`).
 """
 
 import asyncio

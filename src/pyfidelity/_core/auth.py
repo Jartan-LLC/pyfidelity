@@ -151,8 +151,8 @@ class AsyncAuthModule:
         Raises:
             ValidationError: If the username or password is empty or holds only white space.
         """
-        username = validate_non_empty_string(username, "Username")
-        password = validate_non_empty_string(password, "Password")
+        username = validate_non_empty_string(username, field_name="Username")
+        password = validate_non_empty_string(password, field_name="Password")
         return username, password
 
     @auth_operation("login")
@@ -435,7 +435,7 @@ class AsyncAuthModule:
                 answer the code, which may have been accepted.
             BrowserError: If browser operations fail in another way.
         """
-        code = validate_non_empty_string(code, "2FA code")
+        code = validate_non_empty_string(code, field_name="2FA code")
         if self._logged_in:
             return
         async with self._browser_kept_for(*_ANSWERABLE_ERRORS):
@@ -528,7 +528,8 @@ class AsyncAuthModule:
     async def validate_session(self) -> bool:
         """Ask Fidelity whether the current session is still logged in.
 
-        Loads the portfolio summary in the browser.
+        Loads the portfolio summary in the browser. While a login waits for 2FA, that leaves the
+        2FA page, so the login can't be finished: log in again.
 
         Returns:
             True if it is. False if there is no session to use: Fidelity ended

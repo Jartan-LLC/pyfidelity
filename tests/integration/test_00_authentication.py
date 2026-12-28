@@ -42,6 +42,8 @@ async def _finish_by_sms(client: FidelityAsyncClient) -> None:
 
 async def _confirm_app_notification(client: FidelityAsyncClient) -> None:
     """Wait for the app notification to be approved; ask for an SMS code if it isn't."""
+    # The operator's cue: confirm_2fa() waits without a word.
+    print("Approve the notification on your phone (up to 2 minutes)...")  # noqa: T201
     try:
         await client.confirm_2fa()
     except TwoFactorRequiredError:

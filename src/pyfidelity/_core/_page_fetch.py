@@ -3,7 +3,7 @@
 import json
 from collections.abc import Generator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from http import HTTPStatus
 from typing import Any
@@ -52,7 +52,7 @@ class FetchResponse:
     content_type: str
     url: str
     """The URL the response came from, after redirects."""
-    text: str
+    text: str = field(repr=False)
 
     @property
     def ok(self) -> bool:

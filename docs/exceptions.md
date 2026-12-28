@@ -60,6 +60,7 @@ Restore the saved session first, and log in only when `load_session()` returns `
 
 ```python
 from pyfidelity import (
+    AppNotificationFailedError,
     AppNotificationRequiredError,
     FidelityAsyncClient,
     InvalidCredentialsError,
@@ -87,7 +88,7 @@ async with FidelityAsyncClient(session_file_path="session.json") as client:
                 await client.confirm_2fa()
             except TwoFactorRequiredError:  # not approved: ask for a text instead
                 await finish_by_sms(client)
-        except SMSCodeRequiredError:
+        except (SMSCodeRequiredError, AppNotificationFailedError):
             await finish_by_sms(client)
         except TOTPCodeRequiredError:
             await client.submit_2fa(input("Authenticator code: "))
@@ -166,6 +167,7 @@ stays a device Fidelity has seen before.
 
 ```python
 from pyfidelity import (
+    AppNotificationFailedError,
     AppNotificationRequiredError,
     FidelityAsyncClient,
     SMSCodeRequiredError,
@@ -192,7 +194,7 @@ async with FidelityAsyncClient(session_file_path="session.json") as client:
                 await client.confirm_2fa()
             except TwoFactorRequiredError:  # not approved: ask for a text instead
                 await finish_by_sms(client)
-        except SMSCodeRequiredError:
+        except (SMSCodeRequiredError, AppNotificationFailedError):
             await finish_by_sms(client)
         except TOTPCodeRequiredError:
             await client.submit_2fa(input("Authenticator code: "))
@@ -256,9 +258,9 @@ except PageChangedError as e:
 ### Failed positions downloads
 
 `get_accounts()` and `get_positions()` raise `AccountError` when Fidelity's positions download is
-empty or has a header but no rows, and when a position's row is cut off or has text beyond its last
-column. Don't read this as "no holdings": try again later. Until then, `get_simple_accounts()` still
-gives the balances, as it doesn't use the download.
+empty or has a header but no rows, and when a position's row is cut off or its values may have moved
+a column, as an unquoted comma in an amount moves them. Don't read this as "no holdings": try again
+later. Until then, `get_simple_accounts()` still gives the balances, as it doesn't use the download.
 
 ### Unreadable balances
 
@@ -288,7 +290,7 @@ With `dry=False`, anything that fails from the Place Order click on raises `Orde
 The order may have been placed: check the account's orders on Fidelity's site before you place it
 again, and don't retry automatically. What may have submitted an order:
 
-- the click failed, even before the page reacted to it;
+- the click failed, even before the page reacted to it, or before the click was sent;
 - the page or Fidelity's confirmation took too long, or something else, such as an error dialog, came
   instead of the confirmation;
 - the browser closed;

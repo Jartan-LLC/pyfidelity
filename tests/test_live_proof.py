@@ -1845,7 +1845,7 @@ def test_a_session_path_outside_or_in_the_ignored_folder_is_taken(
     assert runner.session_path("~/mine.json") == tmp_path.resolve() / "mine.json"
     default = runner.session_path(None)
     assert default.parent == ignored
-    # The integration tests' own file, which a run must not replace.
+    # Not the integration tests' file: a run replaces it only when --session names it.
     assert default.name != "fidelity_session.json"
 
 

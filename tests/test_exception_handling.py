@@ -791,6 +791,39 @@ class TestCleaningForeignExceptions:
 
     @each_boundary
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("error_class", "level"),
+        [
+            (AppNotificationRequiredError, logging.DEBUG),
+            (TwoFactorCodeRejectedError, logging.DEBUG),
+            (TwoFactorRequiredError, logging.DEBUG),
+            (ValidationError, logging.DEBUG),
+            (AccountError, logging.ERROR),
+            (InvalidCredentialsError, logging.ERROR),
+        ],
+        ids=lambda value: getattr(
+            value, "__name__", "DEBUG" if value == logging.DEBUG else "ERROR"
+        ),
+    )
+    async def test_an_outcome_the_caller_handles_is_logged_at_debug_without_a_traceback(
+        self,
+        boundary: str,
+        error_class: type[FidelityAPIError],
+        level: int,
+        caplog: pytest.LogCaptureFixture,
+    ):
+        error = error_class("It happened")
+
+        with caplog.at_level(logging.DEBUG), pytest.raises(error_class):
+            await run(raising(error), boundary)
+
+        (record,) = caplog.records
+        assert record.levelno == level
+        assert (record.exc_info is None) == (level == logging.DEBUG)
+        assert record.getMessage() == f"Exception in run: {error_class.__name__}"
+
+    @each_boundary
+    @pytest.mark.asyncio
     async def test_a_cancellation_passes_unchanged(self, boundary: str):
         cancelled = asyncio.CancelledError(planted.CODE)
 

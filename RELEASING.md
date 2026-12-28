@@ -10,10 +10,10 @@ How to cut a release from `main`. The workflows a tag runs are listed in
 2. On a branch from `main`, move the entries under `## [Unreleased]` in `CHANGELOG.md` to a new
    section below it, headed `## [X.Y.Z] - YYYY-MM-DD`, breaking entries first under each
    heading. That section becomes the release notes; an entry may wrap across lines, since the
-   notes join them. Then replace the `[Unreleased]` link, which before the first release points
-   at `commits/main`, and add a link for the new version. Keep all link definitions at the end
-   of the file, below every section and after a blank line, since one written straight after an
-   entry becomes part of that entry's text:
+   notes join them. Then replace the `[Unreleased]` link, which compares from the previous tag
+   (`v4.0.0-rc.1` before 4.0.0), and add a link for the new version. Keep all link definitions
+   at the end of the file, below every section and after a blank line, since one written
+   straight after an entry becomes part of that entry's text:
 
    ```markdown
    [Unreleased]: https://github.com/Jartan-LLC/pyfidelity/compare/vX.Y.Z...HEAD
@@ -228,7 +228,9 @@ For a tag with a pre-release version, such as `v4.0.0-rc.1`:
   Before the first full release, the run fails and says there is nothing to deploy.
 
 `release.yml` builds a release's notes from its own CHANGELOG section only, so a final
-release's section repeats the entries of its pre-releases, breaking ones first.
+release's section repeats the entries of its pre-releases, breaking ones first. 4.0.0's section
+takes in 4.0.0-rc.1's entries instead, and rc.1 has no section of its own: 4.0.0 is the first
+release published to PyPI.
 
 ## Rehearsing on TestPyPI
 

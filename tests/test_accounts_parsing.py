@@ -439,8 +439,30 @@ def test_header_case_is_ignored():
         pytest.param(full_row(symbol="PLNTD").removesuffix(",Cash"), "Line 3 .* cut off", id="one"),
         pytest.param(
             full_row(symbol="PLNTD", current_value="$1,500.00"),
-            "Line 3 .* beyond its last column",
+            "Line 3 .* may have moved a column",
             id="unquoted-comma",
+        ),
+        pytest.param(
+            full_row(
+                symbol="PLNTD", current_value="$1,500.00", total_cost_basis="$1000.00", type=""
+            ),
+            "Line 3 .* may have moved a column",
+            id="unquoted-comma-and-blank-type",
+        ),
+        pytest.param(
+            "Z12345678,Individual,FCASH**,HELD IN MONEY MARKET,,,,$1,234.56,,,,,1.00%,,,",
+            "Line 3 .* may have moved a column",
+            id="core-row-unquoted-comma",
+        ),
+        pytest.param(
+            full_row(symbol="PLNTD", current_value="$1,500.00", average_cost_basis="", type=""),
+            "Line 3 .* may have moved a column",
+            id="unquoted-comma-and-blank-average-cost-and-type",
+        ),
+        pytest.param(
+            "Z12345678,Individual,FCASH**,HELD IN MONEY MARKET,,,,$1,234.56,,,,,,,,",
+            "Line 3 .* may have moved a column",
+            id="split-dollar-amount-only",
         ),
     ],
 )
@@ -453,8 +475,40 @@ def test_a_damaged_position_row_raises_with_its_line_and_none_of_its_text(row: s
     assert not isinstance(error, PageChangedError)
     assert error.context["line"] == 3
     assert error.__cause__ is None
-    for text in ("Z12345678", "Planted", "PLNTD", "500.00"):
+    for text in ("Z12345678", "Planted", "PLNTD", "FCASH", "500.00", "234.56"):
         assert text not in f"{error} {error.context}"
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.parametrize(
+    ("row", "field", "value", "unparsed"),
+    [
+        pytest.param(
+            full_row(quantity="10", last_price="150.00"),
+            "last_price",
+            Decimal("150.00"),
+            {},
+            id="price-without-dollar-sign",
+        ),
+        pytest.param(
+            full_row(last_price="98.50%"),
+            "last_price",
+            None,
+            {"last_price": "98.50%"},
+            id="price-as-a-percent",
+        ),
+    ],
+)
+def test_a_number_that_only_looks_like_a_split_is_no_shifted_row(
+    row: str, field: str, value: Decimal | None, unparsed: dict[str, str]
+):
+    """A quantity before a price without `$`, or a bond priced as a percent, is read as it is."""
+    (position,) = parse_positions(row)
+
+    assert getattr(position, field) == value
+    assert position.unparsed_fields == unparsed
+    assert position.average_cost_basis == Decimal("100.00")
 
 
 @pytest.mark.unit

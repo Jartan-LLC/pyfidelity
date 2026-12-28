@@ -24,6 +24,7 @@ from typing import Any, NamedTuple
 import pytest
 
 import pyfidelity
+import pyfidelity.exceptions
 import pyfidelity.models
 from pyfidelity import FidelityAPIError, FidelityAsyncClient, Order
 
@@ -724,8 +725,10 @@ def test_every_public_name_defined_in_exceptions_is_exported():
             case _:
                 pass
 
-    assert "FidelityAPIError" in defined
-    assert {name for name in defined if not name.startswith("_")} <= set(pyfidelity.__all__)
+    public = {name for name in defined if not name.startswith("_")}
+    assert "FidelityAPIError" in public
+    assert public <= set(pyfidelity.__all__)
+    assert sorted(pyfidelity.exceptions.__all__) == sorted(public)
 
 
 @pytest.mark.parametrize("name", ["browser", "auth", "accounts", "trading"])

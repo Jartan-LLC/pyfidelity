@@ -78,6 +78,10 @@ Put a breaking change first under its heading, starting with "Breaking:".
   `login()` (`save_device`, `save_session`), `confirm_2fa()` (`save_session`) and `submit_2fa()`
   (`save_device`, `save_session`); passing one by position raises `TypeError`. The username,
   password and code can still be passed by position.
+- Breaking: `FidelityAsyncClient` raises `ValidationError` when `headless` isn't `True` or `False`,
+  or `session_file_path` isn't a `str`, a `Path` or `None`, before it starts anything. A string
+  such as `"false"` for `headless` went to the browser as given, and a number as
+  `session_file_path` raised `TypeError`.
 - Breaking: every field of `Order`, `Account` and `Position` is keyword-only; passing one by
   position raises `TypeError`. A positional `Order` could place a live order through its sixth
   argument.
@@ -220,8 +224,9 @@ Put a breaking change first under its heading, starting with "Breaking:".
   is empty or has a header but no rows. They returned `{}` and accounts without positions, as if
   nothing was held. `get_positions()` still returns `{}` when the download holds only rows that are
   skipped on purpose: managed accounts, pending activity and disclaimers.
-- Breaking: they also raise `AccountError` when a position's row has text beyond the last column.
-  Its values were read from the wrong columns.
+- Breaking: they also raise `AccountError` when a position's row shows the marks of an unquoted
+  comma in an amount: text beyond the last column, an amount in the Type column, or a dollar amount
+  split at its thousands comma. Its values were read from the wrong columns.
 - Breaking: `Account.positions` can be `None`, which means the positions weren't read, as in
   accounts from `get_simple_accounts()` and in managed accounts from `get_accounts()`. An empty list
   means the positions download lists none for the account.
@@ -333,6 +338,8 @@ Put a breaking change first under its heading, starting with "Breaking:".
   1500. A price may have one `$` in front, as in `"$1,000.50"`.
 - Breaking: `account_suffix` in `Order.to_safe_dict()` is masked (`***5678`) instead of the bare
   last four characters.
+- Breaking: `validate_non_empty_string()` takes `field_name` by keyword only; passing it by
+  position raises `TypeError`.
 - pyfidelity installs from PyPI: `pip install pyfidelity` or `uv add pyfidelity`. A project that
   took it from the private index removes that index and pyfidelity's `[tool.uv.sources]` entry
   from its `pyproject.toml`.
@@ -343,7 +350,7 @@ Put a breaking change first under its heading, starting with "Breaking:".
 - pyfidelity reads no environment variable. It no longer reads `CAMOUFOX_EXECUTABLE_PATH`: to
   launch a Camoufox build of your own, pass its path as `executable_path`. Camoufox itself may
   still honour the variable.
-- After a `login()` that fails with anything but a 2FA request or a refused username or password
+- After a `login()` that fails with anything but a 2FA request or an empty username or password
   (`ValidationError`), or a `load_session()` that fails after reading its file, the client has no
   browser and `is_authenticated` is false.
 - A login that replaces an open browser presents the same device to Fidelity: that browser's
@@ -408,6 +415,9 @@ Put a breaking change first under its heading, starting with "Breaking:".
 - The API reference's docstrings say what a caller acts on: history, request mechanics and repeated
   facts are gone, and docstrings that described behaviour pyfidelity doesn't have are corrected. The
   rules they follow are in `docs/development/api_convention.md`.
+- A 2FA request (`TwoFactorRequiredError` and its subclasses) or a `ValidationError` that a call
+  raises is logged at DEBUG without a traceback, instead of at ERROR with one. Your code handles
+  both, so an alert on ERROR records no longer fires on every login that asks for 2FA.
 
 ### Removed
 
@@ -518,6 +528,8 @@ Put a breaking change first under its heading, starting with "Breaking:".
 - `get_positions()` and `get_accounts()` running at the same time in two clients no longer return
   each other's accounts or fail. One could return the other client's positions or raise
   `AccountError`.
+- `clear_session()` also deletes the temporary copy of the session (`.<file name>.tmp.<random>`)
+  that a save cut off by a crash can leave beside the file. It holds a live login.
 
 ### Security
 

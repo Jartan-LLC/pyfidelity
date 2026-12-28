@@ -34,7 +34,7 @@ pyfidelity.TwoFactorCodeRejectedError
 pyfidelity.TwoFactorRequiredError
 pyfidelity.ValidationError
 pyfidelity.validate_account_number(account_number: str) -> str
-pyfidelity.validate_non_empty_string(value: str, field_name: str = 'Field') -> str
+pyfidelity.validate_non_empty_string(value: str, *, field_name: str = 'Field') -> str
 pyfidelity.validate_price(price: int | float | str | Decimal) -> Decimal
 pyfidelity.validate_quantity(quantity: int | float | str | Decimal) -> Decimal
 pyfidelity.validate_symbol(symbol: str) -> str

@@ -4,7 +4,7 @@ import dataclasses
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from types import TracebackType
+from types import TracebackType, UnionType
 from typing import Any, Self
 
 from pyfidelity._core.accounts import AsyncAccountModule
@@ -30,6 +30,11 @@ def _require_positive_whole_number(option: str, value: object) -> None:
     # bool is a subclass of int, so True would pass as 1.
     if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
         raise ValidationError(f"{option} must be a positive whole number, not {value!r}")
+
+
+def _require_instance(option: str, value: object, kinds: type | UnionType, expected: str) -> None:
+    if not isinstance(value, kinds):
+        raise ValidationError(f"{option} must be {expected}, not {type(value).__name__}")
 
 
 class FidelityAsyncClient:
@@ -75,7 +80,8 @@ class FidelityAsyncClient:
             but doesn't end the session at Fidelity.
 
     Raises:
-        ValidationError: If a timeout is not a positive whole number.
+        ValidationError: If a timeout is not a positive whole number, `headless` is not a bool,
+            or `session_file_path` is not a str, a Path or None.
 
     Example:
         Restore the saved session, and log in only when there is none to use::
@@ -95,7 +101,7 @@ class FidelityAsyncClient:
                             await client.confirm_2fa()
                         except TwoFactorRequiredError:  # not approved: ask for a text instead
                             await finish_by_sms(client)
-                    except SMSCodeRequiredError:
+                    except (SMSCodeRequiredError, AppNotificationFailedError):
                         await finish_by_sms(client)
                     except TOTPCodeRequiredError:
                         await client.submit_2fa(input("Authenticator code: "))
@@ -119,7 +125,7 @@ class FidelityAsyncClient:
                             await client.confirm_2fa()
                         except TwoFactorRequiredError:  # not approved: ask for a text instead
                             await finish_by_sms(client)
-                    except SMSCodeRequiredError:
+                    except (SMSCodeRequiredError, AppNotificationFailedError):
                         await finish_by_sms(client)
                     except TOTPCodeRequiredError:
                         await client.submit_2fa(input("Authenticator code: "))
@@ -141,6 +147,10 @@ class FidelityAsyncClient:
         """Create the client; the class docstring says what each option means."""
         _require_positive_whole_number("page_load_timeout_ms", page_load_timeout_ms)
         _require_positive_whole_number("element_timeout_ms", element_timeout_ms)
+        _require_instance("headless", headless, bool, "True or False")
+        _require_instance(
+            "session_file_path", session_file_path, str | Path | None, "a str, a Path or None"
+        )
 
         # Path("") is the working directory, so "" means no session file.
         self._session_file = SessionFile(session_file_path) if session_file_path else None
@@ -445,7 +455,9 @@ class FidelityAsyncClient:
     async def validate_session(self) -> bool:
         """Ask Fidelity whether this client is still logged in.
 
-        Loads a page of Fidelity's site in the client's browser.
+        Loads a page of Fidelity's site in the client's browser. While a login waits for 2FA,
+        that leaves the 2FA page, so confirm_2fa(), request_sms_code() and submit_2fa() can't
+        finish it: log in again.
 
         Returns:
             True if the client is logged in. False if it isn't: Fidelity ended
@@ -590,7 +602,10 @@ class FidelityAsyncClient:
     async def clear_session(self) -> None:
         """Delete the session file, if there is one.
 
-        close() doesn't write it back; a later save_session(), or a login that
+        It also deletes the copy a save cut off by a crash can leave beside the file, named
+        ".<file name>.tmp." and a random suffix.
+
+        close() doesn't write the file back; a later save_session(), or a login that
         saves, does. The client stays logged in, and Fidelity isn't told: the
         session may stay valid on its side.
 
@@ -731,7 +746,8 @@ class FidelityAsyncClient:
             AccountPageChangedError: If the positions file lacks a column
                 pyfidelity reads.
             AccountError: If the download fails, is empty or holds no rows, or a
-                position's row in it is cut off or has text beyond its last column.
+                position's row in it is cut off or its values may have moved a column,
+                as an unquoted comma in an amount moves them.
             BrowserTimeoutError: If a browser operation times out during the download.
             BrowserError: If browser operations fail in another way during the download.
         """
@@ -789,8 +805,9 @@ class FidelityAsyncClient:
                 appears on the page. Nothing was placed.
             BrowserError: If browser operations fail in another way. Nothing was placed.
             OrderMayBePlacedError: If anything fails from the click on Place Order on,
-                with `dry=False`. The order may have been placed: check the account's
-                orders before placing it again, and don't retry automatically.
+                with `dry=False`, including a click that failed before it was sent. The
+                order may have been placed: check the account's orders before placing it
+                again, and don't retry automatically.
             asyncio.CancelledError: If the call is cancelled, as by a timeout of the
                 caller's own. From the click on Place Order on, that may leave a placed
                 order, and a WARNING is logged: check the account's orders before

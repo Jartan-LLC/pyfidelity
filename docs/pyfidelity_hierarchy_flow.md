@@ -157,7 +157,7 @@ After a failed `confirm_2fa()`, `request_sms_code()` or `submit_2fa()` the brows
 - `SessionData` dataclass - What the file holds: username, browser state (Playwright's storage state) and Camoufox fingerprint
 - `SessionFile.read()` - The saved session, or None if there is no file
 - `SessionFile.write()` - Replace the file through a temporary one, readable and writable by its owner only
-- `SessionFile.delete()` - Delete the file if there is one
+- `SessionFile.delete()` - Delete the file if there is one, and any temporary file a crashed write left
 - `lasting_device()` - The cookies and storage that outlast a browser restart, for a fresh login
 
 The file is a JSON object:
@@ -347,9 +347,8 @@ The [Exception Handling Development Guide](development/exception_handling.md) co
 
 **Primary Responsibilities**:
 
-- Input validation for symbols, account numbers, quantities
-- Data format normalization and cleaning
-- Range and format checking
+- Input validation for symbols, account numbers, quantities, prices and required strings
+- Return each value in the form the library uses, such as a symbol in upper case or a quantity as a `Decimal`
 
 ### Configuration Layer
 
@@ -525,7 +524,7 @@ FidelityAsyncClient.get_accounts()
 │   │       ├── Raise AccountError [empty file]
 │   │       ├── Raise AccountPageChangedError [a required column is missing]
 │   │       ├── Skip disclaimer, managed-account and pending-activity rows
-│   │       ├── Raise AccountError [a position's row lacks a cell, or has text beyond the last column]
+│   │       ├── Raise AccountError [a position's row lacks a cell, or its values may have moved a column]
 │   │       ├── Parse the other rows into Position objects [a number that can't be read: None, its text in unparsed_fields]
 │   │       ├── Raise AccountError [a header and no rows]
 │   │       └── Return the positions, grouped by account number

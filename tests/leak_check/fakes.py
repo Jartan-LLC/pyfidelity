@@ -94,6 +94,7 @@ KIND_OF: dict[str, OperationKind] = {
     "evaluate_all": "evaluate",
     "wait_for_event": "download",
     "save_as": "download",
+    "delete": "download",
     "close": "close",
     "stop": "close",
 }
@@ -344,6 +345,9 @@ class FakeDownload(_Fake):
     async def save_as(self, path: Path) -> None:
         self.site.used.add("positions file")
         await asyncio.to_thread(path.write_bytes, self.site.positions_file)
+
+    async def delete(self) -> None:
+        pass
 
 
 class _DownloadInfo:

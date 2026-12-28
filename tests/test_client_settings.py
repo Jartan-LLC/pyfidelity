@@ -241,6 +241,40 @@ def test_a_timeout_that_is_no_positive_whole_number_is_refused(name: str, value:
     manager.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("headless", "false"),
+        ("headless", 0),
+        ("headless", None),
+        ("session_file_path", 123),
+        ("session_file_path", b"session.json"),
+    ],
+    ids=repr,
+)
+def test_an_option_of_another_type_is_refused(name: str, value: object):
+    with (
+        patch("pyfidelity.async_client.AsyncBrowserManager") as manager,
+        pytest.raises(ValidationError, match=f"^{name} must be "),
+    ):
+        FidelityAsyncClient(**{name: value})  # pyright: ignore[reportArgumentType]
+
+    manager.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("headless", False),
+        ("session_file_path", "session.json"),
+        ("session_file_path", Path("session.json")),
+    ],
+    ids=repr,
+)
+def test_an_option_of_its_own_type_is_accepted(name: str, value: object):
+    FidelityAsyncClient(**{name: value})  # pyright: ignore[reportArgumentType]
+
+
 @pytest.mark.parametrize("name", ["page_load_timeout_ms", "element_timeout_ms"])
 def test_a_timeout_of_one_millisecond_is_accepted(name: str):
     client = FidelityAsyncClient(**{name: 1})  # pyright: ignore[reportArgumentType]

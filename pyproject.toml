@@ -67,10 +67,19 @@ packages = ["src/pyfidelity"]
 
 # Keep the sdist to source + tests + the root conftest.py, so the suite and its
 # fixtures ship consistently — not dev tooling like .github/ or .devcontainer/,
-# nor the tests of the scripts in ci/, which need that directory.
+# nor the tests that need files the sdist leaves out, such as ci/, docs/ and
+# run_integration_tests.py.
 [tool.hatch.build.targets.sdist]
 include = ["src", "tests", "conftest.py"]
-exclude = ["tests/ci"]
+exclude = [
+    "tests/ci",
+    "tests/test_exception_docs.py",
+    "tests/test_leak_check.py",
+    "tests/test_live_proof.py",
+    "tests/test_public_api.py",
+    "tests/test_run_integration_tests.py",
+    "tests/test_session_examples.py",
+]
 
 [tool.ruff]
 target-version = "py313"

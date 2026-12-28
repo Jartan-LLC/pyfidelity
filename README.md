@@ -69,6 +69,7 @@ from decimal import Decimal
 from pathlib import Path
 from pyfidelity import (
     FidelityAsyncClient,
+    AppNotificationFailedError,
     AppNotificationRequiredError,
     SMSCodeRequiredError,
     TOTPCodeRequiredError,
@@ -100,7 +101,7 @@ async def main():
                     await client.confirm_2fa()
                 except TwoFactorRequiredError:  # not approved: ask for a text instead
                     await finish_by_sms(client)
-            except SMSCodeRequiredError:
+            except (SMSCodeRequiredError, AppNotificationFailedError):
                 await finish_by_sms(client)
             except TOTPCodeRequiredError:
                 await client.submit_2fa(input("Authenticator code: "))

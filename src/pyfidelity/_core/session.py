@@ -5,6 +5,7 @@ No other module knows the file's format or touches the file.
 
 import asyncio
 import contextlib
+import glob
 import json
 import math
 import os
@@ -124,10 +125,10 @@ class SessionFile:
         await asyncio.to_thread(self._write, session)
 
     async def delete(self) -> None:
-        """Delete the file, if there is one.
+        """Delete the file, if there is one, and any copy a crashed write left beside it.
 
         Raises:
-            SessionStateError: If the file can't be deleted.
+            SessionStateError: If a file can't be deleted.
         """
         await asyncio.to_thread(self._delete)
 
@@ -144,7 +145,7 @@ class SessionFile:
             folder = self.path.parent
             folder.mkdir(parents=True, exist_ok=True)
             # mkstemp() makes the file readable and writable by its owner only.
-            fd, name = tempfile.mkstemp(dir=folder, prefix=f".{self.path.name}.tmp.")
+            fd, name = tempfile.mkstemp(dir=folder, prefix=self._temporary_prefix)
             temporary = Path(name)
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -159,6 +160,13 @@ class SessionFile:
     def _delete(self) -> None:
         with self._lock, self._failures_converted("delete"):
             self.path.unlink(missing_ok=True)
+            # Each holds the whole session, a live login.
+            for leftover in self.path.parent.glob(glob.escape(self._temporary_prefix) + "*"):
+                leftover.unlink(missing_ok=True)
+
+    @property
+    def _temporary_prefix(self) -> str:
+        return f".{self.path.name}.tmp."
 
     @contextlib.contextmanager
     def _failures_converted(self, operation: Literal["read", "write", "delete"]) -> Generator[None]:

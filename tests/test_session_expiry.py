@@ -14,7 +14,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -209,7 +209,7 @@ class FakeBrowser:
             self._record(*SAVE_DOWNLOAD)
             await asyncio.to_thread(path.write_text, POSITIONS_CSV, encoding="utf-8")
 
-        download = Mock(url="blob:positions", save_as=save_as)
+        download = Mock(url="blob:positions", save_as=save_as, delete=AsyncMock())
         download.suggested_filename = "positions.csv"
         return download
 

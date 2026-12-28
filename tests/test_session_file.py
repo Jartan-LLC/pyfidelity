@@ -195,6 +195,27 @@ async def test_a_missing_file_is_no_session_and_nothing_to_delete(tmp_path: Path
             await store.delete()
 
 
+@pytest.mark.asyncio
+async def test_a_delete_removes_what_a_crashed_write_left(path: Path):
+    """Each leftover holds the whole session, a live login."""
+    store = SessionFile(path)
+    await store.write(SESSION)
+    # A write whose process dies before it can clean up.
+    with (
+        patch.object(Path, "replace", side_effect=OSError),
+        patch.object(Path, "unlink"),
+        pytest.raises(SessionStateError),
+    ):
+        await store.write(SESSION)
+    for name in ("other.json", ".other.json.tmp.abc", "session.json.bak"):
+        (path.parent / name).write_text("{}")
+    assert len(file_names(path.parent)) == 5
+
+    await store.delete()
+
+    assert file_names(path.parent) == [".other.json.tmp.abc", "other.json", "session.json.bak"]
+
+
 # --- No file content in an error ---
 
 PLANTED = "planted-cookie-secret"

@@ -2,6 +2,7 @@
 
 import asyncio
 import csv
+import itertools
 import json
 import re
 import tempfile
@@ -12,6 +13,7 @@ from decimal import Decimal
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import NamedTuple, cast
+from urllib.parse import urlsplit
 
 from pyfidelity._core import _page_fetch
 from pyfidelity._core.browser import AsyncBrowserManager
@@ -414,6 +416,35 @@ def _is_skipped_on_purpose(account_cell: str, symbol_cell: str | None) -> bool:
     )
 
 
+# Characters of an amount, which no account type has.
+_SHIFTED_TYPE = re.compile(r"[\d$%]")
+# The two halves of a dollar amount an unquoted thousands comma split: "$1" then "234.56".
+_THOUSANDS_HEAD = re.compile(r"[+-]?\$[+-]?[0-9]{1,3}")
+_THOUSANDS_TAIL = re.compile(r"[0-9]{3}(?:\.|$)")
+
+
+def _is_shifted(row: dict[str, str], cells_in_order: list[str], overflow: list[str]) -> bool:
+    """Whether a row's values may sit one column right, as an unquoted comma in an amount puts them.
+
+    Such a shift leaves text beyond the last column, an amount in the Type column, or a dollar
+    amount split at its thousands comma. Any one can be missing, as when the cells it would show
+    are blank, so each is checked. Blank cells beyond the last column are accepted, and so is a
+    cell in the other column's unit, which is only unreadable.
+
+    Args:
+        row: The cells the parser reads, by column.
+        cells_in_order: Every cell of the row, in the file's order.
+        overflow: The cells beyond the header's last column.
+    """
+    if any(cell.strip() for cell in overflow) or _SHIFTED_TYPE.search(row["Type"]):
+        return True
+    stripped = [cell.strip() for cell in cells_in_order]
+    return any(
+        _THOUSANDS_HEAD.fullmatch(head) is not None and _THOUSANDS_TAIL.match(tail) is not None
+        for head, tail in itertools.pairwise(stripped)
+    )
+
+
 def _damaged_row(line: int, problem: str) -> AccountError:
     return AccountError(
         f"Line {line} of Fidelity's positions download {problem}",
@@ -547,16 +578,22 @@ class AsyncAccountModule:
                 logger.debug("download_positions_csv: download_callback - click completed")
 
             download = await self.browser.expect_download(download_callback)
+            # The rest of the URL can hold the file itself, as a data: URL does.
+            address = urlsplit(download.url)
             logger.debug(
-                "download_positions_csv: Download received - suggested_filename=%s, url=%s",
+                "download_positions_csv: Download received - suggested_filename=%s, "
+                "url scheme=%s, host=%s",
                 download.suggested_filename,
-                url_without_query(download.url),
+                address.scheme,
+                address.hostname,
             )
 
         with tempfile.TemporaryDirectory(prefix="pyfidelity-") as private_directory:
             positions_csv = Path(private_directory) / "positions.csv"
             with _page_fetch.reports_expired_session(self.browser, operation=operation):
                 await download.save_as(positions_csv)
+                # Playwright keeps its own copy until the browser closes.
+                await download.delete()
             received_at = datetime.now(UTC)
             csv_content = await asyncio.to_thread(_read_as_owner_only, positions_csv)
 
@@ -574,13 +611,14 @@ class AsyncAccountModule:
 
         A file whose rows are all skipped on purpose gives {}. One that is empty or has a header
         but no rows raises, as a failed download looks the same. So does a position's row that lacks
-        a cell or has text beyond the last column, since its values may be in the wrong fields.
+        a cell or whose values may have moved a column (_is_shifted).
         """
         if not csv_content.strip():
             raise AccountError("Fidelity's positions download is empty", operation=_PARSE_POSITIONS)
 
         csv_reader = csv.DictReader(csv_content.splitlines())
         column_names = self._map_position_columns(csv_reader.fieldnames)
+        fieldnames = csv_reader.fieldnames or []
 
         account_positions: dict[str, list[Position]] = {}
         position_count = 0
@@ -604,11 +642,14 @@ class AsyncAccountModule:
                     csv_reader.line_num,
                     "lacks cells: the file was cut off, or isn't the positions file",
                 )
-            # DictReader puts the cells of a long row under None.
-            if any(cell.strip() for cell in csv_row.get(None, [])):
+            # DictReader puts the cells of a long row under None, a list its row type doesn't
+            # express, and gives None for an extra column a short row lacks.
+            overflow = cast(list[str], csv_row.get(None, []))
+            named = (csv_row[name] for name in fieldnames)
+            if _is_shifted(row, [cell for cell in named if cell is not None] + overflow, overflow):
                 raise _damaged_row(
                     csv_reader.line_num,
-                    "has text beyond its last column: its values may be in the wrong columns",
+                    "looks shifted: its values may have moved a column",
                 )
 
             position = _position_from_row(row, downloaded_at=downloaded_at)
@@ -675,7 +716,7 @@ class AsyncAccountModule:
             AccountPageChangedError: If the positions file lacks a column
                 pyfidelity reads.
             AccountError: If the download fails, is empty or holds no rows, or a
-                position's row lacks a cell or has text beyond the last column.
+                position's row lacks a cell or its values may have moved a column.
             BrowserTimeoutError: If a page, an element or the start of the download takes too
                 long.
             BrowserError: If browser operations fail in another way.

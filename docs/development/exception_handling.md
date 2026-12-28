@@ -90,7 +90,7 @@ async def fetch_data(url: str):
 2. **Already-wrapped exceptions pass through** - Prevents double-wrapping
 3. **Full logging at boundaries** - Includes traceback via `exc_info=True`
 4. **Automatic context building** - Extracts safe parameter data
-5. **Business logic exceptions are logged** - Uses the private `_decorator_wrapped` marker to distinguish
+5. **Business logic exceptions are logged** - Uses the private `_decorator_wrapped` marker to distinguish. A 2FA request (`TwoFactorRequiredError` and its subclasses) and a `ValidationError` are outcomes the caller handles, so they are logged at DEBUG without a traceback
 6. **Foreign exceptions are cleaned in place before they are logged** - No code after the decorator may read their text
 
 ### What a foreign exception keeps
@@ -124,7 +124,7 @@ each failure and fails when a planted value comes out.
 
 The decorators use a private `_decorator_wrapped` marker to distinguish between:
 
-- **Business logic exceptions**: Raised intentionally in our code (logged)
+- **Business logic exceptions**: Raised intentionally in our code (logged; at DEBUG without a traceback for a 2FA request or a `ValidationError`)
 - **Decorator-wrapped exceptions**: Already wrapped by a decorator (not re-logged)
 
 The snippet below is simplified from the decorators in `pyfidelity._utils.exception_handlers`:
@@ -144,13 +144,9 @@ except BrowserError as exc:
         # Already wrapped and logged - just re-raise
         raise
     else:
-        # Business logic exception - log its class and its context
-        logger.exception(
-            "Exception in %s: %s",
-            operation,
-            type(exc).__name__,
-            extra={"context": exc.context},
-        )
+        # Business logic exception - log its class and its context: at DEBUG without a
+        # traceback for a 2FA request or a ValidationError, otherwise at ERROR with one
+        _log_passed_on(logger, operation, exc)
         raise
 ```
 

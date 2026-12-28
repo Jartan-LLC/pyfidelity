@@ -10,6 +10,35 @@ from typing import Any
 # The module, not its names: callers would import them from here.
 from pyfidelity import _redaction
 
+__all__ = [
+    "AccountError",
+    "AccountPageChangedError",
+    "AppNotificationFailedError",
+    "AppNotificationRequiredError",
+    "AuthenticationError",
+    "BrowserError",
+    "BrowserTimeoutError",
+    "FidelityAPIError",
+    "InvalidCredentialsError",
+    "LoginPageChangedError",
+    "OrderMayBePlacedError",
+    "OrderRejectedError",
+    "OrderRejection",
+    "PageChangedError",
+    "RateLimitedError",
+    "SMSCodeRequiredError",
+    "SessionExpiredError",
+    "SessionStateError",
+    "SymbolNotFoundError",
+    "TOTPCodeRequiredError",
+    "TicketMismatchError",
+    "TradingError",
+    "TradingPageChangedError",
+    "TwoFactorCodeRejectedError",
+    "TwoFactorRequiredError",
+    "ValidationError",
+]
+
 
 class FidelityAPIError(Exception):
     """Base of every exception pyfidelity raises.
