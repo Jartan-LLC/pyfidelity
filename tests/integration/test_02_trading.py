@@ -5,7 +5,7 @@ Tests trading functionality using the top-level FidelityAsyncClient methods.
 """
 
 import dataclasses
-from decimal import Decimal
+from decimal import ROUND_DOWN, ROUND_UP, Decimal
 
 import pytest
 
@@ -122,8 +122,8 @@ async def test_place_order_limit_buy(
     dry_mode: bool,
 ):
     """Test placing a limit buy order using current market price."""
-    # Use current price - small increment for limit buy
-    limit_price = test_ticker_price - Decimal("0.01")
+    # A quote can carry sub-penny digits, and the ticket takes this price only to the cent.
+    limit_price = (test_ticker_price - Decimal("0.01")).quantize(Decimal("0.01"), ROUND_DOWN)
 
     result = await client.place_order(
         Order(
@@ -157,8 +157,8 @@ async def test_place_order_limit_sell(
     dry_mode: bool,
 ):
     """Test placing a limit sell order using current market price."""
-    # Use current price + small increment for limit sell
-    limit_price = test_ticker_price + Decimal("0.01")
+    # A quote can carry sub-penny digits, and the ticket takes this price only to the cent.
+    limit_price = (test_ticker_price + Decimal("0.01")).quantize(Decimal("0.01"), ROUND_UP)
 
     try:
         result = await client.place_order(
