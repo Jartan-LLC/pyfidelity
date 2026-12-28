@@ -32,8 +32,10 @@ classifiers = [
 dependencies = [
     # 1.48 to 1.50 fail every launch: Camoufox passes an option they don't know.
     "playwright>=1.51.0",
-    # Camoufox caps playwright to the versions its browser build supports.
-    "camoufox>=0.5.9",
+    # Camoufox caps playwright to the versions its browser build supports. 0.5.11 is a
+    # shim over the renamed camoucat package, which pairs with another browser build and
+    # warns on every import; moving to camoucat is #254.
+    "camoufox>=0.5.9,<0.5.10",
 ]
 
 [project.urls]

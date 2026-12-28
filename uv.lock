@@ -963,7 +963,7 @@ docs = [
 
 [package.metadata]
 requires-dist = [
-    { name = "camoufox", specifier = ">=0.5.9" },
+    { name = "camoufox", specifier = ">=0.5.9,<0.5.10" },
     { name = "playwright", specifier = ">=1.51.0" },
 ]
 
