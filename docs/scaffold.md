@@ -94,16 +94,6 @@ among them; `ci/requirements.txt` is, because `post-create.sh` reads uv's pin fr
 Scheduled and manual runs run every job but `wider`, so a `pyproject.toml` or `uv.lock`
 change that breaks only the dev container build shows at the weekly run, not on its PR.
 
-A private repository pays for Actions minutes, and GitHub bills each job as at least one
-minute. Two levers cut those minutes:
-
-- Each Dependabot PR runs CI. In each `updates` entry of `.github/dependabot.yml` whose
-  PRs should batch a month of updates instead of a week, set `interval: "monthly"` and
-  remove `day: "monday"`, which applies to weekly schedules.
-- CI doesn't run on a pushed branch other than `main` until it has a PR, and each push to
-  a PR cancels the run before it, which still bills the minutes it used. A review needs no
-  PR, so finish review rounds on the pushed branch before opening the PR.
-
 ## Publishing
 
 A `v*` tag runs these workflows; `RELEASING.md`, at the repository root, says how to cut one:
