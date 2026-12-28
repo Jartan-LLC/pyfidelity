@@ -113,6 +113,21 @@ def test_a_million_is_a_quantity_and_above_the_highest_price() -> None:
         validate_price("1,000,000")
 
 
+@pytest.mark.parametrize(
+    ("validator", "highest", "message"),
+    [
+        (validate_quantity, "1000000", "Quantity must be at most 1,000,000"),
+        (validate_price, "100000", "Price must be at most 100,000"),
+    ],
+)
+def test_the_highest_quantity_and_price_pass_and_anything_above_is_refused(
+    validator: Callable[[Any], Decimal], highest: str, message: str
+) -> None:
+    assert validator(highest) == Decimal(highest)
+    with pytest.raises(ValidationError, match=f"^{message}$"):
+        validator(f"{highest}.01")
+
+
 def test_read_number_has_no_bounds_and_takes_a_dollar_sign_only_when_told() -> None:
     assert read_number("1,000,000") == Decimal(1000000)
     assert read_number("$1,000,000", dollar_sign=True) == Decimal(1000000)
