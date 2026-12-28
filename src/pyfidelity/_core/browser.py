@@ -8,7 +8,7 @@ import warnings
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Literal, Self, cast, overload
+from typing import Any, Literal, Self, cast
 
 # camoufox's own annotation leaves AsyncNewBrowser's **kwargs untyped.
 from camoufox import AsyncNewBrowser  # pyright: ignore[reportUnknownVariableType]
@@ -630,32 +630,17 @@ class AsyncBrowserManager:
 
         await self.page.keyboard.press(key)
 
-    # Type-only declarations of the two ways to call expect_download, so a type
-    # checker knows which one returns a Download. The decorated definition after
-    # them is the one that runs.
-    @overload
-    async def expect_download(self, callback: Callable[[], Awaitable[object]]) -> Download: ...
-
-    @overload
-    async def expect_download(
-        self, callback: None = None
-    ) -> contextlib.AbstractAsyncContextManager[Any]: ...
-
     @browser_operation("expect_download")
-    async def expect_download(
-        self, callback: Callable[[], Awaitable[object]] | None = None
-    ) -> Download | contextlib.AbstractAsyncContextManager[Any]:
+    async def expect_download(self, callback: Callable[[], Awaitable[object]]) -> Download:
         """Return the download that `callback` starts.
 
         Playwright's own limit of 30 seconds applies, whatever the settings say.
 
         Args:
-            callback: Starts the download, such as by a click. The limit includes its time. If
-                None, the caller starts the download inside the returned context manager.
+            callback: Starts the download, such as by a click. The limit includes its time.
 
         Returns:
-            The download once it has begun, or without `callback` Playwright's context manager
-            that waits for one. What fails in that isn't converted to a BrowserError.
+            The download once it has begun.
 
         Raises:
             BrowserTimeoutError: If no download begins in time.
@@ -669,13 +654,9 @@ class AsyncBrowserManager:
                 context={"not_initialized": True},
             )
 
-        if callback:
-            # Callback pattern
-            async with self.page.expect_download() as download_info:
-                await callback()
-            return await download_info.value
-        # Async context manager pattern # TODO UNTESTED
-        return self.page.expect_download()
+        async with self.page.expect_download() as download_info:
+            await callback()
+        return await download_info.value
 
     @browser_operation("is_checked")
     async def is_checked(self, selector: str) -> bool:
