@@ -10,9 +10,10 @@ from decimal import Decimal, InvalidOperation
 from pyfidelity._redaction import mask_account
 from pyfidelity.exceptions import ValidationError
 
+# The docstrings of validate_symbol, validate_quantity, validate_price and Order
+# write these numbers out: change them with a limit. The quantity and price limits
+# are bounds against obvious input errors.
 MAX_SYMBOL_LENGTH = 10
-# Bounds against obvious input errors. The docstrings of validate_quantity,
-# validate_price and Order write the numbers out: change them with a limit.
 MAX_QUANTITY = Decimal(1_000_000)
 MAX_PRICE = Decimal(100_000)
 
