@@ -35,7 +35,7 @@ dependencies = [
     # Camoufox caps playwright to the versions its browser build supports. 0.5.11 is a
     # shim over the renamed camoucat package, which pairs with another browser build and
     # warns on every import; moving to camoucat is #254.
-    "camoufox>=0.5.9,<0.5.10",
+    "camoufox>=0.5.9,<0.5.12",
 ]
 
 [project.urls]
