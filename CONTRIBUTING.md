@@ -86,5 +86,3 @@ whatever its `-m`: `pytest -m trading` runs only the trading unit tests, and
 `pytest tests/integration` alone collects nothing. `--run-integration` adds the integration tests
 to the rest of the run's selection: `pytest --run-integration` runs every test, the integration
 tests included.
-
-To make the repository public, follow [GOING_PUBLIC.md](GOING_PUBLIC.md).
