@@ -618,14 +618,20 @@ async def test_every_data_call_forgets_a_login_fidelity_has_ended(
     assert client.username is None
 
 
+@pytest.mark.parametrize(
+    "error", [BrowserError("failed"), TradingError("failed"), AccountError("failed")], ids=repr
+)
 @pytest.mark.parametrize(("module", "method", "call"), DATA_CALLS)
 async def test_a_data_call_failing_in_another_way_keeps_the_login(
-    module: str, method: str, call: Callable[[FidelityAsyncClient], Awaitable[object]]
+    module: str,
+    method: str,
+    call: Callable[[FidelityAsyncClient], Awaitable[object]],
+    error: FidelityAPIError,
 ):
-    """A browser failure doesn't show that the session ended."""
-    client = client_whose(module, method, BrowserError("failed"))
+    """A browser, trading or account failure doesn't show that the session ended."""
+    client = client_whose(module, method, error)
 
-    with pytest.raises(BrowserError):
+    with pytest.raises(type(error)):
         await call(client)
 
     assert client.is_authenticated

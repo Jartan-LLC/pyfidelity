@@ -532,7 +532,7 @@ FidelityAsyncClient.get_accounts()
 └── Return List[Account] with positions
 ```
 
-If the browser is on the login page after a navigation, or when a step up to saving the file fails, `download_positions_csv()` raises SessionExpiredError. The client then clears its authentication state, so a later call, save or close doesn't treat the session as live.
+If the browser is on the login page after a navigation, or when a step up to saving the file fails, `download_positions_csv()` raises SessionExpiredError. When that reaches the client through one of its calls, the client is then logged out.
 
 ### Order Flow
 
@@ -567,7 +567,7 @@ FidelityAsyncClient.place_order()
         └── Log a WARNING and let the CancelledError through [the call was cancelled]
 ```
 
-If the browser is on the login page after a navigation, or when a step above the line fails, `place_order()` raises SessionExpiredError: nothing was placed. The client then clears its authentication state. A failure below the line raises OrderMayBePlacedError, on the login page too, because the order may have been placed.
+If the browser is on the login page after a navigation, or when a step above the line fails, `place_order()` raises SessionExpiredError: nothing was placed. The client is then logged out. A failure below the line raises OrderMayBePlacedError, on the login page too, because the order may have been placed.
 
 ### Session Validation Flow
 
