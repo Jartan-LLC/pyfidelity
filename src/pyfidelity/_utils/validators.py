@@ -76,7 +76,7 @@ def validate_symbol(symbol: str) -> str:
 
     # Basic validation - alphanumeric characters, dots, and hyphens
     if not re.match(r"^[A-Z0-9.-]+$", symbol):
-        raise ValidationError(f"Invalid symbol format: {symbol}")
+        raise ValidationError(f"Symbol may hold only letters, digits, dots and hyphens: {symbol}")
 
     # Length check (most symbols are 1-5 characters, but some can be longer)
     if len(symbol) < 1 or len(symbol) > MAX_SYMBOL_LENGTH:
@@ -110,7 +110,10 @@ def validate_account_number(account_number: str) -> str:
     # Fidelity account numbers typically start with a letter (often Z) followed by digits
     # or are all digits, and are usually 6-10 characters long
     if not re.match(r"^[A-Z]?\d{6,9}$", account_number):
-        raise ValidationError(f"Invalid account number format: {mask_account(account_number)}")
+        raise ValidationError(
+            "Account number must be 6 to 9 digits, with or without one letter in front: "
+            f"{mask_account(account_number)}"
+        )
 
     return account_number
 
@@ -151,7 +154,7 @@ def validate_quantity(quantity: int | float | str | Decimal) -> Decimal:
 
     # Check for reasonable upper bound (prevent obvious errors)
     if decimal_quantity > Decimal(1000000):
-        raise ValidationError("Quantity exceeds maximum allowed value")
+        raise ValidationError("Quantity must be at most 1,000,000")
 
     return decimal_quantity
 
@@ -189,11 +192,11 @@ def validate_price(price: int | float | str | Decimal) -> Decimal:
 
     # Validate range
     if decimal_price <= 0:
-        raise ValidationError("Price cannot be negative or 0")
+        raise ValidationError("Price must be positive")
 
     # Check for reasonable upper bound
     if decimal_price > Decimal(100000):
-        raise ValidationError("Price exceeds maximum allowed value")
+        raise ValidationError("Price must be at most 100,000")
 
     return decimal_price
 

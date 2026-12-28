@@ -436,7 +436,10 @@ async def test_a_live_order_without_a_preview_is_not_placed(
     manager: AsyncBrowserManager, monkeypatch: pytest.MonkeyPatch, kind: str
 ):
     async with ticket_tab(manager, ticket=kind, element_timeout_ms=3000) as tab:
-        with no_page_load_pause(monkeypatch), stops(TicketMismatchError, "no place order button"):
+        with (
+            no_page_load_pause(monkeypatch),
+            stops(TicketMismatchError, "never showed a Place Order button"),
+        ):
             await tab.trading.place_order(order(dry=False))
 
         assert await tab.count("previews") == 1
