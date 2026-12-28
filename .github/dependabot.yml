@@ -25,6 +25,11 @@ updates:
       day: "monday"
     commit-message:
       prefix: "chore(deps)"
+    ignore:
+      # 0.5.10 on is a shim over camoucat, which pyfidelity doesn't support yet (#254).
+      # Without this, Dependabot widens pyproject.toml's cap to propose it.
+      - dependency-name: "camoufox"
+        versions: [">=0.5.10"]
     groups:
       minor-and-patch:
         update-types:
