@@ -14,6 +14,8 @@ Say what they must do to upgrade, if anything.
 Put a breaking change first under its heading, starting with "Breaking:".
 -->
 
+## [4.0.0] - 2026-12-28
+
 ### Added
 
 - pyfidelity ships its type annotations (`py.typed`), so type checkers such as pyright and mypy
@@ -545,4 +547,5 @@ Put a breaking change first under its heading, starting with "Breaking:".
   third positional argument, the `AuthenticationError`'s `context` and its error log record held
   your password under `"username"`. 4.0.0 no longer does, and takes `save_device` by keyword only.
 
-[Unreleased]: https://github.com/Jartan-LLC/pyfidelity/compare/v4.0.0-rc.1...HEAD
+[Unreleased]: https://github.com/Jartan-LLC/pyfidelity/compare/v4.0.0...HEAD
+[4.0.0]: https://github.com/Jartan-LLC/pyfidelity/releases/tag/v4.0.0
