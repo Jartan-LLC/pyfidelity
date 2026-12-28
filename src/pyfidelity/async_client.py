@@ -665,7 +665,7 @@ class FidelityAsyncClient:
         Raises:
             SessionStateError: If not authenticated.
             SessionExpiredError: If Fidelity sends the account request or the
-                positions download to its login page.
+                positions download to its login page. The client is then logged out.
             AccountPageChangedError: If a page, response or file doesn't have the
                 shape pyfidelity reads: among others, when no account has a
                 balance field, or, unless allow_unreadable_balances is True, when
@@ -702,7 +702,7 @@ class FidelityAsyncClient:
         Raises:
             SessionStateError: If not authenticated.
             SessionExpiredError: If Fidelity sends the account request to its
-                login page.
+                login page. The client is then logged out.
             AccountPageChangedError: If the page or its account response doesn't
                 have the shape pyfidelity reads: among others, when no account has
                 a balance field, or, unless allow_unreadable_balances is True,
@@ -727,7 +727,7 @@ class FidelityAsyncClient:
         Raises:
             SessionStateError: If not authenticated.
             SessionExpiredError: If Fidelity sends the account request to its
-                login page.
+                login page. The client is then logged out.
             AccountPageChangedError: If the page or its account response doesn't
                 have the shape pyfidelity reads.
             AccountError: If the account list cannot be retrieved in another way,
@@ -751,7 +751,7 @@ class FidelityAsyncClient:
         Raises:
             SessionStateError: If not authenticated.
             SessionExpiredError: If Fidelity sends the browser to its login page
-                during the download.
+                during the download. The client is then logged out.
             AccountPageChangedError: If the positions file lacks a column
                 pyfidelity reads.
             AccountError: If the download fails, is empty or holds no rows, or a
@@ -793,7 +793,7 @@ class FidelityAsyncClient:
                 quantity or the limit price, for example for its decimals. Values are
                 typed as given, never rounded. Nothing was placed.
             SessionExpiredError: If Fidelity ended the session before the order was
-                submitted; nothing was placed.
+                submitted; nothing was placed. The client is then logged out.
             OrderRejectedError: If Fidelity's preview refuses the order or shows a
                 foreign settlement fee. Nothing was placed.
             SymbolNotFoundError: If Fidelity doesn't know the symbol. Nothing was placed.
@@ -822,8 +822,8 @@ class FidelityAsyncClient:
             if not isinstance(order, Order):  # pyright: ignore[reportUnnecessaryIsInstance]
                 raise ValidationError(f"place_order() takes an Order, not {type(order).__name__}")
 
-            # replace() builds a new Order, which checks the types of one changed since it was
-            # built.
+            # replace() builds a new Order, which checks the types of one changed
+            # since it was built.
             request = dataclasses.replace(order, created_at=order.created_at or datetime.now(UTC))
             return await self._trading.place_order(request)
 
@@ -840,7 +840,8 @@ class FidelityAsyncClient:
         Raises:
             SessionStateError: If not authenticated.
             ValidationError: If the symbol is invalid.
-            SessionExpiredError: If Fidelity sends a request to its login page.
+            SessionExpiredError: If Fidelity sends a request to its login page. The
+                client is then logged out.
             TradingPageChangedError: If the trade ticket or the quote doesn't have
                 the shape pyfidelity reads.
             TradingError: If Fidelity returns an error, a quote for another symbol
