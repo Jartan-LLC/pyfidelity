@@ -11,7 +11,9 @@ from pyfidelity._redaction import mask_account
 from pyfidelity.exceptions import ValidationError
 
 MAX_SYMBOL_LENGTH = 10
-MAX_QUANTITY = Decimal(1_000_000)  # A bound against obvious input errors.
+# Bounds against obvious input errors. The docstrings of validate_quantity,
+# validate_price and Order write the numbers out: change them with a limit.
+MAX_QUANTITY = Decimal(1_000_000)
 MAX_PRICE = Decimal(100_000)
 
 # No group follows a leading zero: "0,500" is more likely a half than 500.

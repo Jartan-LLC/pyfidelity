@@ -15,6 +15,7 @@ from pyfidelity._utils.validators import (
     read_number,
     validate_price,
     validate_quantity,
+    validate_symbol,
 )
 from pyfidelity.exceptions import ValidationError
 
@@ -126,6 +127,14 @@ def test_the_highest_quantity_and_price_pass_and_anything_above_is_refused(
     assert validator(highest) == Decimal(highest)
     with pytest.raises(ValidationError, match=f"^{message}$"):
         validator(f"{highest}.01")
+
+
+def test_a_symbol_of_ten_characters_passes_and_a_longer_one_is_refused() -> None:
+    assert validate_symbol("ABCDEFGHIJ") == "ABCDEFGHIJ"
+    with pytest.raises(
+        ValidationError, match=r"^Symbol length must be between 1 and 10 characters: ABCDEFGHIJK$"
+    ):
+        validate_symbol("ABCDEFGHIJK")
 
 
 def test_read_number_has_no_bounds_and_takes_a_dollar_sign_only_when_told() -> None:
