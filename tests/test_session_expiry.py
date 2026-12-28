@@ -32,6 +32,7 @@ from pyfidelity.exceptions import (
     FidelityAPIError,
     OrderMayBePlacedError,
     SessionExpiredError,
+    SessionStateError,
     TicketMismatchError,
     TradingError,
 )
@@ -543,15 +544,17 @@ async def place_order_through(client: FidelityAsyncClient) -> object:
         ),
     ],
 )
-async def test_the_client_raises_and_changes_nothing_else(
+async def test_the_client_raises_and_forgets_the_login(
     call: Callable[[FidelityAsyncClient], Awaitable[object]], expected_steps: list[Step]
 ):
-    """No login, retry or browser close, and the client still counts as logged in."""
+    """No login, retry or browser close; the client counts as logged out, and its next call
+    raises SessionStateError without using the browser."""
     browser: Any = FakeBrowser(login_from_navigation=1)
     client = FidelityAsyncClient()
     client._browser = browser
     client._auth = AsyncAuthModule(browser)
     client._auth._logged_in = True
+    client._auth._username = "user"
     client._accounts = AsyncAccountModule(browser)
     client._trading = AsyncTradingModule(browser)
 
@@ -559,4 +562,77 @@ async def test_the_client_raises_and_changes_nothing_else(
         await call(client)
 
     assert browser.steps == expected_steps
+    assert not client.is_authenticated
+    assert client.username is None
+
+    with pytest.raises(SessionStateError, match="not authenticated"):
+        await call(client)
+    assert browser.steps == expected_steps
+
+
+async def quote_through(client: FidelityAsyncClient) -> object:
+    return await client.get_current_price("NOK")
+
+
+DATA_CALLS = [
+    pytest.param("_accounts", "get_accounts", FidelityAsyncClient.get_accounts, id="get_accounts"),
+    pytest.param(
+        "_accounts",
+        "get_simple_accounts",
+        FidelityAsyncClient.get_simple_accounts,
+        id="get_simple_accounts",
+    ),
+    pytest.param(
+        "_accounts",
+        "get_account_numbers",
+        FidelityAsyncClient.get_account_numbers,
+        id="get_account_numbers",
+    ),
+    pytest.param(
+        "_accounts", "get_positions", FidelityAsyncClient.get_positions, id="get_positions"
+    ),
+    pytest.param("_trading", "get_current_price", quote_through, id="get_current_price"),
+    pytest.param("_trading", "place_order", place_order_through, id="place_order"),
+]
+
+
+def client_whose(module: str, method: str, raises: Exception) -> FidelityAsyncClient:
+    client = FidelityAsyncClient()
+    client._auth = AsyncAuthModule(Mock())
+    client._auth._logged_in = True
+    client._auth._username = "user"
+    setattr(client, module, Mock(**{method: AsyncMock(side_effect=raises)}))
+    return client
+
+
+@pytest.mark.parametrize(("module", "method", "call"), DATA_CALLS)
+async def test_every_data_call_forgets_a_login_fidelity_has_ended(
+    module: str, method: str, call: Callable[[FidelityAsyncClient], Awaitable[object]]
+):
+    client = client_whose(module, method, SessionExpiredError("ended"))
+
+    with pytest.raises(SessionExpiredError):
+        await call(client)
+
+    assert not client.is_authenticated
+    assert client.username is None
+
+
+@pytest.mark.parametrize(
+    "error", [BrowserError("failed"), TradingError("failed"), AccountError("failed")], ids=repr
+)
+@pytest.mark.parametrize(("module", "method", "call"), DATA_CALLS)
+async def test_a_data_call_failing_in_another_way_keeps_the_login(
+    module: str,
+    method: str,
+    call: Callable[[FidelityAsyncClient], Awaitable[object]],
+    error: FidelityAPIError,
+):
+    """A browser, trading or account failure doesn't show that the session ended."""
+    client = client_whose(module, method, error)
+
+    with pytest.raises(type(error)):
+        await call(client)
+
     assert client.is_authenticated
+    assert client.username == "user"

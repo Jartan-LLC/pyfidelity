@@ -1,6 +1,8 @@
 """The client: one class for logging in, reading accounts and placing orders."""
 
+import contextlib
 import dataclasses
+from collections.abc import Generator
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -18,7 +20,7 @@ from pyfidelity._settings import (
     ClientSettings,
 )
 from pyfidelity._utils.logging import get_logger
-from pyfidelity.exceptions import SessionStateError, ValidationError
+from pyfidelity.exceptions import SessionExpiredError, SessionStateError, ValidationError
 from pyfidelity.models.account import Account
 from pyfidelity.models.order import Order, OrderResult
 from pyfidelity.models.position import Position
@@ -218,6 +220,24 @@ class FidelityAsyncClient:
             await self._browser.close()
         finally:
             self._auth.clear_authentication()
+
+    @contextlib.contextmanager
+    def _signed_in(self, action: str) -> Generator[None]:
+        """Run a call that needs the login, and forget the login if Fidelity has ended it.
+
+        Forgetting it keeps a later call, save or close from treating the ended session as
+        live. The browser stays open: a login() goes on from it as the same device.
+
+        Raises:
+            SessionStateError: If not authenticated, before the call runs.
+        """
+        if not self.is_authenticated:
+            raise SessionStateError(f"Cannot {action}: not authenticated")
+        try:
+            yield
+        except SessionExpiredError:
+            self._auth.clear_authentication()
+            raise
 
     async def _save_before_closing(self) -> None:
         """Save the session before its browser closes, if it is kept in the file."""
@@ -469,10 +489,11 @@ class FidelityAsyncClient:
 
     @property
     def is_authenticated(self) -> bool:
-        """Whether Fidelity accepted this client's session when it was last checked.
+        """Whether Fidelity accepted this client's session when it was last used.
 
-        A login, load_session() and validate_session() check it. Fidelity can end
-        the session later without this changing; ask with validate_session().
+        A login, load_session() and validate_session() check it, and it turns False
+        when a call finds that Fidelity has ended the session. Fidelity can end it
+        between calls without this changing; ask with validate_session().
         """
         return self._auth.is_authenticated
 
@@ -644,7 +665,7 @@ class FidelityAsyncClient:
         Raises:
             SessionStateError: If not authenticated.
             SessionExpiredError: If Fidelity sends the account request or the
-                positions download to its login page.
+                positions download to its login page. The client is then logged out.
             AccountPageChangedError: If a page, response or file doesn't have the
                 shape pyfidelity reads: among others, when no account has a
                 balance field, or, unless allow_unreadable_balances is True, when
@@ -656,11 +677,10 @@ class FidelityAsyncClient:
             BrowserTimeoutError: If a browser operation times out.
             BrowserError: If browser operations fail in another way.
         """
-        if not self.is_authenticated:
-            raise SessionStateError("Cannot get accounts: not authenticated")
-        return await self._accounts.get_accounts(
-            allow_unreadable_balances=allow_unreadable_balances
-        )
+        with self._signed_in("get accounts"):
+            return await self._accounts.get_accounts(
+                allow_unreadable_balances=allow_unreadable_balances
+            )
 
     async def get_simple_accounts(
         self, *, allow_unreadable_balances: bool = False
@@ -682,7 +702,7 @@ class FidelityAsyncClient:
         Raises:
             SessionStateError: If not authenticated.
             SessionExpiredError: If Fidelity sends the account request to its
-                login page.
+                login page. The client is then logged out.
             AccountPageChangedError: If the page or its account response doesn't
                 have the shape pyfidelity reads: among others, when no account has
                 a balance field, or, unless allow_unreadable_balances is True,
@@ -693,11 +713,10 @@ class FidelityAsyncClient:
             BrowserTimeoutError: If a browser operation times out.
             BrowserError: If browser operations fail in another way.
         """
-        if not self.is_authenticated:
-            raise SessionStateError("Cannot get simple accounts: not authenticated")
-        return await self._accounts.get_simple_accounts(
-            allow_unreadable_balances=allow_unreadable_balances
-        )
+        with self._signed_in("get simple accounts"):
+            return await self._accounts.get_simple_accounts(
+                allow_unreadable_balances=allow_unreadable_balances
+            )
 
     async def get_account_numbers(self) -> list[str]:
         """Get the number of every account, without reading any balance.
@@ -708,7 +727,7 @@ class FidelityAsyncClient:
         Raises:
             SessionStateError: If not authenticated.
             SessionExpiredError: If Fidelity sends the account request to its
-                login page.
+                login page. The client is then logged out.
             AccountPageChangedError: If the page or its account response doesn't
                 have the shape pyfidelity reads.
             AccountError: If the account list cannot be retrieved in another way,
@@ -716,9 +735,8 @@ class FidelityAsyncClient:
             BrowserTimeoutError: If a browser operation times out.
             BrowserError: If browser operations fail in another way.
         """
-        if not self.is_authenticated:
-            raise SessionStateError("Cannot get account numbers: not authenticated")
-        return await self._accounts.get_account_numbers()
+        with self._signed_in("get account numbers"):
+            return await self._accounts.get_account_numbers()
 
     async def get_positions(self) -> dict[str, list[Position]]:
         """Get the positions of every account in Fidelity's positions download.
@@ -733,7 +751,7 @@ class FidelityAsyncClient:
         Raises:
             SessionStateError: If not authenticated.
             SessionExpiredError: If Fidelity sends the browser to its login page
-                during the download.
+                during the download. The client is then logged out.
             AccountPageChangedError: If the positions file lacks a column
                 pyfidelity reads.
             AccountError: If the download fails, is empty or holds no rows, or a
@@ -741,9 +759,8 @@ class FidelityAsyncClient:
             BrowserTimeoutError: If a browser operation times out during the download.
             BrowserError: If browser operations fail in another way during the download.
         """
-        if not self.is_authenticated:
-            raise SessionStateError("Cannot get positions: not authenticated")
-        return await self._accounts.get_positions()
+        with self._signed_in("get positions"):
+            return await self._accounts.get_positions()
 
     async def place_order(self, order: Order) -> OrderResult:
         """Place an order at Fidelity, or only preview it if its `dry` is True.
@@ -776,7 +793,7 @@ class FidelityAsyncClient:
                 quantity or the limit price, for example for its decimals. Values are
                 typed as given, never rounded. Nothing was placed.
             SessionExpiredError: If Fidelity ended the session before the order was
-                submitted; nothing was placed.
+                submitted; nothing was placed. The client is then logged out.
             OrderRejectedError: If Fidelity's preview refuses the order or shows a
                 foreign settlement fee. Nothing was placed.
             SymbolNotFoundError: If Fidelity doesn't know the symbol. Nothing was placed.
@@ -801,15 +818,14 @@ class FidelityAsyncClient:
                 order, and a WARNING is logged: check the account's orders before
                 placing it again.
         """
-        if not self.is_authenticated:
-            raise SessionStateError("Cannot place order: not authenticated")
+        with self._signed_in("place order"):
+            if not isinstance(order, Order):  # pyright: ignore[reportUnnecessaryIsInstance]
+                raise ValidationError(f"place_order() takes an Order, not {type(order).__name__}")
 
-        if not isinstance(order, Order):  # pyright: ignore[reportUnnecessaryIsInstance]
-            raise ValidationError(f"place_order() takes an Order, not {type(order).__name__}")
-
-        # replace() builds a new Order, which checks the types of one changed since it was built.
-        request = dataclasses.replace(order, created_at=order.created_at or datetime.now(UTC))
-        return await self._trading.place_order(request)
+            # replace() builds a new Order, which checks the types of one changed
+            # since it was built.
+            request = dataclasses.replace(order, created_at=order.created_at or datetime.now(UTC))
+            return await self._trading.place_order(request)
 
     async def get_current_price(self, symbol: str) -> Decimal:
         """Get the last trade price Fidelity quotes for a symbol.
@@ -826,7 +842,8 @@ class FidelityAsyncClient:
         Raises:
             SessionStateError: If not authenticated.
             ValidationError: If the symbol is invalid.
-            SessionExpiredError: If Fidelity sends a request to its login page.
+            SessionExpiredError: If Fidelity sends a request to its login page. The
+                client is then logged out.
             TradingPageChangedError: If the trade ticket or the quote doesn't have
                 the shape pyfidelity reads.
             TradingError: If Fidelity returns an error, a quote for another symbol
@@ -835,7 +852,5 @@ class FidelityAsyncClient:
             BrowserTimeoutError: If a browser operation times out.
             BrowserError: If browser operations fail in another way.
         """
-        if not self.is_authenticated:
-            raise SessionStateError("Cannot get current price: not authenticated")
-
-        return await self._trading.get_current_price(symbol)
+        with self._signed_in("get current price"):
+            return await self._trading.get_current_price(symbol)

@@ -419,7 +419,18 @@ async def kept_and_expired(client: FidelityAsyncClient, fidelity: Fidelity) -> N
     fidelity.accepts = True
 
 
-@pytest.mark.parametrize("reach", [not_kept, kept_and_cleared, kept_and_expired], ids=by_name)
+async def kept_and_expired_by_a_data_call(client: FidelityAsyncClient, fidelity: Fidelity) -> None:
+    assert await client.load_session()
+    fidelity.accepts = False
+    with pytest.raises(SessionExpiredError):
+        await client.get_positions()
+    fidelity.accepts = True
+
+
+ENDED_OR_NOT_KEPT = [not_kept, kept_and_cleared, kept_and_expired, kept_and_expired_by_a_data_call]
+
+
+@pytest.mark.parametrize("reach", ENDED_OR_NOT_KEPT, ids=by_name)
 async def test_a_session_that_is_not_kept_or_has_ended_is_not_saved_first(
     reach: Reach, fidelity: Fidelity, tmp_path: Path
 ):
@@ -433,6 +444,37 @@ async def test_a_session_that_is_not_kept_or_has_ended_is_not_saved_first(
 
     after = session_file.read_text() if session_file.exists() else None
     assert after == before
+
+
+@pytest.mark.parametrize("reach", ENDED_OR_NOT_KEPT, ids=by_name)
+async def test_a_session_that_is_not_kept_or_has_ended_is_not_saved_on_close(
+    reach: Reach, fidelity: Fidelity, tmp_path: Path
+):
+    session_file = tmp_path / "session.json"
+    client = client_for(session_file, has_file=True)
+    await reach(client, fidelity)
+    fidelity.browser.state["cookies"].append(BROWSER_COOKIE)
+    before = session_file.read_text() if session_file.exists() else None
+
+    await client.close()
+
+    after = session_file.read_text() if session_file.exists() else None
+    assert after == before
+
+
+async def test_a_session_a_data_call_found_ended_cannot_be_saved(
+    fidelity: Fidelity, tmp_path: Path
+):
+    session_file = tmp_path / "session.json"
+    client = client_for(session_file, has_file=True)
+    await kept_and_expired_by_a_data_call(client, fidelity)
+    fidelity.browser.state["cookies"].append(BROWSER_COOKIE)
+    before = session_file.read_text()
+
+    with pytest.raises(SessionStateError, match="not authenticated"):
+        await client.save_session()
+
+    assert session_file.read_text() == before
 
 
 async def test_a_save_that_fails_first_is_one_warning_and_the_login_goes_on(
