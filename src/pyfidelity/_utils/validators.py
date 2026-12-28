@@ -15,7 +15,7 @@ from pyfidelity.exceptions import ValidationError
 MAX_SYMBOL_LENGTH = 10
 # Bounds against obvious input errors.
 MAX_QUANTITY = Decimal(1_000_000)
-MAX_PRICE = Decimal(100_000)
+MAX_PRICE = Decimal(10_000_000)
 
 # No group follows a leading zero: "0,500" is more likely a half than 500.
 _GROUPED_THOUSANDS = re.compile(r"[+-]?[1-9][0-9]{0,2}(,[0-9]{3})+(\.[0-9]*)?")
@@ -163,7 +163,7 @@ def validate_price(price: int | float | str | Decimal) -> Decimal:
     number of them passes.
 
     Args:
-        price: The price, above 0 and at most 100,000. A string may have one "$" in front,
+        price: The price, above 0 and at most 10,000,000. A string may have one "$" in front,
             and a comma may only separate thousands: "$1,000.50" is accepted, "1,5" and
             "0,500" are not.
 
@@ -172,7 +172,7 @@ def validate_price(price: int | float | str | Decimal) -> Decimal:
 
     Raises:
         ValidationError: If `price` isn't a finite number, isn't positive or is above
-            100,000.
+            10,000,000.
     """
     if price is None:
         raise ValidationError("Price cannot be None")
