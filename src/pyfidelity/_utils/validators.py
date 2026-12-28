@@ -10,7 +10,12 @@ from decimal import Decimal, InvalidOperation
 from pyfidelity._redaction import mask_account
 from pyfidelity.exceptions import ValidationError
 
+# The docstrings of validate_symbol, validate_quantity, validate_price and Order
+# write these numbers out: update those docstrings when a limit changes.
 MAX_SYMBOL_LENGTH = 10
+# Bounds against obvious input errors.
+MAX_QUANTITY = Decimal(1_000_000)
+MAX_PRICE = Decimal(100_000)
 
 # No group follows a leading zero: "0,500" is more likely a half than 500.
 _GROUPED_THOUSANDS = re.compile(r"[+-]?[1-9][0-9]{0,2}(,[0-9]{3})+(\.[0-9]*)?")
@@ -77,7 +82,9 @@ def validate_symbol(symbol: str) -> str:
         raise ValidationError(f"Symbol may hold only letters, digits, dots and hyphens: {symbol}")
 
     if len(symbol) < 1 or len(symbol) > MAX_SYMBOL_LENGTH:
-        raise ValidationError(f"Symbol length must be between 1 and 10 characters: {symbol}")
+        raise ValidationError(
+            f"Symbol length must be between 1 and {MAX_SYMBOL_LENGTH} characters: {symbol}"
+        )
 
     return symbol
 
@@ -143,9 +150,8 @@ def validate_quantity(quantity: int | float | str | Decimal) -> Decimal:
     if decimal_quantity <= 0:
         raise ValidationError("Quantity must be positive")
 
-    # A bound against obvious input errors.
-    if decimal_quantity > Decimal(1000000):
-        raise ValidationError("Quantity must be at most 1,000,000")
+    if decimal_quantity > MAX_QUANTITY:
+        raise ValidationError(f"Quantity must be at most {MAX_QUANTITY:,}")
 
     return decimal_quantity
 
@@ -183,8 +189,8 @@ def validate_price(price: int | float | str | Decimal) -> Decimal:
     if decimal_price <= 0:
         raise ValidationError("Price must be positive")
 
-    if decimal_price > Decimal(100000):
-        raise ValidationError("Price must be at most 100,000")
+    if decimal_price > MAX_PRICE:
+        raise ValidationError(f"Price must be at most {MAX_PRICE:,}")
 
     return decimal_price
 
