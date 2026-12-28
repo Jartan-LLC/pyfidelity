@@ -814,8 +814,7 @@ class FidelityAsyncClient:
     async def get_current_price(self, symbol: str) -> Decimal:
         """Get the last trade price Fidelity quotes for a symbol.
 
-        The price carries no time: outside market hours, or while trading is halted, it can be
-        hours old.
+        The price carries no time, and outside market hours it can be old.
 
         Args:
             symbol: The symbol to quote, in capitals or not: up to 10 letters, digits,

@@ -253,7 +253,7 @@ async def test_a_last_price_of_zero_or_below_raises(last_price: str):
     """No trade happens at a price of 0 or below, so such a quote has no usable price."""
     module, _ = trading_page(json.dumps(quote(last_price=last_price)))
 
-    with pytest.raises(TradingError, match="no last price") as excinfo:
+    with pytest.raises(TradingError, match="no usable last price") as excinfo:
         await module.get_current_price("NOK")
 
     assert not isinstance(excinfo.value, PageChangedError)

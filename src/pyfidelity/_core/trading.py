@@ -92,7 +92,9 @@ def _quote_data(quote: dict[str, object], symbol: str) -> dict[str, object]:
 def _last_price(quote_data: dict[str, object], symbol: str) -> Decimal:
     """Read the last price from the QUOTE_DATA _quote_data() returns.
 
-    Fidelity may have no price for a symbol, so only a quote without the field is a page change.
+    A value that isn't a finite price above 0 raises TradingError: no trade happens at 0 or
+    below. Fidelity may have no price for a symbol, so only a quote without the field is a page
+    change.
     """
     if "LAST_PRICE" not in quote_data:
         raise TradingPageChangedError(
@@ -111,7 +113,7 @@ def _last_price(quote_data: dict[str, object], symbol: str) -> Decimal:
             if price.is_finite() and price > 0:
                 return at_least_two_places(price)
     raise TradingError(
-        f"Fidelity's quote has no last price: {last_price!r}",
+        f"Fidelity's quote has no usable last price: {last_price!r}",
         operation=_GET_CURRENT_PRICE,
         context={"symbol": symbol, "last_price": last_price},
     )
@@ -368,8 +370,7 @@ class AsyncTradingModule:
     async def get_current_price(self, symbol: str) -> Decimal:
         """Get a symbol's last trade price from Fidelity's quote service.
 
-        The price carries no time: outside market hours, or while trading is halted, it can be
-        hours old.
+        The price carries no time, and outside market hours it can be old.
 
         No order is entered and no account selected. The browser opens the portfolio summary
         first if it isn't on Fidelity's site.
