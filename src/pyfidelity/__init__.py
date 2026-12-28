@@ -40,7 +40,7 @@ from pyfidelity.models.account import Account
 from pyfidelity.models.order import Order, OrderAction, OrderOutcome, OrderResult, OrderType
 from pyfidelity.models.position import Position, PositionType
 
-__version__ = "4.0.0-rc.1"
+__version__ = "4.0.0"
 
 __all__ = [
     "Account",
