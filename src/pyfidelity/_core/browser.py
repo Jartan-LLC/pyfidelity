@@ -208,10 +208,9 @@ class AsyncBrowserManager:
                 Camoufox has no usable browser to launch or Firefox does not know the settings'
                 time zone.
         """
-        # If browser already started raise error
         if self.is_open:
             raise BrowserError(
-                "A browser is already opened for this client",
+                "A browser is already open. Call close() before starting another.",
                 operation="start",
                 context={"already_open": True},
             )

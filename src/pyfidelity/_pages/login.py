@@ -22,10 +22,10 @@ RATE_LIMIT_ERROR = (
 
 CONTINUE_BUTTON = 'button:has-text("Continue")'
 SUBMIT_BUTTON = 'button:has-text("Submit")'
-# "Remember this device" on the current 2FA page: a pvd checkbox whose
-# native input sits in its shadow root under a separate label that
-# receives clicks, so target the label (is_checked() reads its input).
-# The second label is the older UI's.
+# "Remember this device" on the 2FA page: a pvd checkbox whose native input
+# sits in its shadow root under a separate label that receives clicks, so
+# target the label (is_checked() reads its input). The second label is that
+# of Fidelity's older 2FA page.
 SAVE_DEVICE_CHECKBOX = (
     'label[for="dom-trust-device-checkbox"], label:has-text("Don\'t ask me again")'
 )
