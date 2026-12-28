@@ -27,6 +27,8 @@ What pyfidelity can't do, what to know before you trade or log in, and what had 
   buttons instead of dropdowns for the action and the order type, had no live check.
 - Login with an authenticator app's code (TOTP) was tested on made-up pages only and awaits a live
   check.
+- A limit price above $100,000 had no live check. If the ticket refuses or shortens one,
+  `place_order()` raises before the preview and places nothing.
 
 Live checks of the order preview were unavailable for 4.0.0. These parts were tested on saved or
 made-up pages only: that the preview shows the requested account, that its order details match the
