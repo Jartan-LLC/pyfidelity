@@ -676,15 +676,16 @@ class TestCleaningForeignExceptions:
 
     @pytest.mark.asyncio
     async def test_an_os_error_keeps_its_reason_and_path(self):
-        error = raised(lambda: Path("/no/such/file").read_text(), FileNotFoundError)
+        missing = str(Path("/no/such/file"))  # Windows writes it with backslashes
+        error = raised(lambda: Path(missing).read_text(), FileNotFoundError)
         text = str(error)
         plain = ConnectionResetError(104, "Connection reset by peer")
 
         await failure(raising(error))
         await failure(raising(plain))
 
-        assert str(error) == text == "[Errno 2] No such file or directory: '/no/such/file'"
-        assert error.filename == "/no/such/file"
+        assert str(error) == text == f"[Errno 2] No such file or directory: {missing!r}"
+        assert error.filename == missing
         assert str(plain) == "[Errno 104] Connection reset by peer"
 
     @pytest.mark.asyncio
