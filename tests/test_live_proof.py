@@ -1840,6 +1840,7 @@ def test_a_session_path_outside_or_in_the_ignored_folder_is_taken(
 ):
     ignored = REPOSITORY / "tests" / "integration" / ".session"
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # what expanduser() reads on Windows
 
     assert runner.session_path(str(ignored / "mine.json")) == ignored / "mine.json"
     assert runner.session_path("~/mine.json") == tmp_path.resolve() / "mine.json"
