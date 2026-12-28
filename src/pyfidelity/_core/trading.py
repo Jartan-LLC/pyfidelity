@@ -92,7 +92,8 @@ def _quote_data(quote: dict[str, object], symbol: str) -> dict[str, object]:
 def _last_price(quote_data: dict[str, object], symbol: str) -> Decimal:
     """Read the last price from the QUOTE_DATA _quote_data() returns.
 
-    Fidelity may have no price for a symbol, so only a quote without the field is a page change.
+    A quote without the field is a page change. Fidelity may have no price for a symbol, so a
+    value that isn't a finite price above 0 raises TradingError; no trade happens at 0 or below.
     """
     if "LAST_PRICE" not in quote_data:
         raise TradingPageChangedError(
@@ -107,10 +108,11 @@ def _last_price(quote_data: dict[str, object], symbol: str) -> Decimal:
         except InvalidOperation:
             pass
         else:
-            if price.is_finite():
+            # is_finite() first: comparing a NaN with 0 raises InvalidOperation.
+            if price.is_finite() and price > 0:
                 return at_least_two_places(price)
     raise TradingError(
-        f"Fidelity's quote has no last price: {last_price!r}",
+        f"Fidelity's quote has no usable last price: {last_price!r}",
         operation=_GET_CURRENT_PRICE,
         context={"symbol": symbol, "last_price": last_price},
     )
@@ -365,7 +367,9 @@ class AsyncTradingModule:
 
     @trading_operation(_GET_CURRENT_PRICE)
     async def get_current_price(self, symbol: str) -> Decimal:
-        """Get a symbol's last price from Fidelity's quote service.
+        """Get a symbol's last trade price from Fidelity's quote service.
+
+        The price carries no time, and outside market hours it can be old.
 
         No order is entered and no account selected. The browser opens the portfolio summary
         first if it isn't on Fidelity's site.
@@ -374,7 +378,7 @@ class AsyncTradingModule:
             symbol: Stock symbol to quote, in any case.
 
         Returns:
-            The last price, with at least two decimal places.
+            The last trade price, above 0, with at least two decimal places.
 
         Raises:
             ValidationError: If the symbol is invalid.
@@ -383,8 +387,8 @@ class AsyncTradingModule:
             TradingPageChangedError: If the trade ticket or the quote doesn't have
                 the shape pyfidelity reads.
             TradingError: If Fidelity returns an error, a quote for another
-                symbol or no last price, or answers with an HTTP error or a body
-                that is not JSON.
+                symbol or no last price above 0, or answers with an HTTP error or a
+                body that is not JSON.
             BrowserTimeoutError: If a browser operation times out.
             BrowserError: If browser operations fail in another way.
         """

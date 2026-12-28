@@ -248,6 +248,24 @@ async def test_a_quote_without_a_finite_last_price_raises(last_price: object):
     assert "last_price" in excinfo.value.context
 
 
+@pytest.mark.parametrize("last_price", ["0.00", "0", "-0", "$0.00", "-1.50", "-0.01"])
+async def test_a_last_price_of_zero_or_below_raises(last_price: str):
+    """No trade happens at a price of 0 or below, so such a quote has no usable price."""
+    module, _ = trading_page(json.dumps(quote(last_price=last_price)))
+
+    with pytest.raises(TradingError, match="no usable last price") as excinfo:
+        await module.get_current_price("NOK")
+
+    assert not isinstance(excinfo.value, PageChangedError)
+    assert excinfo.value.context == {"symbol": "NOK", "last_price": last_price}
+
+
+async def test_the_smallest_positive_last_price_is_read():
+    module, _ = trading_page(json.dumps(quote(last_price="0.01")))
+
+    assert await module.get_current_price("NOK") == Decimal("0.01")
+
+
 async def test_a_double_quoted_container_token_is_read():
     """The token is a JavaScript string literal, in either kind of quotes."""
     module, browser = trading_page(json.dumps(quote()), container=f'{{CSURF_TOKEN: "{CSRF}"}}')
