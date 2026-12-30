@@ -640,7 +640,14 @@ class FidelityAsyncClient:
         await self._session_file.delete()
 
     async def get_accounts(self, *, allow_unreadable_balances: bool = False) -> list[Account]:
-        """Get every account with its balances and positions.
+        """Get accounts with their balances and positions.
+
+        Combines Fidelity's list of accounts money can move from (which carries the
+        balances) with the positions download. An account that appears only in the
+        positions download is returned from its rows there, with None balances and a
+        warning that logs only the counts. An account absent from that list that also
+        has no position in the download (such as an empty account, or a managed
+        account, which the download skips) isn't returned.
 
         A positions download that fails raises: it never gives accounts without
         positions.
@@ -656,11 +663,13 @@ class FidelityAsyncClient:
                 covers it only when another account in the response has one.
 
         Returns:
-            Every account, in no guaranteed order. An account's positions are the
-            holdings the positions download lists for it, or [] when it lists none.
-            They are None for a managed account, which the download skips.
-            A balance is None when Fidelity reports no amount for it; its field
-            is then not in the account's balance_errors.
+            Each account from the transfer-source list and any other account with a
+            position in the positions download, in no guaranteed order. An account's
+            positions are the holdings the positions download lists for it, or []
+            when it lists none. They are None for a managed account, which the
+            download skips. A balance is None when Fidelity reports no amount for it,
+            or when the account comes from the positions download alone; its field is
+            then not in the account's balance_errors.
 
         Raises:
             SessionStateError: If not authenticated.
@@ -685,17 +694,18 @@ class FidelityAsyncClient:
     async def get_simple_accounts(
         self, *, allow_unreadable_balances: bool = False
     ) -> list[Account]:
-        """Get every account with its balances, without its positions.
+        """Get the accounts in Fidelity's transfer-source list with their balances.
 
         Faster than get_accounts(), which downloads the positions too: use it when
-        you don't need them.
+        you don't need positions or accounts that Fidelity leaves out of the list of
+        accounts money can move from.
 
         Args:
             allow_unreadable_balances: As get_accounts() takes it.
 
         Returns:
-            Every account, in no guaranteed order. Their positions are None: they
-            were not read.
+            Each account Fidelity lists as one money can move from, in no guaranteed
+            order. Their positions are None: they were not read.
             A balance is None when Fidelity reports no amount for it; its field
             is then not in the account's balance_errors.
 
@@ -719,10 +729,12 @@ class FidelityAsyncClient:
             )
 
     async def get_account_numbers(self) -> list[str]:
-        """Get the number of every account, without reading any balance.
+        """Get the numbers of the accounts in Fidelity's transfer-source list, reading no balance.
 
         Returns:
-            The number of every account Fidelity lists, in no guaranteed order.
+            The number of each account Fidelity lists as one money can move from,
+            in no guaranteed order. An account Fidelity leaves out of that list
+            isn't included.
 
         Raises:
             SessionStateError: If not authenticated.
@@ -744,7 +756,8 @@ class FidelityAsyncClient:
         Returns:
             Each account's positions, by account number, in the download's order.
             Only accounts with a position in the download are there: a missing one
-            is managed or has no holdings listed, and get_accounts() tells which.
+            is managed or has no holdings listed, and get_accounts() tells which
+            for accounts in Fidelity's transfer-source list.
             {} when the download holds only rows that are skipped on purpose:
             managed accounts, pending activity and disclaimers.
 

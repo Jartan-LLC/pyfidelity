@@ -66,9 +66,9 @@ The PyFidelity library is structured as an async-first client library for intera
 - `load_session()` - Restore the session from the session file; False when there is none to use. Replaces an open browser once the file has been read
 - `clear_session()` - Delete the session file; `close()` doesn't write it back. An open browser stays the same device
 - `validate_session()` - Ask Fidelity whether the client is still logged in
-- `get_accounts()` - Retrieve account information with positions
-- `get_simple_accounts()` - Get accounts without positions (faster)
-- `get_account_numbers()` - Get account numbers only, reading no balance
+- `get_accounts()` - Retrieve accounts from the transfer-source list and any additional accounts with positions in the positions download
+- `get_simple_accounts()` - Get the transfer-source list's accounts with balances, without positions (faster)
+- `get_account_numbers()` - Get the numbers of the accounts in the transfer-source list, reading no balance
 - `get_positions()` - Get position data for accounts
 - `close()` - Save the session if it is kept in the file, close the browser and forget the login; does not log out on Fidelity's site
 
@@ -241,13 +241,13 @@ Other keys are ignored, so a file from 4.0.0-rc.1 restores.
 
 **Key Methods**:
 
-- `get_accounts()` - Retrieve all accounts with positions
-- `get_simple_accounts()` - Get accounts without positions (faster)
-- `get_account_numbers()` - Get account numbers only, reading no balance
+- `get_accounts()` - Retrieve the transfer-source list's accounts with positions, plus any CSV-only accounts with positions (with None balances)
+- `get_simple_accounts()` - Get the transfer-source list's accounts without positions (faster)
+- `get_account_numbers()` - Get the numbers of the accounts in the transfer-source list, reading no balance
 - `get_positions()` - Download and parse positions CSV
 - `download_positions_csv()` - Download the positions CSV; returns its text and when it was received
 - `_parse_positions_csv()` - Parse CSV into Position objects, or raise when it holds none and skipped none on purpose
-- `_fetch_transfer_accounts()` - Fetch every account and its balances from the transfer page's account request
+- `_fetch_transfer_accounts()` - Fetch the accounts and balances listed by the transfer page's transfer-from request
 
 **Dependencies**:
 
@@ -510,7 +510,7 @@ FidelityAsyncClient.get_accounts()
 │   ├── AsyncAccountModule.get_simple_accounts()
 │   │   ├── fetch() in the page: GET TRANSFER_URL [its HTML holds the CSRF token]
 │   │   │   └── AsyncBrowserManager.goto(TRANSFER_URL) [only off Fidelity's origin, or no token in the HTML]
-│   │   ├── fetch() in the page: POST TRANSFER_ELIGIBILITY_FROM_URL [every account and its balances]
+│   │   ├── fetch() in the page: POST TRANSFER_ELIGIBILITY_FROM_URL [the accounts money can move from and their balances]
 │   │   └── Map each account's balances to Decimal or None, and their time to balances_as_of
 │   ├── AsyncAccountModule.get_positions()
 │   │   ├── AsyncAccountModule.download_positions_csv()
@@ -528,7 +528,8 @@ FidelityAsyncClient.get_accounts()
 │   │       ├── Parse the other rows into Position objects [a number that can't be read: None, its text in unparsed_fields]
 │   │       ├── Raise AccountError [a header and no rows]
 │   │       └── Return the positions, grouped by account number
-│   └── Set each account's positions by account number [None if managed, [] if the download lists none]
+│   ├── Set each listed account's positions by account number [None if managed, [] if the download lists none]
+│   └── Append an Account (with None balances) for each unlisted account in the positions download, logging a warning with counts
 └── Return List[Account] with positions
 ```
 
