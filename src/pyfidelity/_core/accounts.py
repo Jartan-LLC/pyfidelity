@@ -700,8 +700,9 @@ class AsyncAccountModule:
         Returns:
             Each account's positions, by account number, in the download's order. An
             account that isn't there is managed or has no holdings listed;
-            get_accounts() tells the two apart. {} if the download holds only rows
-            that are skipped on purpose: managed accounts, pending activity and disclaimers.
+            get_accounts() tells the two apart for accounts in Fidelity's
+            transfer-source list. {} if the download holds only rows that are
+            skipped on purpose: managed accounts, pending activity and disclaimers.
 
         Raises:
             SessionExpiredError: If Fidelity sends the browser to its login page
@@ -718,10 +719,10 @@ class AsyncAccountModule:
         return self._parse_positions_csv(download.text, downloaded_at=download.received_at)
 
     async def _fetch_transfer_accounts(self, operation: str) -> _TransferListing:
-        """Fetch every account the transfer page lists, with its balances.
+        """Fetch the accounts the transfer page lists as transfer sources, with their balances.
 
-        It makes the page's own request for the accounts money can move from, since one response
-        lists them all.
+        It makes the page's own request for the accounts money can move from; an account Fidelity
+        leaves out of that list is absent here too.
         """
         token = await self._transfer_page_token(operation)
         response = await _page_fetch.fetch(
@@ -777,10 +778,12 @@ class AsyncAccountModule:
 
     @account_operation(_GET_ACCOUNT_NUMBERS)
     async def get_account_numbers(self) -> list[str]:
-        """Get the number of every account, without reading any balance.
+        """Get the numbers of the accounts in Fidelity's transfer-source list, reading no balance.
 
         Returns:
-            The number of every account Fidelity lists, in no guaranteed order.
+            The number of each account Fidelity lists as one money can move from,
+            in no guaranteed order. An account Fidelity leaves out of that list
+            isn't included.
 
         Raises:
             SessionExpiredError: If Fidelity sends the request to its login page.
@@ -798,10 +801,12 @@ class AsyncAccountModule:
     async def get_simple_accounts(
         self, *, allow_unreadable_balances: bool = False
     ) -> list[Account]:
-        """Get every account with its name and balances, without its positions.
+        """Get the accounts in Fidelity's transfer-source list with their balances.
 
         Faster than get_accounts(), which also downloads the positions: one request to
-        Fidelity returns every account and its balances.
+        Fidelity returns the accounts money can move from and their balances. An
+        account Fidelity leaves out of that list isn't returned; get_accounts() adds
+        any with holdings from the positions download.
 
         Args:
             allow_unreadable_balances: If True, a balance Fidelity reports as
@@ -814,10 +819,10 @@ class AsyncAccountModule:
                 only when another account in the response has one.
 
         Returns:
-            Every account, in no guaranteed order. Their positions are None: they were not
-            read. A balance is None when Fidelity reports no amount for it; the
-            account is still listed and its balance_errors does not name the
-            field.
+            Each account Fidelity lists as one money can move from, in no guaranteed
+            order. Their positions are None: they were not read. A balance is None
+            when Fidelity reports no amount for it; the account is still listed and
+            its balance_errors does not name the field.
 
         Raises:
             SessionExpiredError: If Fidelity sends the request to its login page.
@@ -857,17 +862,20 @@ class AsyncAccountModule:
 
     @account_operation("get_accounts")
     async def get_accounts(self, *, allow_unreadable_balances: bool = False) -> list[Account]:
-        """Get every account with its balances and positions.
+        """Get the accounts from the transfer-source list and the positions download.
 
-        Positions of an account that Fidelity's account list lacks are left out.
+        An account that appears only in the positions download is built from its rows
+        there, with None balances and a warning that logs only the counts.
 
         Args:
             allow_unreadable_balances: As get_simple_accounts() takes it.
 
         Returns:
-            Every account, in no guaranteed order, with balances as
-            get_simple_accounts() reports them. Its positions are None if it is
-            managed, and [] if the positions download lists none for it.
+            Each account from get_simple_accounts() and any other account with a
+            position in get_positions(), in no guaranteed order. Balances come from
+            get_simple_accounts() and are None for an account only in the positions
+            download. An account's positions are None if it is managed, and [] if the
+            positions download lists none for it.
 
         Raises:
             SessionExpiredError: If Fidelity sends the account request or the
@@ -894,8 +902,27 @@ class AsyncAccountModule:
             )
 
         listed = {_account_key(account.account_number) for account in accounts}
-        logger.debug(
-            "get_accounts: Positions left out as their account isn't in Fidelity's account list: %s",
-            sum(len(held) for number, held in positions.items() if number not in listed),
-        )
+        csv_only_accounts = 0
+        csv_only_positions = 0
+        for number, held in positions.items():
+            if number not in listed:
+                accounts.append(
+                    Account(
+                        account_number=number,
+                        account_name=next((p.account_name for p in held if p.account_name), ""),
+                        total_value=None,
+                        cash_available_to_withdraw=None,
+                        positions=held,
+                    )
+                )
+                csv_only_accounts += 1
+                csv_only_positions += len(held)
+
+        if csv_only_accounts:
+            logger.warning(
+                "get_accounts: Accounts in the positions download absent from Fidelity's "
+                "account list, added without balances: %s (positions: %s)",
+                csv_only_accounts,
+                csv_only_positions,
+            )
         return accounts

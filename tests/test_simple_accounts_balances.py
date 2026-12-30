@@ -1063,7 +1063,7 @@ async def test_accounts_tell_positions_not_read_from_none_held(caplog: pytest.Lo
     list; and an account's own positions though its number is written another way."""
     numbers = ["Y11111111", " y22222222", "Z33333333", " z44444444 "]
     module, _ = transfer_page(body(*(entry(number) for number in numbers)))
-    positions = positions_in("Y11111111", "Z44444444", "Z99999999")
+    positions = positions_in("Y11111111", "Z44444444")
     module.get_positions = AsyncMock(return_value=positions)
 
     with caplog.at_level(logging.DEBUG, logger="pyfidelity"):
@@ -1075,10 +1075,93 @@ async def test_accounts_tell_positions_not_read_from_none_held(caplog: pytest.Lo
         "Z33333333": [],
         " z44444444 ": positions["Z44444444"],
     }
-    (left_out,) = [r for r in caplog.records if "left out" in r.getMessage()]
-    assert left_out.levelno == logging.DEBUG
-    assert left_out.getMessage().endswith("account list: 1")
-    assert "Z99999999" not in caplog.text
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
+
+
+@pytest.mark.unit
+@pytest.mark.accounts
+@pytest.mark.asyncio
+async def test_get_accounts_includes_csv_only_accounts_with_none_balances_and_count_warning(
+    caplog: pytest.LogCaptureFixture,
+):
+    """An account in the positions CSV that Fidelity's transfer-source list leaves out is
+    returned by get_accounts() from its CSV rows with None balances, while get_simple_accounts()
+    and get_account_numbers() keep to the transfer-source list. The warning logs counts only."""
+    csv_header = ",".join(accounts_module.POSITION_CSV_COLUMNS)
+    csv_lines = [
+        csv_header,
+        'Z11111111,Individual,AAPL,APPLE INC,10,$150.00,+$1.00,"$1,500.00",+$10.00,+0.67%,+$500.00,+50.00%,100.00%,"$1,000.00",$100.00,Cash',
+        ' z99887766 ,  ,VTI,VANGUARD TOTAL STOCK,5,$250.00,+$2.00,"$1,250.00",+$10.00,+0.80%,+$250.00,+25.00%,90.00%,"$1,000.00",$200.00,Cash',
+        "Z99887766, Health Savings ,SPAXX**,HELD IN MONEY MARKET,,,,$138.89,,,,,10.00%,,,Cash",
+        "234567890,,FXAIX,FIDELITY 500 INDEX,2,$200.00,+$1.00,$400.00,+$2.00,+0.50%,+$50.00,+14.29%,100.00%,$350.00,$175.00,Cash",
+    ]
+    downloaded_at = datetime(2031, 1, 2, 3, 4, 5, tzinfo=UTC)
+    module, _ = transfer_page(body(entry("Z11111111", "1600.00", "100.00", name="Individual")))
+    module.download_positions_csv = AsyncMock(
+        return_value=accounts_module._PositionsDownload("\n".join(csv_lines), downloaded_at)
+    )
+    client = signed_in_client(module)
+
+    assert await client.get_account_numbers() == ["Z11111111"]
+    simple = await client.get_simple_accounts()
+    assert [a.account_number for a in simple] == ["Z11111111"]
+
+    with caplog.at_level(logging.DEBUG, logger="pyfidelity"):
+        accounts = by_number(await client.get_accounts())
+
+    assert set(accounts) == {"Z11111111", "Z99887766", "234567890"}
+    assert accounts["Z11111111"].total_value == Decimal("1600.00")
+    assert [p.symbol for p in accounts["Z11111111"].positions or []] == ["AAPL"]
+
+    hsa = accounts["Z99887766"]
+    assert hsa.account_name == "Health Savings"
+    assert (hsa.total_value, hsa.cash_available_to_withdraw, hsa.balances_as_of) == (
+        None,
+        None,
+        None,
+    )
+    assert hsa.balance_errors == {}
+    assert [p.symbol for p in hsa.positions or []] == ["VTI", "SPAXX"]
+
+    unnamed = accounts["234567890"]
+    assert unnamed.account_name == ""
+    assert (
+        unnamed.total_value,
+        unnamed.cash_available_to_withdraw,
+        unnamed.balances_as_of,
+    ) == (None, None, None)
+    assert unnamed.balance_errors == {}
+    assert [p.symbol for p in unnamed.positions or []] == ["FXAIX"]
+
+    warnings = [
+        r
+        for r in caplog.records
+        if r.name.startswith("pyfidelity") and r.levelno >= logging.WARNING
+    ]
+    assert len(warnings) == 1
+    assert warnings[0].levelno == logging.WARNING
+    assert warnings[0].getMessage().endswith("added without balances: 2 (positions: 3)")
+
+    formatter = logging.Formatter()
+    logged = "\n".join(
+        formatter.format(r) + str(r.__dict__)
+        for r in caplog.records
+        if r.name.startswith("pyfidelity")
+    )
+    for private in (
+        "Z99887766",
+        "99887766",
+        "7766",
+        "234567890",
+        "7890",
+        "Health Savings",
+        "VTI",
+        "FXAIX",
+        "1,250.00",
+        "1250.00",
+        "138.89",
+    ):
+        assert private not in logged
 
 
 def account_dated(detail: str) -> tuple[AsyncAccountModule, Mock]:

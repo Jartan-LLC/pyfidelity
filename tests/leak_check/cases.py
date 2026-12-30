@@ -1001,6 +1001,17 @@ def account_cases() -> Iterator[Case]:
     yield from _balance_cases(
         full, lambda stage: stage.client.get_accounts(allow_unreadable_balances=True)
     )
+    other_account = Answer(
+        '{"brokerageAcctDetails": [{"acctNum": "Z11111111", "balanceDetail": {"totalAcctVal": 1}}]}'
+    )
+    yield full.but(
+        "includes an account only in the positions download",
+        change=_listing(other_account),
+        holds=lambda _, value: (
+            {a.account_number: (a.total_value, len(a.positions or [])) for a in value}
+            == {"Z11111111": (Decimal("1.00"), 0), planted.ACCOUNT: (None, 1)}
+        ),
+    )
     for base in (held, full):
         yield from _download_failures(base)
 

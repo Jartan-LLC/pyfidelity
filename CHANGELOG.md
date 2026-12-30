@@ -14,6 +14,14 @@ Say what they must do to upgrade, if anything.
 Put a breaking change first under its heading, starting with "Breaking:".
 -->
 
+### Fixed
+
+- `get_accounts()` returns accounts that appear in Fidelity's positions download but not in its
+  list of accounts money can move from, with their name and positions from the download, `None`
+  for their balances and `balances_as_of`, and a warning that counts them without naming any
+  account. Their positions were dropped. `get_simple_accounts()` and `get_account_numbers()`
+  still return only the accounts in the transfer-source list, and the docstrings now say so.
+
 ## [4.0.0] - 2026-12-28
 
 ### Added
