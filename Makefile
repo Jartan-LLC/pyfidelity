@@ -13,13 +13,14 @@ help:  ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  %-17s %s\n", $$1, $$2}'
 
 # --inexact keeps what the second step installs (the gate tools) across later syncs.
-# pre-commit install refuses a checkout without git or with core.hooksPath set, which Liza
-# sets in task worktrees.
-install:  ## Install the project, its dev and docs groups, and the gate tools into .venv, then wire the pre-commit hook
+# A linked worktree shares the main checkout's hooks. Installing from there would
+# point the shared hook at a .venv that disappears when the worktree is removed.
+install:  ## Install dependencies and gate tools into .venv and wire pre-commit in the main checkout
 	uv sync --locked --all-groups --inexact
 	uv pip install --python .venv -r ci/requirements.txt
-	@if ! git rev-parse --git-dir >/dev/null 2>&1; then :; \
+	@if ! git_dir="$$(git rev-parse --git-dir 2>/dev/null)"; then :; \
 	elif [ -n "$$(git config core.hooksPath)" ]; then echo "core.hooksPath is set; skipping pre-commit install"; \
+	elif [ "$$git_dir" != "$$(git rev-parse --git-common-dir)" ]; then echo "Linked worktree, skipping pre-commit install"; \
 	else pre-commit install; fi
 
 lint:  ## Lint all files via pre-commit
