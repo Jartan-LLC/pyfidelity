@@ -10,9 +10,11 @@ uv venv        # skip in the devcontainer or with an environment already active
 make install
 ```
 
-`make install` installs the project's dependencies and the gate tools, and wires the
-pre-commit hook; rerun it after dependencies change. Make targets find the environment
-themselves; activate `.venv` only if you want `pytest` directly on your shell's PATH.
+`make install` installs the project's dependencies and gate tools. Rerun it after
+dependencies change. Run it in the main checkout to install the shared pre-commit hook.
+Linked worktrees get their own `.venv` and leave the hook alone. A checkout with
+`core.hooksPath` set also skips hook installation. Make targets find the environment
+themselves. Activate `.venv` only if you want `pytest` directly on your shell's PATH.
 
 Requires Python 3.13+ and [uv](https://docs.astral.sh/uv/getting-started/installation/).
 `make lint` runs the [pre-commit](https://pre-commit.com/) hooks; some need
